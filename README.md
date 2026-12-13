@@ -35,12 +35,29 @@
 
 | ファイル | 内容 | 使い方 |
 | --- | --- | --- |
+| `construction/binary_matrix_with_k_ones.hpp` | 1 の個数を指定した均等な 0-1 行列の構築 | [使い方](docs/binary_matrix_with_k_ones.md) |
 | `construction/complete_mapping.hpp` | Complete Mapping の構築 | [使い方](docs/complete_mapping.md) |
+| `construction/costas_array.hpp` | Costas Array の構築 | [使い方](docs/costas_array.md) |
 | `construction/de_bruijn_sequence.hpp` | De Bruijn Sequence の構築 | [使い方](docs/de_bruijn_sequence.md) |
+| `construction/derangement.hpp` | 完全順列の構築 | [使い方](docs/derangement.md) |
+| `construction/gale_ryser.hpp` | Gale–Ryser の定理による行和・列和を指定した 0-1 行列の構築 | [使い方](docs/gale_ryser.md) |
+| `construction/golomb_ruler.hpp` | ゴロム定規の構築 | [使い方](docs/golomb_ruler.md) |
+| `construction/graceful_permutation.hpp` | Graceful Permutation の構築 | [使い方](docs/graceful_permutation.md) |
 | `construction/gray_code.hpp` | Gray Code の変換・逆変換・生成 | [使い方](docs/gray_code.md) |
+| `construction/hadamard_matrix.hpp` | Hadamard 行列の構築 | [使い方](docs/hadamard_matrix.md) |
+| `construction/havel_hakimi.hpp` | Havel–Hakimi 法による単純無向グラフの構築 | [使い方](docs/havel_hakimi.md) |
+| `construction/langford_pairing.hpp` | Langford Pairing の構築 | [使い方](docs/langford_pairing.md) |
+| `construction/latin_square.hpp` | ラテン方陣の構築 | [使い方](docs/latin_square.md) |
 | `construction/lis_lds_permutation.hpp` | LIS・LDS の長さを指定する順列の構築 | [使い方](docs/lis_lds_permutation.md) |
 | `construction/magic_square.hpp` | 魔方陣の構築 | [使い方](docs/magic_square.md) |
+| `construction/orthogonal_latin_squares.hpp` | 直交ラテン方陣の構築 | [使い方](docs/orthogonal_latin_squares.md) |
+| `construction/permutation_with_k_cycles.hpp` | サイクル数を指定した順列の構築 | [使い方](docs/permutation_with_k_cycles.md) |
+| `construction/permutation_with_k_inversions.hpp` | 転倒数を指定した順列の構築 | [使い方](docs/permutation_with_k_inversions.md) |
+| `construction/round_robin_tournament.hpp` | 総当たり戦の日程の構築 | [使い方](docs/round_robin_tournament.md) |
+| `construction/sidon_sequence.hpp` | Sidon 数列の構築 | [使い方](docs/sidon_sequence.md) |
 | `construction/skolem_sequence.hpp` | Skolem Sequence の構築 | [使い方](docs/skolem_sequence.md) |
+| `construction/steiner_triple_system.hpp` | Steiner Triple System の構築 | [使い方](docs/steiner_triple_system.md) |
+| `construction/universal_cycle.hpp` | 組合せの Universal Cycle の構築 | [使い方](docs/universal_cycle.md) |
 | `construction/xor_complete_mapping.hpp` | XOR Complete Mapping の構築 | [使い方](docs/xor_complete_mapping.md) |
 
 ### convolution
