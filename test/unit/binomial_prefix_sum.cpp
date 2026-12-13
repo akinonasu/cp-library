@@ -81,6 +81,18 @@ int main() {
 	exhaustive<Field<17>>(16);
 	exhaustive<Field<101>>(100);
 	exhaustive<Field<1000000007>>(130);
+	const auto pascal = binomial_prefix_sum_pascal<mint>(512);
+	for (int block : {15, 16, 17, 63, 64, 65, 127, 128, 129, 513}) {
+		BinomialPrefixSum<> sum(512, block);
+		for (int row : {255, 256, 511, 512}) {
+			for (int l = 0; l <= row; ++l) {
+				for (int width : {0, 1, 15, 16, 17, block - 1, block, block + 1}) {
+					int r = l + width;
+					assert(sum.prod(row, l, r) == pascal[row][std::min(r, row + 1)] - pascal[row][l]);
+				}
+			}
+		}
+	}
 	BinomialPrefixSum<> empty;
 	assert(empty.query(0, 0) == mint(0) && empty.query(0, 1) == mint(1));
 	constexpr int n = 50000;
