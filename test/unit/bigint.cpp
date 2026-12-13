@@ -245,7 +245,117 @@ void check_sqrt() {
 	assert(r * r <= x && x < (r + 1) * (r + 1));
 }
 
+void check_operations() {
+	std::mt19937_64 rng(174751);
+	for (int i = 0; i < 500; ++i) {
+		Oracle a = parse_decimal(digits(rng, i % 2 ? 1 + rng() % 70 : 40 + rng() % 500));
+		Oracle b = parse_decimal(digits(rng, 1 + rng() % 500));
+		if (i == 0) a = b = 0;
+		if (i == 1) a = 0;
+		if (i == 2) b = 0;
+		if (i % 4 == 0) b = a + 1;
+		if (i % 5 == 0) a *= 9876543, b *= 9876543;
+		if (i & 1) a = -a;
+		if (i & 2) b = -b;
+		BigInt x(a.str()), y(b.str());
+		equal(gcd(x, y), gcd(a, b));
+		equal(lcm(x, y), lcm(a, b));
+		equal(x & y, a & b);
+		equal(x | y, a | b);
+		equal(x ^ y, a ^ b);
+		unsigned shift = rng() % 2049;
+		equal(x << shift, a << shift);
+		equal(x >> shift, a >> shift);
+		BigInt z = x;
+		z <<= shift;
+		z >>= shift;
+		assert(z == x);
+		z &= y;
+		equal(z, a & b);
+		z |= x;
+		assert(z == x);
+		z ^= z;
+		assert(!z);
+	}
+	Oracle u = 1, v = 1;
+	for (int i = 0; i < 5000; ++i) { u += v; std::swap(u, v); }
+	assert(gcd(BigInt(u.str()), BigInt(v.str())) == 1);
+	Oracle huge = parse_decimal(digits(rng, 6000));
+	Oracle mask = (Oracle(1) << 9000) - 1;
+	BigInt x(huge.str()), y(mask.str());
+	equal(x & y, huge & mask);
+	equal(-x | y, -huge | mask);
+	equal(x ^ -y, huge ^ -mask);
+	for (unsigned bits : {1, 64, 119}) {
+		Oracle m = (Oracle(1) << bits) - 1;
+		BigInt small(m.str());
+		equal(small & -x, m & -huge);
+		equal(-x | small, -huge | m);
+		equal(x ^ small, huge ^ m);
+	}
+	assert((x >> UINT64_MAX) == 0 && (-x >> UINT64_MAX) == -1);
+	for (unsigned k : {1, 2, 3, 4, 5, 7, 9, 16, 31, 64, 127, 1024}) {
+		for (unsigned len : {1u, 9u, 10u, 19u, 37u, 100u}) {
+			Oracle r = parse_decimal(digits(rng, len)) + 1;
+			Oracle p = pow(r, k);
+			BigInt a(p.str());
+			equal(kth_root(a, k), r);
+			equal(kth_root(a - 1, k), r - 1);
+			equal(kth_root(a + 1, k), k == 1 ? Oracle(r + 1) : r);
+			if (len * k > 5000) break;
+		}
+	}
+	assert(kth_root(BigInt(0), 5) == 0 && kth_root(x, UINT64_MAX) == 1);
+	for (int i = 0; i < 200; ++i) {
+		Oracle a = parse_decimal(digits(rng, 160));
+		if (i % 2) a = -a;
+		Oracle m = parse_decimal(digits(rng, 1 + rng() % 125));
+		Oracle e = i % 3 ? Oracle(rng()) : parse_decimal(digits(rng, 64));
+		Oracle residue = (a % m + m) % m;
+		equal(pow_mod(BigInt(a.str()), BigInt(e.str()), BigInt(m.str())), powm(residue, e, m));
+	}
+	assert(pow_mod(BigInt(0), 0, 1) == 0 && pow_mod(BigInt(0), 0, 7) == 1);
+	assert(pow_mod(BigInt(-2), 5, 13) == 7);
+	for (int k : {64, 65, 119, 127, 128, 129, 191, 192, 256, 511, 1024}) {
+		for (int delta : {-2, -1, 0, 1, 2}) {
+			Oracle m = (Oracle(1) << k) + delta;
+			Oracle e = (Oracle(1) << 130) + 37;
+			equal(pow_mod(BigInt(123456789), BigInt(e.str()), BigInt(m.str())), powm(Oracle(123456789), e, m));
+		}
+	}
+	for (int bits : {100, 3200, 6400}) {
+		Oracle m = (Oracle(1) << bits) - (bits == 3200 ? 2 : 1);
+		Oracle a = m - 123;
+		for (int e : {3, 65537}) {
+			equal(pow_mod(BigInt(a.str()), e, BigInt(m.str())), powm(a, e, m));
+		}
+	}
+	for (int i = -3; i <= 10000; ++i) {
+		bool prime = i > 1;
+		for (int j = 2; j * j <= i; ++j) if (i % j == 0) prime = false;
+		assert(is_prime(BigInt(i)) == prime);
+	}
+	assert(is_prime(BigInt("18446744073709551557")));
+	assert(!is_prime(BigInt("3825123056546413051")));
+	assert(is_prime((BigInt(1) << 127) - 1));
+	assert(is_prime((BigInt(1) << 521) - 1));
+	assert(!is_prime((BigInt(1) << 127) + 1));
+	assert(!is_prime(BigInt("318665857834031151167461")));
+	assert(!is_prime(((BigInt(1) << 127) - 1) * ((BigInt(1) << 89) - 1)));
+	auto invalid = [](auto fn) {
+		bool caught = false;
+		try { fn(); } catch (const std::logic_error &) { caught = true; }
+		assert(caught);
+	};
+	invalid([] { (void)kth_root(BigInt(1), 0); });
+	invalid([] { (void)kth_root(BigInt(-1), 3); });
+	invalid([] { (void)pow_mod(BigInt(2), -1, 5); });
+	invalid([] { (void)pow_mod(BigInt(2), 3, 0); });
+	invalid([] { (void)is_prime(BigInt(17), 0); });
+}
+
 int main() {
+	check_operations();
 	check_sqrt();
 	check_division_boundaries();
 	check_carry_blocks();
