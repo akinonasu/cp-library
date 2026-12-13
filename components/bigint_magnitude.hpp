@@ -5,6 +5,7 @@
 #include "small_vector.hpp"
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -477,6 +478,70 @@ inline std::pair<Magnitude, Magnitude> divide(const Magnitude &a, const Magnitud
 	trim(quotient);
 	return {std::move(quotient), std::move(remainder)};
 }
+
+inline std::uint64_t sqrt_compact(__uint128_t x) {
+	std::uint64_t r = x <= UINT64_MAX ? std::uint64_t(std::sqrt(double(x))) : std::uint64_t(std::sqrt(static_cast<long double>(x)));
+	while (__uint128_t(r) * r > x) --r;
+	while (__uint128_t(r + 1) * (r + 1) <= x) ++r;
+	return r;
+}
+
+inline Magnitude sqrt_words(std::span<const Word> a, Magnitude *remainder = nullptr) {
+	if (a.size() <= 8) {
+		std::size_t i = a.size();
+		__uint128_t x = 0;
+		const auto count = std::min<std::size_t>(i, 4 - i % 2);
+		while (i > a.size() - count) x = x * base + a[--i];
+		__uint128_t root = sqrt_compact(x), rem = x - root * root;
+		while (i) {
+			const auto high = rem * base + a[--i];
+			const auto q = high / (2 * root);
+			rem = high % (2 * root) * base + a[--i];
+			root = root * base + q;
+			if (rem < q * q) {
+				rem += 2 * root - 1;
+				--root;
+			}
+			rem -= q * q;
+		}
+		auto words = [](__uint128_t v) {
+			Magnitude result;
+			result.reserve(5);
+			while (v) {
+				result.push_back(Word(v % base));
+				v /= base;
+			}
+			return result;
+		};
+		if (remainder) *remainder = words(rem);
+		return words(root);
+	}
+	const std::size_t k = (a.size() - 1) / 4;
+	Magnitude rem;
+	auto root = sqrt_words(a.subspan(2 * k), &rem);
+	rem.insert(rem.begin(), a.begin() + k, a.begin() + 2 * k);
+	trim(rem);
+	auto [q, r] = divide(rem, multiply_word(root, 2));
+	r.insert(r.begin(), a.begin(), a.begin() + k);
+	trim(r);
+	const auto square = multiply(q, q);
+	if (q.size() > k) increment(root);
+	q.resize(k);
+	q.insert(q.end(), root.begin(), root.end());
+	if (compare(r, square) < 0) {
+		decrement(q);
+		if (remainder) {
+			add(r, multiply_word(q, 2));
+			increment(r);
+		}
+	}
+	if (remainder) {
+		subtract(r, square);
+		*remainder = std::move(r);
+	}
+	return q;
+}
+
 }
 
 #endif

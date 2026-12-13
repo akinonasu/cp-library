@@ -337,6 +337,11 @@ public:
 		auto [quotient, remainder] = bigint_detail::divide(a.digits_, b.magnitude(b_buffer));
 		return {BigInt(std::move(quotient), a.sign_ * b.sign_), BigInt(std::move(remainder), a.sign_)};
 	}
+	[[nodiscard]] friend BigInt sqrt(const BigInt &a) {
+		if (a.sign_ < 0) throw std::domain_error("BigInt square root of negative number");
+		if (a.compact()) return BigInt(bigint_detail::sqrt_compact(a.compact_), 1);
+		return BigInt(bigint_detail::sqrt_words(a.digits_), 1);
+	}
 	[[nodiscard]] friend BigInt abs(BigInt value) { if (value.sign_ < 0) value.sign_ = 1; return value; }
 	[[nodiscard]] friend bool operator==(const BigInt &a, const BigInt &b) { return a.sign_ == b.sign_ && a.compact_ == b.compact_ && a.digits_ == b.digits_; }
 	[[nodiscard]] friend std::strong_ordering operator<=>(const BigInt &a, const BigInt &b) {

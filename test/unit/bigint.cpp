@@ -209,7 +209,44 @@ void check_division_boundaries() {
 	}
 }
 
+void check_sqrt() {
+	bool caught = false;
+	try {
+		(void)sqrt(BigInt(-1));
+	} catch (const std::domain_error &) { caught = true; }
+	assert(caught);
+	for (int i = 0, r = 0; i <= 10000; ++i) {
+		if ((r + 1) * (r + 1) == i) ++r;
+		assert(sqrt(BigInt(i)) == r);
+	}
+	auto boundary = [](const Oracle &r) {
+		const Oracle square = r * r;
+		equal(sqrt(BigInt(Oracle(square - 1).str())), r - 1);
+		equal(sqrt(BigInt(square.str())), r);
+		equal(sqrt(BigInt(Oracle(square + 1).str())), r);
+	};
+	for (int bit : {26, 32, 53, 59, 63, 64, 127}) {
+		boundary(Oracle(1) << bit);
+		boundary((Oracle(1) << bit) - 1);
+	}
+	std::mt19937_64 random(776321);
+	for (int length : {9, 18, 19, 27, 36, 45, 54, 100, 500, 2400, 9300}) {
+		boundary(parse_decimal("1" + std::string(length, '0')));
+		boundary(parse_decimal(digits(random, length)));
+	}
+	for (int length = 1; length <= 500; ++length) {
+		const auto text = digits(random, length);
+		const BigInt x(text);
+		equal(sqrt(x), sqrt(parse_decimal(text)));
+		assert(x.to_string() == text);
+	}
+	const BigInt x(digits(random, 40000));
+	const auto r = sqrt(x);
+	assert(r * r <= x && x < (r + 1) * (r + 1));
+}
+
 int main() {
+	check_sqrt();
 	check_division_boundaries();
 	check_carry_blocks();
 #if defined(__x86_64__) || defined(__i386__)
