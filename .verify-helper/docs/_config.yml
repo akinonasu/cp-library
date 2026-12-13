@@ -83,6 +83,7 @@ library_categories:
   - math/floor_sum
   - math/linear_algebra
   - math/number_theory
+  - math/special_numbers
   - math/util
   - sequence
   - string
