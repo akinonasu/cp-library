@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <vector>
 #if CP_GCC_LINUX64
 #pragma GCC push_options
@@ -29,8 +30,8 @@ public:
 		if (n == 0 || m == 0 || n > (1u << 23) || m > (1u << 23) || n + m - 1 > (1u << 23)) std::abort();
 		return std::max(6, int(std::bit_width(n + m - 2)));
 	}
-	Convolution(size_t n, size_t m) : Convolution(n, m, nullptr) {}
-	Convolution(size_t n, size_t m, Word* borrowed)
+
+	Convolution(size_t n, size_t m, Word* borrowed = nullptr)
 		: Convolution(n, m, borrowed, log_length(n, m)) {}
 	Convolution(size_t n, size_t m, Word* borrowed, int lg, bool square = false)
 		: n_(n), m_(m), len_(size_t(1) << lg),
@@ -38,6 +39,8 @@ public:
 		  transform_(arena_, lg), a_(borrowed ? borrowed : arena_.take(len_).data()), b_(square ? a_ : arena_.take(len_).data()) {
 		assert(n && m && std::max(n, m) <= len_ && lg <= 23);
 	}
+	void bind_output(Word* out) { a_ = out; }
+	size_t length() const { return len_; }
 	Word* a() { return a_; }
 	Word* b() { return b_; }
 	const Word* multiply(bool square = false) {
@@ -73,10 +76,18 @@ inline std::vector<mint> cyclic_prefix(std::span<const mint> a, std::span<const 
 	prepare_fps_output(result, std::max(words, capacity));
 	result.resize(words);
 	const auto address = reinterpret_cast<std::uintptr_t>(result.data());
-	const size_t offset = ((alignment - (address & (alignment - 1))) & (alignment - 1)) / sizeof(mint);
+	const size_t offset = (-address & (alignment - 1)) / sizeof(mint);
 	mint* const to = result.data() + offset;
-	Plan plan(a.size(), b.size(), reinterpret_cast<Word*>(to), std::countr_zero(len), a.data() == b.data() && a.size() == b.size());
-	plan.multiply(a, b, count <= len / 2 ? blocked_poly::Half::kLower : blocked_poly::Half::kBoth);
+	const bool square = a.data() == b.data() && a.size() == b.size();
+	const bool lower = count <= len / 2;
+	static thread_local std::optional<Plan> cached;
+	std::optional<Plan> local;
+	auto& plan = !square && !lower && len <= (1u << 20) ? cached : local;
+	auto* out = reinterpret_cast<Word*>(to);
+	if (!plan || plan->length() != len) plan.emplace(a.size(), b.size(), out, std::countr_zero(len), square);
+	plan->bind_output(out);
+	plan->multiply(a, b, lower ? blocked_poly::Half::kLower : blocked_poly::Half::kBoth);
+	plan->bind_output(nullptr);
 	if (offset) std::memmove(static_cast<void*>(result.data()), to, count * sizeof(mint));
 	result.resize(count);
 	return result;

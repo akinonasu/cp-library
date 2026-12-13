@@ -645,7 +645,7 @@ public:
 		if (lg_max < kMinLog || lg_max > kMaxLog) std::abort();
 		const size_t table = blocked_ntt::detail::table_words(lg_max), entries = (size_t(1) << lg_max) / 16;
 		roots_ = arena.take(2 * table).data();
-		std::fill_n(roots_, 2 * table, 0u);
+		if (!arena.zero_initialized()) std::fill_n(roots_, 2 * table, 0u);
 		inverse_roots_ = roots_ + table;
 		blocked_ntt::detail::build_table(roots_, entries, blocked_ntt::detail::kRoots[0]);
 		blocked_ntt::detail::build_table(inverse_roots_, entries, blocked_ntt::detail::kRoots[1]);

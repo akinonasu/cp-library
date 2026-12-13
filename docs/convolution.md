@@ -38,3 +38,4 @@ $$\displaystyle c_k = \sum_{i+j=k} a_i b_j$$ を返します。
 [各種畳み込みの参考記事](https://noshi91.hatenablog.com/entry/2020/10/27/175112)。添字・集約・要素同士の演算は各ヘッダーの説明に記載しています。
 
 $$L = \lvert a\rvert + \lvert b\rvert$$ として、NTT・CRT・FFT は時間 $$O(L \log L)$$、その他の環は $$O(L^{\log_2 3})$$、追加空間はいずれも $$O(L)$$ です。
+Linux x86_64 の GCC で AVX2 が使える場合、`mint` の密な畳み込みでは変換長 $$N \le 2^{20}$$ の NTT の表と作業領域をスレッドごとに 1 組まで保持します。保持量は $$O(N)$$ で、同じ変換長の積で再利用します。
