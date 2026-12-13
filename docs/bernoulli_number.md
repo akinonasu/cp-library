@@ -8,6 +8,8 @@ library_category: math/special_numbers
 
 法は 998244353 です。上限 $$n$$ は 0 以上 $$2^{22}$$ 未満とします。
 
+第 $$n$$ 項だけが必要な場合は [single_bernoulli](single_bernoulli.md) を使うと線形時間で求められます。
+
 ```cpp
 #include "lib/math/bernoulli_number.hpp"
 #include <cassert>

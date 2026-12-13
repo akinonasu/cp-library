@@ -407,6 +407,7 @@
 | --- | --- | --- |
 | `math/bell_number.hpp` | Bell 数の列挙 | [使い方](docs/bell_number.md) |
 | `math/bernoulli_number.hpp` | Bernoulli 数の列挙 | [使い方](docs/bernoulli_number.md) |
+| `math/single_bernoulli.hpp` | Bernoulli 数の第 n 項 | [使い方](docs/single_bernoulli.md) |
 | `math/integer_power_table.hpp` | 整数の K 乗の列挙 | [使い方](docs/integer_power_table.md) |
 | `math/montmort_number.hpp` | Montmort 数（完全順列の個数）の列挙 | [使い方](docs/montmort_number.md) |
 | `math/partition_number.hpp` | 分割数の列挙 | [使い方](docs/partition_number.md) |
