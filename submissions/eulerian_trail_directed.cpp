@@ -14,7 +14,7 @@
 #include <vector>
 
 template<bool Directed> class EulerianTrail {
-	struct Arc { int to, id; };
+	struct Slot { unsigned vertex; int value; };
 	int n_;
 	std::vector<std::pair<int, int>> edges_;
 	void vertex([[maybe_unused]] int v) const { assert(0 <= v && v < n_); }
@@ -55,21 +55,22 @@ template<bool Directed> class EulerianTrail {
 			if (n_) result.vertices.push_back(start == -1 ? 0 : start);
 			return result;
 		}
-		std::vector<int> offset(std::size_t(n_) + 1), balance;
-		if constexpr (Directed) balance.resize(n_);
+		struct Index { unsigned base; int degree; };
+		std::vector<Index> index(n_);
 		for (auto [u, v] : edges_) {
-			++offset[u + 1];
-			if constexpr (Directed) ++balance[u], --balance[v];
-			else ++offset[v + 1];
+			++index[u].degree;
+			if constexpr (Directed) ++index[v].base;
+			else ++index[v].degree;
 		}
 		int required = -1, finish = -1, active = -1;
 		for (int v = 0; v < n_; ++v) {
-			if (active == -1 && offset[v + 1]) active = v;
+			if (active == -1 && index[v].degree) active = v;
 			if constexpr (Directed) {
-				if (balance[v] == 1 && required == -1) required = v;
-				else if (balance[v] == -1 && finish == -1) finish = v;
-				else if (balance[v] != 0) return std::nullopt;
-			} else if (offset[v + 1] & 1) {
+				int balance = index[v].degree - int(index[v].base);
+				if (balance == 1 && required == -1) required = v;
+				else if (balance == -1 && finish == -1) finish = v;
+				else if (balance != 0) return std::nullopt;
+			} else if (index[v].degree & 1) {
 				if (required == -1) required = v;
 				else if (finish == -1) finish = v;
 				else return std::nullopt;
@@ -81,38 +82,54 @@ template<bool Directed> class EulerianTrail {
 			if constexpr (Directed) return std::nullopt;
 			else if (start != finish) return std::nullopt;
 		}
-		if (!offset[start + 1]) return std::nullopt;
-		for (int v = 0; v < n_; ++v) offset[v + 1] += offset[v];
-		std::unique_ptr<Arc[]> adjacency(new Arc[offset.back()]);
-		std::vector<int> cursor(offset.begin(), offset.end() - 1);
-		for (int id = 0; id < m; ++id) {
+		if (!index[start].degree) return std::nullopt;
+		std::unique_ptr<Slot[]> adjacency(new Slot[std::size_t(n_) + (Directed ? m : 2 * m)]);
+		unsigned pos = 0;
+		for (int v = 0; v < n_; ++v) {
+			adjacency[pos] = {unsigned(v), index[v].degree};
+			index[v].base = pos;
+			pos += index[v].degree + 1;
+		}
+		for (int id = m; id--;) {
 			auto [u, v] = edges_[id];
-			adjacency[cursor[u]++] = {v, id};
-			if constexpr (!Directed) adjacency[cursor[v]++] = {u, id};
+			auto &x = index[u], &y = index[v];
+			adjacency[x.base + x.degree--] = {y.base, id};
+			if constexpr (!Directed) adjacency[y.base + y.degree--] = {x.base, id};
 		}
-		std::vector<unsigned char> used;
-		if constexpr (!Directed) used.resize(m);
+		std::vector<unsigned long long> used;
+		if constexpr (!Directed) used.resize((m + 63) / 64);
 		Result result{std::vector<int>(std::size_t(m) + 1), std::vector<int>(m)};
-		result.vertices[0] = start;
-		int top = 1, vertex_out = m + 1, edge_out = m;
-		while (top) {
-			int v = result.vertices[top - 1];
-			if constexpr (!Directed)
-				while (cursor[v] > offset[v] && used[adjacency[cursor[v] - 1].id]) --cursor[v];
-			if (cursor[v] > offset[v]) {
-				auto [to, id] = adjacency[--cursor[v]];
-				if constexpr (!Directed) used[id] = 1;
-				result.edges[top - 1] = id;
-				result.vertices[top++] = to;
-			} else {
-				int edge = top > 1 ? result.edges[top - 2] : -1;
-				--top;
-				result.vertices[--vertex_out] = v;
-				if (edge != -1) result.edges[--edge_out] = edge;
+		unsigned current = index[start].base;
+		int top = 0, edge_out = m;
+		for (;;) {
+			Slot *block = adjacency.get() + current;
+			while (top != edge_out && block->value) {
+				auto [to, id] = block[1];
+				block[1] = block[block->value--];
+				if constexpr (!Directed) {
+					auto &word = used[id / 64];
+					auto bit = 1ULL << (id % 64);
+					if (word & bit) continue;
+					word |= bit;
+				}
+				result.vertices[top] = int(current);
+				result.edges[top++] = id;
+				current = to;
+				block = adjacency.get() + current;
 			}
+			result.vertices[edge_out] = int(block->vertex);
+			if (top == edge_out) {
+				for (int i = 0; i < top; ++i) result.vertices[i] = int(adjacency[unsigned(result.vertices[i])].vertex);
+				return result;
+			}
+			if (top == 0) return std::nullopt;
+			--top;
+			current = unsigned(result.vertices[top]);
+			result.edges[--edge_out] = result.edges[top];
+#if defined(__GNUC__) || defined(__clang__)
+			if (top >= 12) __builtin_prefetch(adjacency.get() + unsigned(result.vertices[top - 12]));
+#endif
 		}
-		if (edge_out) return std::nullopt;
-		return result;
 	}
 };
 
@@ -782,7 +799,66 @@ void read_signed_records(FastInput &input, std::size_t count, Emit emit) {
 }
 
 
-#line 4 "test/eulerian_trail_directed.test.cpp"
+#line 1 "components/fast_io_output_values.hpp"
+
+
+
+#line 8 "components/fast_io_output_values.hpp"
+
+namespace fast_io_detail {
+struct UnsignedValues {
+	static char *padded8(char *out, std::uint32_t value) {
+		char digits[16];
+		BulkOutput::number(digits, value + 100000000);
+		std::memcpy(out, digits + 1, 8);
+		return out + 8;
+	}
+	static char *number(char *out, std::uint64_t value) {
+		constexpr std::uint64_t block = 100000000;
+		if (value >= block * block) {
+			out = BulkOutput::small(out, std::uint32_t(value / (block * block)));
+			value %= block * block;
+			out = padded8(out, std::uint32_t(value / block));
+			return padded8(out, std::uint32_t(value % block));
+		}
+		if (value >= block) {
+			out = BulkOutput::number(out, std::uint32_t(value / block));
+			return padded8(out, std::uint32_t(value % block));
+		}
+		return BulkOutput::number(out, std::uint32_t(value));
+	}
+	template<class UInt, class Read> struct Block {
+		std::size_t base, count;
+		Read &read;
+		char separator, ending;
+		std::size_t decimal_capacity() const { return count * (sizeof(UInt) <= 4 ? 11 : 21); }
+		char *to_chars(char *out) const {
+			char *p = out;
+			for (std::size_t i = 0; i < count; ++i) {
+				if constexpr (sizeof(UInt) <= 4) p = BulkOutput::number(p, std::uint32_t(read(base + i)));
+				else p = number(p, std::uint64_t(read(base + i)));
+				*p++ = separator;
+			}
+			p[-1] = ending;
+			return p;
+		}
+	};
+};
+}
+
+template<class UInt = std::uint64_t, class Read>
+void write_unsigned_values(FastOutput &output, std::size_t count, Read read, char separator = ' ', char ending = '\n') {
+	static_assert(std::is_integral_v<UInt> && std::is_unsigned_v<UInt> && sizeof(UInt) <= 8 && !std::is_same_v<UInt, bool>);
+	constexpr std::size_t block = (1 << 16) / (sizeof(UInt) <= 4 ? 11 : 21);
+	for (std::size_t base = 0; base < count;) {
+		const auto n = std::min(count - base, block);
+		output.write(fast_io_detail::UnsignedValues::Block<UInt, Read>{base, n, read, separator, base + n == count ? ending : separator});
+		base += n;
+	}
+}
+
+
+#line 5 "test/eulerian_trail_directed.test.cpp"
 
 int main() {
 	FastInput input;
@@ -798,14 +874,8 @@ int main() {
 		auto result = graph.solve();
 		if (!result) { output.println("No"); continue; }
 		output.println("Yes");
-		for (int i = 0; i <= m; ++i) {
-			output.write(result->vertices[i]);
-			output.write(i == m ? '\n' : ' ');
-		}
-		for (int i = 0; i < m; ++i) {
-			output.write(result->edges[i]);
-			output.write(i + 1 == m ? '\n' : ' ');
-		}
+		write_unsigned_values<unsigned>(output, result->vertices.size(), [&](std::size_t i) { return result->vertices[i]; });
+		write_unsigned_values<unsigned>(output, result->edges.size(), [&](std::size_t i) { return result->edges[i]; });
 		if (!m) output.write('\n');
 	}
 }

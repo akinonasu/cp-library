@@ -11,6 +11,7 @@
 #include <cassert>
 #include <bit>
 #include <limits>
+#include <type_traits>
 #include <vector>
 
 template <class T>
@@ -38,14 +39,15 @@ class FenwickSum {
 	}
 	void add_pair(int p, const T &x, int q, const T &y) {
 		assert(0 <= p && p < size() && 0 <= q && q < size());
-		unsigned a = unsigned(p) + 1, b = unsigned(q) + 1;
-		while (a != b && (a <= data.size() || b <= data.size())) {
-			if (a < b) data[a - 1] += x, a += a & -a;
-			else data[b - 1] += y, b += b & -b;
-		}
+		unsigned shared = unsigned(p) | ((1u << std::bit_width(unsigned(p ^ q))) - 1);
+		unsigned end = shared < data.size() ? shared : unsigned(data.size());
+		for (unsigned i = p; i < end; i |= i + 1) data[i] += x;
+		for (unsigned i = q; i < end; i |= i + 1) data[i] += y;
+		if (shared >= data.size()) return;
 		T both = x;
 		both += y;
-		for (; a <= data.size(); a += a & -a) data[a - 1] += both;
+		if constexpr (std::is_integral_v<T>) if (both == 0) return;
+		for (unsigned i = shared; i < data.size(); i |= i + 1) data[i] += both;
 	}
 	T prefix(int r) const {
 		assert(0 <= r && r <= size());
@@ -89,7 +91,7 @@ class FenwickSum {
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <type_traits>
+#line 9 "components/radix_sort.hpp"
 #include <utility>
 #line 11 "components/radix_sort.hpp"
 

@@ -419,7 +419,7 @@ class LCA {
 
 
 
-#line 8 "components/fenwick_sum.hpp"
+#line 9 "components/fenwick_sum.hpp"
 
 template <class T>
 class FenwickSum {
@@ -446,14 +446,15 @@ class FenwickSum {
 	}
 	void add_pair(int p, const T &x, int q, const T &y) {
 		assert(0 <= p && p < size() && 0 <= q && q < size());
-		unsigned a = unsigned(p) + 1, b = unsigned(q) + 1;
-		while (a != b && (a <= data.size() || b <= data.size())) {
-			if (a < b) data[a - 1] += x, a += a & -a;
-			else data[b - 1] += y, b += b & -b;
-		}
+		unsigned shared = unsigned(p) | ((1u << std::bit_width(unsigned(p ^ q))) - 1);
+		unsigned end = shared < data.size() ? shared : unsigned(data.size());
+		for (unsigned i = p; i < end; i |= i + 1) data[i] += x;
+		for (unsigned i = q; i < end; i |= i + 1) data[i] += y;
+		if (shared >= data.size()) return;
 		T both = x;
 		both += y;
-		for (; a <= data.size(); a += a & -a) data[a - 1] += both;
+		if constexpr (std::is_integral_v<T>) if (both == 0) return;
+		for (unsigned i = shared; i < data.size(); i |= i + 1) data[i] += both;
 	}
 	T prefix(int r) const {
 		assert(0 <= r && r <= size());
@@ -1152,7 +1153,7 @@ void read_signed_records(FastInput &input, std::size_t count, Emit emit) {
 int main() {
 	FastInput input;
 	FastOutput output;
-	int n, q;
+	int n = 0, q = 0;
 	input.read(n), input.read(q);
 	std::vector<long long> values(n);
 	int vertex = 0;
@@ -1160,24 +1161,34 @@ int main() {
 	LCA tree(n);
 	read_unsigned_records<2>(input, n - 1, [&](unsigned u, unsigned v) { tree.add_edge(u, v); });
 	tree.build();
-	std::vector<int> first(n), last(n);
 	std::vector<long long> difference(n);
 	for (int v = 0; v < n; ++v) {
 		auto [l, r] = tree.subtree(v);
-		first[v] = l, last[v] = r;
 		difference[l] += values[v];
 		if (r < n) difference[r] -= values[v];
 	}
 	FenwickSum<long long> sums(difference);
 	read_unsigned_records<3>(input, q, [&](unsigned type, unsigned u, unsigned x) {
 		if (!type) {
+			auto [l, r] = tree.subtree(u);
 			values[u] += x;
-			if (last[u] < n) sums.add_pair(first[u], x, last[u], -static_cast<long long>(x));
-			else sums.add(first[u], x);
+			if (r < n) sums.add_pair(l, x, r, -static_cast<long long>(x));
+			else sums.add(l, x);
 		} else {
-			int w = tree.lca(u, x);
-			long long answer = sums.prefix(first[u] + 1) + sums.prefix(first[x] + 1) - 2 * sums.prefix(first[w] + 1) + values[w];
-			output.println(answer);
+			auto [a, end] = tree.subtree(u);
+			auto [b, other_end] = tree.subtree(x);
+			if (a > b) {
+				std::swap(a, b);
+				std::swap(u, x);
+				end = other_end;
+			}
+			if (b < end) {
+				output.println(sums.prefix(b + 1) - sums.prefix(a + 1) + values[u]);
+			} else {
+				int w = tree.lca(u, x);
+				int c = tree.subtree(w).first + 1;
+				output.println(sums.prefix(a + 1) + sums.prefix(b + 1) - 2 * sums.prefix(c) + values[w]);
+			}
 		}
 	});
 }
