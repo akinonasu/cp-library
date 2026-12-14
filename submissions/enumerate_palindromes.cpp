@@ -12,6 +12,50 @@
 #include <utility>
 #include <vector>
 
+template <class Sequence> requires requires(const Sequence &s) { s.size(); s[0]; }
+std::vector<int> palindrome_lengths(const Sequence &s) {
+	assert(s.size() <= std::size_t(std::numeric_limits<int>::max()));
+	int n = int(s.size());
+	if (!n) return {};
+	std::vector<int> result(2 * std::size_t(n) - 1);
+	int first = 1;
+	while (first < n && s[first] == s[0]) ++first;
+	for (int i = 0; i < first; ++i) {
+		result[2 * std::size_t(i)] = 2 * (std::min(i + 1, first - i) - 1) + 1;
+		if (i) result[2 * std::size_t(i) - 1] = 2 * std::min(i, first - i);
+	}
+	for (int i = first, k = 1; i < n;) {
+		int limit = std::min(i + 1, n - i);
+		while (k < limit && s[i - k] == s[i + k]) ++k;
+		result[2 * std::size_t(i)] = 2 * (k - 1) + 1;
+		int j = 1;
+		while (j < k) {
+			int reflected = result[2 * std::size_t(i - j)] / 2 + 1;
+			if (reflected == k - j) break;
+			result[2 * std::size_t(i + j)] = 2 * (std::min(reflected, k - j) - 1) + 1;
+			++j;
+		}
+		i += j;
+		k = std::max(k - j, 1);
+	}
+	for (int i = first, k = 0; i < n;) {
+		int limit = std::min(i, n - i);
+		while (k < limit && s[i - k - 1] == s[i + k]) ++k;
+		result[2 * std::size_t(i) - 1] = 2 * k;
+		int j = 1;
+		while (j < k) {
+			int reflected = result[2 * std::size_t(i - j) - 1] / 2;
+			if (reflected == k - j) break;
+			result[2 * std::size_t(i + j) - 1] = 2 * std::min(reflected, k - j);
+			++j;
+		}
+		i += j;
+		k = std::max(k - j, 0);
+	}
+	return result;
+}
+inline std::vector<int> palindrome_lengths(std::string_view s) { return palindrome_lengths<std::string_view>(s); }
+
 class Manacher {
   public:
 	std::vector<int> odd, even;
@@ -88,6 +132,14 @@ class Manacher {
 		return result;
 	}
 };
+
+
+#line 1 "components/fast_io_output_values.hpp"
+
+
+
+#line 1 "components/fast_io_output.hpp"
+
 
 
 #line 1 "components/fast_io.hpp"
@@ -282,10 +334,9 @@ public:
 	}
 	void write(char c) { *reserve(1) = c; ++length; }
 	void write(__uint128_t value) {
-		char digits[40];
-		char *end = digits + sizeof(digits), *begin = end;
-		do { *--begin = char('0' + value % 10); value /= 10; } while (value);
-		write(std::string_view(begin, end - begin));
+		if (value <= UINT64_MAX) return write(std::uint64_t(value));
+		write(value / 10000);
+		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
 		__uint128_t magnitude = __uint128_t(value);
@@ -327,6 +378,132 @@ public:
 };
 
 
+#line 7 "components/fast_io_output.hpp"
+
+namespace fast_io_detail {
+struct BulkOutput {
+	static char *small(char *out, std::uint32_t value) {
+		unsigned n = 1 + (value >= 10) + (value >= 100) + (value >= 1000);
+		if constexpr (std::endian::native == std::endian::little) {
+			std::uint32_t word;
+			std::memcpy(&word, FastOutput::quads[value].data(), 4);
+			word >>= (4 - n) * 8;
+			std::memcpy(out, &word, 4);
+		} else std::memcpy(out, FastOutput::quads[value].data() + 4 - n, n);
+		return out + n;
+	}
+	static char *number(char *out, std::uint32_t value) {
+		if (value >= 100000000) {
+			out = small(out, value / 100000000);
+			value %= 100000000;
+			std::memcpy(out, FastOutput::quads[value / 10000].data(), 4);
+			std::memcpy(out + 4, FastOutput::quads[value % 10000].data(), 4);
+			return out + 8;
+		}
+		if (value >= 10000) {
+			out = small(out, value / 10000);
+			std::memcpy(out, FastOutput::quads[value % 10000].data(), 4);
+			return out + 4;
+		}
+		return small(out, value);
+	}
+	template<std::size_t Fields, class Read>
+#if defined(__GNUC__) || defined(__clang__)
+	[[gnu::noinline]]
+#endif
+	static void records(FastOutput &out, std::size_t count, Read read) {
+		constexpr auto bytes = 11 * Fields;
+		constexpr auto block = std::max<std::size_t>(1, (1 << 16) / bytes);
+		for (std::size_t base = 0; base < count;) {
+			const auto n = std::min(count - base, block);
+			char *begin = out.reserve(n * bytes), *p = begin;
+			for (std::size_t i = 0; i < n; ++i) {
+				auto values = read(base + i);
+				for (std::size_t j = 0; j < Fields; ++j) {
+					p = number(p, std::uint32_t(values[j]));
+					*p++ = j + 1 == Fields ? '\n' : ' ';
+				}
+			}
+			out.length += p - begin;
+			base += n;
+		}
+	}
+	static void write(FastOutput &out, std::string_view text) {
+		if (text.size() <= (1 << 16)) return out.write(text);
+		if (out.length && !out.flush()) throw std::runtime_error("output failed");
+		std::size_t done = 0;
+		while (done < text.size()) {
+			const auto written = std::fwrite(text.data() + done, 1, text.size() - done, out.file);
+			if (!written) throw std::runtime_error("output failed");
+			done += written;
+		}
+	}
+};
+
+}
+
+template<std::size_t Fields, class Read>
+void write_unsigned_records(FastOutput &output, std::size_t count, Read read) {
+	static_assert(Fields > 0 && Fields <= std::numeric_limits<std::size_t>::max() / 11);
+	fast_io_detail::BulkOutput::records<Fields>(output, count, std::move(read));
+}
+
+
+#line 8 "components/fast_io_output_values.hpp"
+
+namespace fast_io_detail {
+struct UnsignedValues {
+	static char *padded8(char *out, std::uint32_t value) {
+		char digits[16];
+		BulkOutput::number(digits, value + 100000000);
+		std::memcpy(out, digits + 1, 8);
+		return out + 8;
+	}
+	static char *number(char *out, std::uint64_t value) {
+		constexpr std::uint64_t block = 100000000;
+		if (value >= block * block) {
+			out = BulkOutput::small(out, std::uint32_t(value / (block * block)));
+			value %= block * block;
+			out = padded8(out, std::uint32_t(value / block));
+			return padded8(out, std::uint32_t(value % block));
+		}
+		if (value >= block) {
+			out = BulkOutput::number(out, std::uint32_t(value / block));
+			return padded8(out, std::uint32_t(value % block));
+		}
+		return BulkOutput::number(out, std::uint32_t(value));
+	}
+	template<class UInt, class Read> struct Block {
+		std::size_t base, count;
+		Read &read;
+		char separator, ending;
+		std::size_t decimal_capacity() const { return count * (sizeof(UInt) <= 4 ? 11 : 21); }
+		char *to_chars(char *out) const {
+			char *p = out;
+			for (std::size_t i = 0; i < count; ++i) {
+				if constexpr (sizeof(UInt) <= 4) p = BulkOutput::number(p, std::uint32_t(read(base + i)));
+				else p = number(p, std::uint64_t(read(base + i)));
+				*p++ = separator;
+			}
+			p[-1] = ending;
+			return p;
+		}
+	};
+};
+}
+
+template<class UInt = std::uint64_t, class Read>
+void write_unsigned_values(FastOutput &output, std::size_t count, Read read, char separator = ' ', char ending = '\n') {
+	static_assert(std::is_integral_v<UInt> && std::is_unsigned_v<UInt> && sizeof(UInt) <= 8 && !std::is_same_v<UInt, bool>);
+	constexpr std::size_t block = (1 << 16) / (sizeof(UInt) <= 4 ? 11 : 21);
+	for (std::size_t base = 0; base < count;) {
+		const auto n = std::min(count - base, block);
+		output.write(fast_io_detail::UnsignedValues::Block<UInt, Read>{base, n, read, separator, base + n == count ? ending : separator});
+		base += n;
+	}
+}
+
+
 #line 4 "test/enumerate_palindromes.test.cpp"
 
 int main() {
@@ -334,10 +511,7 @@ int main() {
 	FastOutput output;
 	std::string s;
 	input.read(s);
-	auto lengths = Manacher(s).lengths();
-	for (std::size_t i = 0; i < lengths.size(); ++i) {
-		if (i) output.write(' ');
-		output.write(lengths[i]);
-	}
-	output.write('\n');
+	auto lengths = palindrome_lengths(s);
+	if (lengths.empty()) output.write('\n');
+	else write_unsigned_values<unsigned>(output, lengths.size(), [&](std::size_t i) { return unsigned(lengths[i]); });
 }

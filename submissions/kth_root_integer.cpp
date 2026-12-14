@@ -47,10 +47,8 @@ inline std::uint64_t cube(std::uint64_t n) {
 			double h = 1 - a * x * x * x;
 			x += x * h * (1.0 / 3 + h * (2.0 / 9 + h * (14.0 / 81)));
 		}
-		std::uint64_t r = std::min(std::uint64_t(1 / x), std::uint64_t(2642245));
-		while (r * r * r > n) --r;
-		while (r < 2642245 && (r + 1) * (r + 1) * (r + 1) <= n) ++r;
-		return r;
+		std::uint64_t r = std::min(std::uint64_t(a * x * x + 0.5), std::uint64_t(2642245));
+		return r - (r * r * r > n);
 	} else {
 		std::uint64_t r = std::cbrt(double(n));
 		while (__uint128_t(r) * r * r > n) --r;
@@ -139,10 +137,9 @@ inline std::uint64_t kth_root(std::uint64_t n, std::uint64_t k) {
 	if (k == 1 || n <= 1) return n;
 	if (k >= unsigned(std::bit_width(n))) return 1;
 	if (k == 2) {
-		std::uint64_t r = std::sqrt(double(n));
-		if (__uint128_t(r) * r > n) --r;
-		if (__uint128_t(r + 1) * (r + 1) <= n) ++r;
-		return r;
+		std::uint64_t r = std::min(std::uint64_t(std::sqrt(double(n))), std::uint64_t(UINT32_MAX - 1));
+		std::uint64_t next = r + 1;
+		return r - (r * r > n) + (next * next <= n);
 	}
 	if (k >= 16) {
 		if (k > 40) return 2;
@@ -361,10 +358,9 @@ public:
 	}
 	void write(char c) { *reserve(1) = c; ++length; }
 	void write(__uint128_t value) {
-		char digits[40];
-		char *end = digits + sizeof(digits), *begin = end;
-		do { *--begin = char('0' + value % 10); value /= 10; } while (value);
-		write(std::string_view(begin, end - begin));
+		if (value <= UINT64_MAX) return write(std::uint64_t(value));
+		write(value / 10000);
+		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
 		__uint128_t magnitude = __uint128_t(value);

@@ -60,8 +60,35 @@ std::vector<int> smawk(int rows, int columns, Better better) {
 #line 1 "components/simd_capabilities.hpp"
 
 
+#line 1 "components/compiler_features.hpp"
 
-#if (defined(__x86_64__) || defined(__i386__)) && defined(__GNUC__) && !defined(__clang__)
+
+
+#if defined(__x86_64__) || defined(__i386__)
+#define CP_X86 1
+#else
+#define CP_X86 0
+#endif
+#if CP_X86 && defined(__GNUC__) && !defined(__clang__)
+#define CP_GCC_X86 1
+#else
+#define CP_GCC_X86 0
+#endif
+#if CP_X86 && (defined(__GNUC__) || defined(__clang__))
+#define CP_GNU_X86 1
+#else
+#define CP_GNU_X86 0
+#endif
+#if CP_GCC_X86 && defined(__linux__) && defined(__x86_64__)
+#define CP_GCC_LINUX64 1
+#else
+#define CP_GCC_LINUX64 0
+#endif
+
+
+#line 4 "components/simd_capabilities.hpp"
+
+#if CP_GCC_X86
 _Pragma("GCC push_options")
 _Pragma("GCC target(\"no-avx512f,avx512f\")")
 #ifdef __AVX512F__
@@ -70,7 +97,7 @@ _Pragma("GCC target(\"no-avx512f,avx512f\")")
 #define CP_LIBRARY_AVX512 0
 #endif
 _Pragma("GCC pop_options")
-#elif (defined(__x86_64__) || defined(__i386__)) && defined(__clang__)
+#elif CP_X86 && defined(__clang__)
 #define CP_LIBRARY_AVX512 1
 #else
 #define CP_LIBRARY_AVX512 0
@@ -188,6 +215,71 @@ struct Kernel {
 			if (bound < value || (bound == value && j * 64 < best)) take(j * 64, j * 64 + 63);
 		}
 		return best;
+	}
+
+	template <bool Minimum>
+	__attribute__((target("avx2"))) static __m256i merge_step32(const U *a, const U *b) {
+		auto low = _mm256_add_epi32(_mm256_set1_epi32(int(a[0])), _mm256_loadu_si256(reinterpret_cast<const __m256i *>(b + 1)));
+		for (int q = 1; q <= 4; ++q) {
+			auto next = _mm256_add_epi32(_mm256_set1_epi32(int(a[q])), _mm256_loadu_si256(reinterpret_cast<const __m256i *>(b + 1 - q)));
+			if constexpr (Minimum) low = _mm256_min_epu32(low, next);
+			else low = _mm256_max_epu32(low, next);
+		}
+		auto high = Minimum ? _mm_set1_epi32(-1) : _mm_setzero_si128();
+		for (int q = 5; q <= 8; ++q) {
+			auto next = _mm_add_epi32(_mm_set1_epi32(int(a[q])), _mm_loadu_si128(reinterpret_cast<const __m128i *>(b + 5 - q)));
+			if constexpr (Minimum) high = _mm_min_epu32(high, next);
+			else high = _mm_max_epu32(high, next);
+		}
+		auto both = _mm256_inserti128_si256(Minimum ? _mm256_set1_epi32(-1) : _mm256_setzero_si256(), high, 1);
+		if constexpr (Minimum) return _mm256_min_epu32(low, both);
+		else return _mm256_max_epu32(low, both);
+	}
+	template <bool Minimum>
+	__attribute__((target("avx2"))) static void merge32(const U *a, const U *b, int n, int m, U *result) {
+		constexpr int chains = 4;
+		int count = n + m - 1, length = (count + chains * 8 - 1) / (chains * 8) * 8;
+		int x[chains], y[chains], position[chains], end[chains];
+		for (int s = 0; s < chains; ++s) {
+			int k = s * length, low = std::max(0, k + 1 - m), high = std::min(k, n - 1);
+			while (low < high) {
+				int mid = low + (high - low) / 2;
+				auto left = std::int64_t(a[mid + 1]) - a[mid], right = std::int64_t(b[k - mid]) - b[k - mid - 1];
+				if (Minimum ? left >= right : left <= right) high = mid;
+				else low = mid + 1;
+			}
+			x[s] = low, y[s] = k - low, position[s] = k, end[s] = std::min(count, k + length);
+			result[k] = a[x[s]] + b[y[s]];
+		}
+		const auto reverse = _mm256_setr_epi32(7, 6, 5, 4, 3, 2, 1, 0);
+		for (int t = 0; t < length; t += 8) {
+#pragma GCC unroll 4
+			for (int s = 0; s < chains; ++s) {
+				int &i = x[s], &j = y[s], &k = position[s];
+				if (k + 8 < end[s] && i + 8 < n && j >= 3 && j + 8 < m) {
+					auto values = merge_step32<Minimum>(a + i, b + j);
+					_mm256_storeu_si256(reinterpret_cast<__m256i *>(result + k + 1), values);
+					auto diagonal = _mm256_add_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(a + i)),
+						_mm256_permutevar8x32_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(b + j + 1)), reverse));
+					unsigned mask = unsigned(_mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpeq_epi32(diagonal,
+						_mm256_permutevar8x32_epi32(values, _mm256_set1_epi32(7))))));
+					int q = std::countr_zero(mask | 0x100u);
+					i += q, j += 8 - q, k += 8;
+				} else {
+					int last = std::min(end[s] - 1, k + 8);
+					while (k < last) {
+						bool left = j + 1 == m;
+						if (i + 1 < n && j + 1 < m) {
+							auto u = std::int64_t(a[i + 1]) - a[i], v = std::int64_t(b[j + 1]) - b[j];
+							left = Minimum ? u < v : v < u;
+						}
+						if (left) ++i;
+						else ++j;
+						result[++k] = a[i] + b[j];
+					}
+				}
+			}
+		}
 	}
 #if defined(__SIZEOF_INT128__) && CP_LIBRARY_AVX512
 	template <class T, bool Minimum>
@@ -347,6 +439,18 @@ std::optional<std::vector<T>> multiply(const std::vector<T> &a, const std::vecto
 	};
 	bool convex = W(bmax) - W(bmin) <= std::numeric_limits<std::int64_t>::max() ? same_curvature.template operator()<std::int64_t>() : same_curvature.template operator()<W>();
 	if (convex) {
+#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
+		if constexpr (std::is_same_v<T, std::uint32_t>) if (length >= 4096 && length < std::numeric_limits<int>::max() - 128
+			&& std::int64_t(std::max(n, m)) <= 4 * std::int64_t(std::min(n, m)) && available()) {
+			W afirst = W(a[1]) - W(a[0]), alast = W(a[n - 1]) - W(a[n - 2]);
+			W bfirst = W(b[1]) - W(b[0]), blast = W(b[m - 1]) - W(b[m - 2]);
+			if (Minimum ? bfirst < alast && afirst < blast : alast < bfirst && blast < afirst) {
+				result.resize(length);
+				Kernel::merge32<Minimum>(a.data(), b.data(), n, m, result.data());
+				return result;
+			}
+		}
+#endif
 #if CP_LIBRARY_AVX512
 		if constexpr (sizeof(T) == 8) if (length >= 4096 && length < std::numeric_limits<int>::max() - 128
 			&& std::int64_t(std::max(n, m)) <= 4 * std::int64_t(std::min(n, m)) && available() && __builtin_cpu_supports("avx512f")) {
@@ -390,6 +494,19 @@ std::optional<std::vector<T>> multiply(const std::vector<T> &a, const std::vecto
 	std::size_t capacity = std::vector<std::uint32_t>{}.max_size();
 	std::size_t groups = (std::size_t(length) + Kernel::group - 1) / Kernel::group;
 	if (capacity < 2 * Kernel::pad || std::size_t(n) > capacity - 2 * Kernel::pad || std::size_t(m) > capacity || groups > capacity / Kernel::group) return std::nullopt;
+	if constexpr (Minimum && std::is_same_v<T, std::uint32_t>) {
+		if (W(*amax) + 2 * W(bmax) < W(std::numeric_limits<std::uint32_t>::max())) {
+			auto x = std::make_unique_for_overwrite<std::uint32_t[]>(std::size_t(n) + 2 * Kernel::pad);
+			std::uint32_t padding = std::numeric_limits<std::uint32_t>::max() - bmax;
+			std::fill_n(x.get(), Kernel::pad, padding);
+			std::fill_n(x.get() + Kernel::pad + n, Kernel::pad, padding);
+			std::copy(a.begin(), a.end(), x.get() + Kernel::pad);
+			result.resize(groups * Kernel::group);
+			if (!Kernel::multiply(x.get() + Kernel::pad, b.data(), n, m, result.data(), result.size(), std::uint64_t(n + m) * 16)) return std::nullopt;
+			result.resize(length);
+			return result;
+		}
+	}
 	W abase = Minimum ? W(*amin) : W(*amax), bbase = Minimum ? W(bmin) : W(bmax), offset = abase + bbase;
 	auto x = std::make_unique_for_overwrite<std::uint32_t[]>(std::size_t(n) + 2 * Kernel::pad);
 	auto y = std::make_unique_for_overwrite<std::uint32_t[]>(m);
@@ -421,6 +538,7 @@ std::optional<std::vector<T>> multiply(const std::vector<T> &a, const std::vecto
 #line 9 "components/min_plus_convolution_envelope.hpp"
 #include <span>
 #line 14 "components/min_plus_convolution_envelope.hpp"
+#include <utility>
 #if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
 #include <immintrin.h>
 #endif
@@ -433,6 +551,36 @@ std::optional<std::vector<T>> multiply(const std::vector<T> &a, const std::vecto
 namespace min_plus_convolution_envelope_detail {
 struct Envelope {
 	struct Entry { int offset, end; std::uint32_t bias; };
+	struct Rank {
+		std::int64_t minimum = 0, maximum = 0;
+		int shift = 0, calls = 0;
+		std::span<const std::uint32_t> input;
+		std::vector<std::pair<int, int>> values;
+		Rank(std::span<const std::uint32_t> a, int m) : input(a.size() >= 4096 && m >= 4096 ? a : std::span<const std::uint32_t>{}) {}
+		void build() {
+			if (input.empty()) return;
+			auto a = input;
+			int n = int(a.size());
+			auto slope = [&](int i) { return std::int64_t(a[i + 1]) - a[i]; };
+			minimum = slope(n - 2), maximum = slope(0) + 1;
+			std::uint64_t span = std::uint64_t(maximum - minimum);
+			while ((span >> shift) >= 4096) ++shift;
+			values.resize(std::size_t(span >> shift) + 1);
+			int rank = n - 1;
+			auto query = [&](std::int64_t value) {
+				while (rank && slope(rank - 1) < value) --rank;
+				return rank;
+			};
+			for (std::size_t i = 0; i < values.size(); ++i) {
+				auto first = minimum + (std::int64_t(i) << shift);
+				int high = query(first), low = query(first + (std::int64_t(1) << shift) - 1);
+				values[i] = {low, high};
+			}
+		}
+		std::pair<int, int> operator()(std::int64_t threshold) const {
+			return values[std::uint64_t(std::clamp(threshold, minimum, maximum) - minimum) >> shift];
+		}
+	};
 #if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
 	template <int step>
 	__attribute__((target("avx2"))) static int window(std::span<const std::uint32_t> a, const Entry &x, const Entry &y, int t) {
@@ -445,8 +593,21 @@ struct Envelope {
 		else return std::countl_zero((loses << 24) | 0x800000u);
 	}
 #endif
-	template <int step>
-	static int crossing(std::span<const std::uint32_t> a, const Entry &x, const Entry &y, int low, int high, [[maybe_unused]] bool simd) {
+	template <int step, bool Ranked>
+	static int crossing(std::span<const std::uint32_t> a, const Entry &x, const Entry &y, int low, int high, [[maybe_unused]] bool simd, Rank &rank) {
+		if constexpr (Ranked) {
+			int distance = step * (y.offset - x.offset);
+			if (distance <= 1024 && rank.values.empty() && high - low > 64 && ++rank.calls == 1024) rank.build();
+			if (distance <= 1024 && !rank.values.empty()) {
+				std::int64_t gap = std::int64_t(x.bias) - y.bias;
+				std::int64_t threshold = gap / distance;
+				threshold += threshold * distance < gap;
+				auto [left, right] = rank(step == 1 ? threshold : 1 - threshold);
+				int wins = step == 1 ? left - distance - x.offset : x.offset - right - distance;
+				int loses = step == 1 ? right - x.offset : x.offset - left;
+				low = std::max(low, wins), high = std::min(high, loses);
+			}
+		}
 		while (high - low > 8) {
 			int mid = low + (high - low) / 2;
 			(a[x.offset + step * mid] + x.bias <= a[y.offset + step * mid] + y.bias ? low : high) = mid;
@@ -461,9 +622,9 @@ struct Envelope {
 		}
 		return low;
 	}
-	template <int step>
+	template <int step, bool Ranked>
 	static void sweep(std::span<const std::uint32_t> a, std::span<const std::uint32_t> b, std::vector<std::uint32_t> &c,
-		int first, int entering, int count, std::vector<Entry> &stack, bool simd) {
+		int first, int entering, int count, std::vector<Entry> &stack, bool simd, Rank &rank) {
 		int n = int(a.size());
 		stack.clear();
 		auto value = [&](const Entry &e, int t) { return a[e.offset + step * t] + e.bias; };
@@ -480,7 +641,7 @@ struct Envelope {
 				int low = t;
 				for (;;) {
 					if (value(next, top.end) > value(top, top.end)) {
-						next.end = crossing<step>(a, next, top, low, top.end, simd);
+						next.end = crossing<step, Ranked>(a, next, top, low, top.end, simd, rank);
 						stack.push_back(top);
 						break;
 					}
@@ -505,7 +666,8 @@ struct Envelope {
 			t = last + 1;
 		}
 	}
-	static std::vector<std::uint32_t> run(std::span<const std::uint32_t> a, std::span<const std::uint32_t> b) {
+	template <bool Ranked>
+	static std::vector<std::uint32_t> execute(std::span<const std::uint32_t> a, std::span<const std::uint32_t> b) {
 		int n = int(a.size()), m = int(b.size());
 		std::vector<std::uint32_t> c(n + m - 1, std::numeric_limits<std::uint32_t>::max());
 		std::vector<Entry> stack;
@@ -514,12 +676,27 @@ struct Envelope {
 #if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__)) && !defined(MIN_PLUS_CONVOLUTION_DISABLE_AVX2)
 		simd = __builtin_cpu_supports("avx2");
 #endif
+		Rank rank(Ranked ? a : std::span<const std::uint32_t>{}, m);
 		for (int j = 0; j < m; j += n) {
 			int end = std::min(m, j + n);
-			sweep<1>(a, b, c, j, j, end - j, stack, simd);
-			sweep<-1>(a, b, c, end + n - 2, end - 1, end - j, stack, simd);
+			sweep<1, Ranked>(a, b, c, j, j, end - j, stack, simd, rank);
+			sweep<-1, Ranked>(a, b, c, end + n - 2, end - 1, end - j, stack, simd, rank);
 		}
 		return c;
+	}
+	static std::vector<std::uint32_t> run(std::span<const std::uint32_t> a, std::span<const std::uint32_t> b) {
+		bool ranked = a.size() >= 4096 && b.size() >= 4096;
+		if (ranked) {
+			bool increasing = a.front() <= a[1] && a[a.size() - 2] <= a.back();
+			bool decreasing = a.front() >= a[1] && a[a.size() - 2] >= a.back();
+			for (int i = 1; i < 32 && (increasing || decreasing); ++i) {
+				increasing &= b[i - 1] <= b[i];
+				decreasing &= b[i - 1] >= b[i];
+			}
+			ranked = increasing || decreasing;
+		}
+		if (ranked) return execute<true>(a, b);
+		return execute<false>(a, b);
 	}
 };
 
@@ -543,6 +720,7 @@ std::optional<std::vector<T>> multiply(const std::vector<T> &a, const std::vecto
 	for (T value : b) bmin_value = std::min(bmin_value, value), bmax_value = std::max(bmax_value, value);
 	W bmin = W(bmin_value), bmax = W(bmax_value);
 	if (amin + bmin < W(std::numeric_limits<T>::lowest()) || amax + bmax > W(std::numeric_limits<T>::max()) || amax - amin + bmax - bmin > W(std::numeric_limits<std::uint32_t>::max())) return std::nullopt;
+	if constexpr (minimum && std::is_same_v<T, std::uint32_t>) return Envelope::run(a, b);
 	W abase = minimum ? amin : amax, bbase = minimum ? bmin : bmax, offset = abase + bbase;
 	auto x = std::make_unique_for_overwrite<std::uint32_t[]>(n);
 	auto y = std::make_unique_for_overwrite<std::uint32_t[]>(m);
@@ -566,8 +744,6 @@ std::optional<std::vector<T>> multiply(const std::vector<T> &a, const std::vecto
 
 #line 11 "convolution/min_plus_convolution.hpp"
 #include <functional>
-#line 15 "convolution/min_plus_convolution.hpp"
-#include <utility>
 #line 17 "convolution/min_plus_convolution.hpp"
 
 namespace min_plus_convolution_detail {
@@ -654,6 +830,8 @@ std::vector<T> max_plus_convolution_convex(const std::vector<T> &a, const std::v
 #line 1 "components/fast_io_bulk.hpp"
 
 
+
+#line 5 "components/fast_io_bulk.hpp"
 
 #line 1 "components/fast_io_output.hpp"
 
@@ -849,10 +1027,9 @@ public:
 	}
 	void write(char c) { *reserve(1) = c; ++length; }
 	void write(__uint128_t value) {
-		char digits[40];
-		char *end = digits + sizeof(digits), *begin = end;
-		do { *--begin = char('0' + value % 10); value /= 10; } while (value);
-		write(std::string_view(begin, end - begin));
+		if (value <= UINT64_MAX) return write(std::uint64_t(value));
+		write(value / 10000);
+		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
 		__uint128_t magnitude = __uint128_t(value);
@@ -965,9 +1142,9 @@ void write_unsigned_records(FastOutput &output, std::size_t count, Read read) {
 }
 
 
-#line 8 "components/fast_io_bulk.hpp"
+#line 10 "components/fast_io_bulk.hpp"
 
-#if defined(__linux__) && defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+#if CP_GCC_LINUX64
 #include <immintrin.h>
 #pragma GCC push_options
 _Pragma("GCC target(\"avx2\")")
@@ -986,24 +1163,41 @@ struct BulkInput {
 		return unsigned(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_max_epu8(bytes, _mm256_set1_epi8(' ')), _mm256_set1_epi8(' '))));
 	}
 
-	[[gnu::always_inline]] static __m256i two(const char *&p, __m256i &invalid) {
+	template <bool Signed = false>
+	[[gnu::always_inline]] static __m256i two(const char *&p, __m256i &invalid, unsigned *signs = nullptr) {
 		const auto bytes = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(p));
 		const unsigned sep = separators(bytes), a = std::countr_zero(sep), b = std::countr_zero(sep & (sep - 1));
-		if (a < 1 || a > 10 || b <= a + 1 || b - a - 1 > 10) [[unlikely]] {
+		unsigned n0 = 0, n1 = 0;
+		if constexpr (Signed) {
+			if (a < 1 || a > 11 || b <= a + 1 || b - a - 1 > 11) [[unlikely]] {
+				invalid = _mm256_set1_epi32(-1);
+				p += std::min(b + 1, 32u);
+				*signs = 0;
+				return _mm256_setzero_si256();
+			}
+			n0 = p[0] == '-', n1 = p[a + 1] == '-';
+			*signs = n0 | (n1 << 1);
+		}
+		if (a < n0 + 1 || a - n0 > 10 || b <= a + n1 + 1 || b - a - n1 - 1 > 10) [[unlikely]] {
 			invalid = _mm256_set1_epi32(-1);
 			p += std::min(b + 1, 32u);
 			return _mm256_setzero_si256();
 		}
-		const auto window = _mm256_inserti128_si256(bytes, _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + a + 1)), 1);
-		const auto control = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[b - a - 1].data())),
-			_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[a].data())));
+		auto window = bytes;
+		if constexpr (Signed) window = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i *>(p + a + 1 + n1)), _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + n0)));
+		else window = _mm256_inserti128_si256(bytes, _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + a + 1)), 1);
+		const auto control = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[b - a - n1 - 1].data())),
+			_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[a - n0].data())));
 		const auto digits = _mm256_shuffle_epi8(_mm256_sub_epi8(window, _mm256_set1_epi8('0')), control);
 		invalid = _mm256_or_si256(invalid, _mm256_subs_epu8(digits, _mm256_set1_epi8(9)));
 		p += b + 1;
 		return _mm256_madd_epi16(_mm256_maddubs_epi16(digits, _mm256_set1_epi16(0x010a)), _mm256_set1_epi32(0x00010064));
 	}
 
+	template <bool Signed = false>
 	static std::uint32_t one(const char *&p, bool &bad) {
+		bool negative = false;
+		if constexpr (Signed) negative = *p == '-', p += negative;
 		const auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p));
 		const auto spaces = _mm_cmpeq_epi8(_mm_max_epu8(bytes, _mm_set1_epi8(' ')), _mm_set1_epi8(' '));
 		const unsigned n = std::countr_zero(unsigned(_mm_movemask_epi8(spaces)) | 0x10000u);
@@ -1019,9 +1213,10 @@ struct BulkInput {
 		const auto groups = _mm_madd_epi16(_mm_maddubs_epi16(digits, _mm_set1_epi16(0x010a)), _mm_set1_epi32(0x00010064));
 		const auto halves = _mm_madd_epi16(_mm_packus_epi32(groups, groups), _mm_set1_epi32(0x00012710));
 		const std::uint64_t value = std::uint64_t(unsigned(_mm_cvtsi128_si32(halves))) * 100000000 + unsigned(_mm_extract_epi32(halves, 1));
-		bad |= value > 0xffffffffULL;
+		if constexpr (Signed) bad |= value > 2147483647ULL + negative;
+		else bad |= value > 0xffffffffULL;
 		p += n + 1;
-		return std::uint32_t(value);
+		return negative ? 0u - std::uint32_t(value) : std::uint32_t(value);
 	}
 
 	static const char *after_separator(const char *p) {
@@ -1029,6 +1224,7 @@ struct BulkInput {
 		return mask ? p + std::countr_zero(mask) + 1 : nullptr;
 	}
 
+	template <bool Signed = false>
 	static std::size_t lockstep(const char *(&streams)[4], const char *const (&end)[4], unsigned *const (&out)[4], __m256i &invalid) {
 		const char *p[4] = {streams[0], streams[1], streams[2], streams[3]};
 		std::size_t done = 0;
@@ -1038,16 +1234,27 @@ struct BulkInput {
 			const auto steps = std::min(left / 33, std::ptrdiff_t((kCapacity - done) / 2));
 			if (steps <= 0) break;
 			for (auto j = steps; j; --j, done += 2) {
-				const auto g0 = two(p[0], invalid), g1 = two(p[1], invalid), g2 = two(p[2], invalid), g3 = two(p[3], invalid);
+				unsigned signs0 = 0, signs1 = 0, signs2 = 0, signs3 = 0;
+				const auto g0 = two<Signed>(p[0], invalid, &signs0), g1 = two<Signed>(p[1], invalid, &signs1), g2 = two<Signed>(p[2], invalid, &signs2), g3 = two<Signed>(p[3], invalid, &signs3);
 				const auto k = _mm256_set1_epi32(0x00012710);
 				const auto h01 = _mm256_castsi256_ps(_mm256_madd_epi16(_mm256_packus_epi32(g0, g1), k));
 				const auto h23 = _mm256_castsi256_ps(_mm256_madd_epi16(_mm256_packus_epi32(g2, g3), k));
 				const auto high = _mm256_castps_si256(_mm256_shuffle_ps(h01, h23, 0x88));
 				const auto low = _mm256_castps_si256(_mm256_shuffle_ps(h01, h23, 0xdd));
-				const auto overflow = _mm256_or_si256(_mm256_cmpgt_epi32(high, _mm256_set1_epi32(42)),
-					_mm256_and_si256(_mm256_cmpeq_epi32(high, _mm256_set1_epi32(42)), _mm256_cmpgt_epi32(low, _mm256_set1_epi32(94967295))));
+				auto max_high = _mm256_set1_epi32(42), max_low = _mm256_set1_epi32(94967295);
+				auto signs = _mm256_setzero_si256();
+				if constexpr (Signed) {
+					signs = _mm256_setr_epi32(signs0 & 1, signs1 & 1, signs2 & 1, signs3 & 1, signs0 >> 1, signs1 >> 1, signs2 >> 1, signs3 >> 1);
+					max_high = _mm256_set1_epi32(21), max_low = _mm256_add_epi32(_mm256_set1_epi32(47483647), signs);
+				}
+				const auto overflow = _mm256_or_si256(_mm256_cmpgt_epi32(high, max_high),
+					_mm256_and_si256(_mm256_cmpeq_epi32(high, max_high), _mm256_cmpgt_epi32(low, max_low)));
 				invalid = _mm256_or_si256(invalid, overflow);
-				const auto value = _mm256_add_epi32(_mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)), low);
+				auto value = _mm256_add_epi32(_mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)), low);
+				if constexpr (Signed) {
+					const auto mask = _mm256_sub_epi32(_mm256_setzero_si256(), signs);
+					value = _mm256_sub_epi32(_mm256_xor_si256(value, mask), mask);
+				}
 				const auto q = _mm256_permutevar8x32_epi32(value, _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7));
 				const auto q01 = _mm256_castsi256_si128(q), q23 = _mm256_extracti128_si256(q, 1);
 				_mm_storel_epi64(reinterpret_cast<__m128i *>(out[0] + done), q01);
@@ -1060,7 +1267,7 @@ struct BulkInput {
 		return done;
 	}
 
-	template <class Emit>
+	template <bool Signed = false, class Emit>
 	static std::size_t chunk_blocks(const char *&p, const char *limit, std::size_t count, unsigned *const (&out)[4], Emit &&emit) {
 		const auto bytes = std::min({kChunk, 2 * (count - 32), std::size_t(limit - p) - 64}) & ~std::size_t(3);
 		const std::size_t stream = bytes / 4;
@@ -1069,12 +1276,12 @@ struct BulkInput {
 		if (!p1 || !p2 || !p3 || !last) return 0;
 		const char *s[4] = {p, p1, p2, p3}, *const end[4] = {p1, p2, p3, last};
 		auto invalid = _mm256_setzero_si256();
-		const auto done = lockstep(s, end, out, invalid);
+		const auto done = lockstep<Signed>(s, end, out, invalid);
 		bool bad = !_mm256_testz_si256(invalid, invalid);
 		std::size_t n[4];
 		for (int k = 0; k < 4; ++k) {
 			n[k] = done;
-			while (s[k] < end[k] && n[k] < kCapacity) out[k][n[k]++] = one(s[k], bad);
+			while (s[k] < end[k] && n[k] < kCapacity) out[k][n[k]++] = one<Signed>(s[k], bad);
 			bad |= s[k] != end[k];
 		}
 		const auto parsed = n[0] + n[1] + n[2] + n[3];
@@ -1095,7 +1302,7 @@ struct BulkInput {
 		});
 	}
 
-	template <class Emit>
+	template <bool Signed = false, class Emit>
 	static void read_blocks(FastInput &in, std::size_t count, Emit emit) {
 		std::unique_ptr<unsigned[]> scratch;
 		std::size_t done = 0;
@@ -1106,7 +1313,7 @@ struct BulkInput {
 			while (chunks && count - done >= 1024 && in.end - p >= 1088) {
 				if (!scratch) scratch = std::make_unique_for_overwrite<unsigned[]>(4 * kCapacity);
 				unsigned *const out[4] = {scratch.get(), scratch.get() + kCapacity, scratch.get() + 2 * kCapacity, scratch.get() + 3 * kCapacity};
-				const auto parsed = chunk_blocks(p, in.end, count - done, out, emit);
+				const auto parsed = chunk_blocks<Signed>(p, in.end, count - done, out, emit);
 				if (!parsed) {
 					chunks = false;
 					break;
@@ -1115,7 +1322,7 @@ struct BulkInput {
 			}
 			unsigned tail[64];
 			std::size_t used = 0;
-			while (done + 2 <= count && in.end - p >= 32) {
+			while (!Signed && done + 2 <= count && in.end - p >= 32) {
 				const char *next = p;
 				auto invalid = _mm256_setzero_si256();
 				const auto groups = two(next, invalid);
@@ -1136,9 +1343,9 @@ struct BulkInput {
 			if (used) emit(tail, used);
 			in.current = p;
 			if (done < count) {
-				unsigned value = 0;
+				std::conditional_t<Signed, std::int32_t, unsigned> value = 0;
 				in.read(value);
-				emit(&value, 1);
+				emit(reinterpret_cast<unsigned *>(&value), 1);
 				++done;
 			}
 		}
@@ -1158,15 +1365,15 @@ struct BulkInput {
 
 
 namespace fast_io_detail {
-template <class Emit, std::size_t... I>
-void emit_record(Emit &emit, const std::uint32_t *values, std::index_sequence<I...>) {
+template <class Emit, class T, std::size_t... I>
+void emit_record(Emit &emit, const T *values, std::index_sequence<I...>) {
 	emit(values[I]...);
 }
 }
 
 template <class Emit>
 void read_unsigned_blocks(FastInput &input, std::size_t count, Emit emit) {
-#if defined(__linux__) && defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+#if CP_GCC_LINUX64
 	if (__builtin_cpu_supports("avx2")) {
 		fast_io_detail::BulkInput::read_blocks(input, count, emit);
 		return;
@@ -1196,6 +1403,46 @@ void read_unsigned_records(FastInput &input, std::size_t count, Emit emit) {
 	std::size_t used = 0;
 	constexpr auto indices = std::make_index_sequence<Fields>();
 	read_unsigned_blocks(input, count * Fields, [&](const std::uint32_t *values, std::size_t n) {
+		std::size_t i = 0;
+		if (used) {
+			while (used < Fields && i < n) pending[used++] = values[i++];
+			if (used == Fields) {
+				fast_io_detail::emit_record(emit, pending.data(), indices);
+				used = 0;
+			}
+		}
+		for (; i < n && n - i >= Fields; i += Fields) fast_io_detail::emit_record(emit, values + i, indices);
+		while (i < n) pending[used++] = values[i++];
+	});
+}
+
+template <class Emit>
+void read_signed_blocks(FastInput &input, std::size_t count, Emit emit) {
+#if CP_GCC_LINUX64
+	if (__builtin_cpu_supports("avx2")) {
+		fast_io_detail::BulkInput::read_blocks<true>(input, count, [&](const unsigned *values, std::size_t n) {
+			emit(reinterpret_cast<const std::int32_t *>(values), n);
+		});
+		return;
+	}
+#endif
+	std::int32_t values[64];
+	while (count) {
+		const auto n = std::min<std::size_t>(count, 64);
+		for (std::size_t i = 0; i < n; ++i) input.read(values[i]);
+		emit(values, n);
+		count -= n;
+	}
+}
+
+template <std::size_t Fields, class Emit>
+void read_signed_records(FastInput &input, std::size_t count, Emit emit) {
+	static_assert(Fields > 0);
+	if (count > std::numeric_limits<std::size_t>::max() / Fields) throw std::length_error("input size");
+	std::array<std::int32_t, Fields> pending;
+	std::size_t used = 0;
+	constexpr auto indices = std::make_index_sequence<Fields>();
+	read_signed_blocks(input, count * Fields, [&](const std::int32_t *values, std::size_t n) {
 		std::size_t i = 0;
 		if (used) {
 			while (used < Fields && i < n) pending[used++] = values[i++];

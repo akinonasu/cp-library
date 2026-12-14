@@ -71,15 +71,19 @@ inline std::pair<int, std::vector<int>> ids(int n, std::span<const std::pair<int
 	if (functional) return functional_ids<RejectPairs>(n, edges, answer, offset, degree);
 	std::vector<int> adjacency(edges.size()), work(offset.begin(), offset.end() - 1);
 	for (auto [from, to] : edges) adjacency[work[from]++] = to;
-	work.clear();
-	for (int v = 0; v < n; ++v) if (!degree[v]) work.push_back(v);
-	for (std::size_t head = 0; head < work.size(); ++head) {
+	int tail = 0;
+	for (int v = 0; v < n; ++v) { work[tail] = v; tail += degree[v] == 0; }
+	for (int head = 0; head < tail; ++head) {
 		int v = work[head];
 		answer[v] = static_cast<int>(head);
-		for (int j = offset[v]; j < offset[v + 1]; ++j)
-			if (--degree[adjacency[j]] == 0) work.push_back(adjacency[j]);
+		for (int j = offset[v]; j < offset[v + 1]; ++j) {
+			int to = adjacency[j];
+			work[tail] = to;
+			tail += --degree[to] == 0;
+		}
 	}
-	int peeled = static_cast<int>(work.size());
+	work.resize(tail);
+	int peeled = tail;
 	if (peeled == n) return {n, std::move(answer)};
 	for (int v : work) answer[v] = -answer[v] - 1;
 	for (int &x : degree) x = x ? -1 : n;
@@ -151,6 +155,10 @@ class SCCGraph {
 			return {vertices.data() + offset[component], std::size_t(offset[component + 1] - offset[component])};
 		}
 	};
+	struct Condensation {
+		std::vector<std::vector<int>> dag;
+		std::vector<int> id;
+	};
 	explicit SCCGraph(int n = 0) : n_(n) { assert(n >= 0); }
 	int size() const { return n_; }
 	std::size_t edge_count() const { return edges_.size(); }
@@ -164,6 +172,29 @@ class SCCGraph {
 		edges_.emplace_back(from, to);
 	}
 	std::pair<int, std::vector<int>> scc_ids() const { return scc_detail::ids(n_, edges_); }
+	Condensation scc_dag() const {
+		auto [count, id] = scc_ids();
+		Condensation result{std::vector<std::vector<int>>(count), std::move(id)};
+		if (count <= 1 || edges_.empty()) return result;
+		const auto &component = result.id;
+		std::vector<int> offset(std::size_t(count) + 1);
+		for (auto [u, v] : edges_) if (component[u] != component[v]) ++offset[component[u]];
+		for (int c = 0; c < count; ++c) offset[c + 1] += offset[c];
+		std::vector<int> targets(offset.back()), seen(count, -1);
+		for (auto [u, v] : edges_) {
+			int from = component[u], to = component[v];
+			if (from != to) targets[--offset[from]] = to;
+		}
+		for (int from = 0; from < count; ++from) {
+			for (int i = offset[from]; i < offset[from + 1]; ++i) {
+				int to = targets[i];
+				if (seen[to] == from) continue;
+				seen[to] = from;
+				result.dag[from].push_back(to);
+			}
+		}
+		return result;
+	}
 	Components decomposition() const {
 		auto [count, id] = scc_ids();
 		Components result;
@@ -416,10 +447,9 @@ public:
 	}
 	void write(char c) { *reserve(1) = c; ++length; }
 	void write(__uint128_t value) {
-		char digits[40];
-		char *end = digits + sizeof(digits), *begin = end;
-		do { *--begin = char('0' + value % 10); value /= 10; } while (value);
-		write(std::string_view(begin, end - begin));
+		if (value <= UINT64_MAX) return write(std::uint64_t(value));
+		write(value / 10000);
+		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
 		__uint128_t magnitude = __uint128_t(value);

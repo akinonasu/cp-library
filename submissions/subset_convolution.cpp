@@ -48,18 +48,19 @@ inline bool avx2() {
 }
 
 #if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
-template <std::uint32_t mod>
+template <std::uint32_t mod, int Ranks = 20>
 struct Modular {
+	static_assert(Ranks >= 8 && Ranks <= 20 && Ranks % 4 == 0);
 	using V = std::uint32_t;
 	static V add(V a, V b) { V c = a + b; return c < mod ? c : c - mod; }
 	static V sub(V a, V b) { return a >= b ? a - b : a + mod - b; }
-	static constexpr int width = 24;
+	static constexpr int width = Ranks;
 	__attribute__((target("avx2"))) static void transform(V *a, int n) {
 		const __m256i p = _mm256_set1_epi32(mod);
 		if (n >= 128) {
 			int q = n / 4;
-			for (int i = 0; i < q; ++i)
-				for (int rank = 0; rank < width; rank += 8) {
+			for (int i = 0; i < q; ++i) {
+				for (int rank = 0; rank + 7 < width; rank += 8) {
 					auto *p0 = reinterpret_cast<__m256i *>(a + std::size_t(i) * width + rank);
 					auto *p1 = reinterpret_cast<__m256i *>(a + std::size_t(i + q) * width + rank);
 					auto *p2 = reinterpret_cast<__m256i *>(a + std::size_t(i + q * 2) * width + rank);
@@ -85,13 +86,42 @@ struct Modular {
 					_mm256_storeu_si256(p2, x2);
 					_mm256_storeu_si256(p3, x3);
 				}
+				if constexpr (width % 8) {
+					constexpr int rank = width - 4;
+					const __m128i p4 = _mm_set1_epi32(mod);
+					auto *p0 = reinterpret_cast<__m128i *>(a + std::size_t(i) * width + rank);
+					auto *p1 = reinterpret_cast<__m128i *>(a + std::size_t(i + q) * width + rank);
+					auto *p2 = reinterpret_cast<__m128i *>(a + std::size_t(i + q * 2) * width + rank);
+					auto *p3 = reinterpret_cast<__m128i *>(a + std::size_t(i + q * 3) * width + rank);
+					__m128i x0 = _mm_loadu_si128(p0), x1 = _mm_loadu_si128(p1), x2 = _mm_loadu_si128(p2), x3 = _mm_loadu_si128(p3);
+					__m128i u = _mm_add_epi32(x0, x2), v = _mm_add_epi32(_mm_sub_epi32(x0, x2), p4);
+					x0 = _mm_min_epu32(u, _mm_sub_epi32(u, p4));
+					x2 = _mm_min_epu32(v, _mm_sub_epi32(v, p4));
+					u = _mm_add_epi32(x1, x3);
+					v = _mm_add_epi32(_mm_sub_epi32(x1, x3), p4);
+					x1 = _mm_min_epu32(u, _mm_sub_epi32(u, p4));
+					x3 = _mm_min_epu32(v, _mm_sub_epi32(v, p4));
+					u = _mm_add_epi32(x0, x1);
+					v = _mm_add_epi32(_mm_sub_epi32(x0, x1), p4);
+					x0 = _mm_min_epu32(u, _mm_sub_epi32(u, p4));
+					x1 = _mm_min_epu32(v, _mm_sub_epi32(v, p4));
+					u = _mm_add_epi32(x2, x3);
+					v = _mm_add_epi32(_mm_sub_epi32(x2, x3), p4);
+					x2 = _mm_min_epu32(u, _mm_sub_epi32(u, p4));
+					x3 = _mm_min_epu32(v, _mm_sub_epi32(v, p4));
+					_mm_storeu_si128(p0, x0);
+					_mm_storeu_si128(p1, x1);
+					_mm_storeu_si128(p2, x2);
+					_mm_storeu_si128(p3, x3);
+				}
+			}
 			for (int i = 0; i < 4; ++i) transform(a + std::size_t(i) * q * width, q);
 			return;
 		}
 		for (int half = 1; half < n; half *= 2)
 			for (int start = 0; start < n; start += 2 * half)
-				for (int j = 0; j < half; ++j)
-					for (int rank = 0; rank < width; rank += 8) {
+				for (int j = 0; j < half; ++j) {
+					for (int rank = 0; rank + 7 < width; rank += 8) {
 						auto *left = reinterpret_cast<__m256i *>(a + std::size_t(start + j) * width + rank);
 						auto *right = reinterpret_cast<__m256i *>(a + std::size_t(start + half + j) * width + rank);
 						__m256i x = _mm256_loadu_si256(left), y = _mm256_loadu_si256(right);
@@ -99,6 +129,17 @@ struct Modular {
 						_mm256_storeu_si256(left, _mm256_min_epu32(u, _mm256_sub_epi32(u, p)));
 						_mm256_storeu_si256(right, _mm256_min_epu32(v, _mm256_sub_epi32(v, p)));
 					}
+					if constexpr (width % 8) {
+						constexpr int rank = width - 4;
+						const __m128i p4 = _mm_set1_epi32(mod);
+						auto *left = reinterpret_cast<__m128i *>(a + std::size_t(start + j) * width + rank);
+						auto *right = reinterpret_cast<__m128i *>(a + std::size_t(start + half + j) * width + rank);
+						__m128i x = _mm_loadu_si128(left), y = _mm_loadu_si128(right);
+						__m128i u = _mm_add_epi32(x, y), v = _mm_add_epi32(_mm_sub_epi32(x, y), p4);
+						_mm_storeu_si128(left, _mm_min_epu32(u, _mm_sub_epi32(u, p4)));
+						_mm_storeu_si128(right, _mm_min_epu32(v, _mm_sub_epi32(v, p4)));
+					}
+				}
 	}
 	static constexpr V inverse = [] {
 		V x = 1;
@@ -116,8 +157,8 @@ struct Modular {
 		constexpr V r2 = V((~std::uint64_t(0) % mod + 1) % mod);
 		const __m256i p = _mm256_set1_epi64x(mod), scale = _mm256_set1_epi64x(r2);
 		for (int pos = 0; pos < n; pos += 4) {
-			__m256i x[20], y[20], out[20];
-			for (int rank = 0; rank < 20; rank += 4) {
+			__m256i x[Ranks], y[Ranks], out[Ranks];
+			for (int rank = 0; rank < Ranks; rank += 4) {
 				for (int side = 0; side < 2; ++side) {
 					const V *v = (side ? b : a) + std::size_t(pos) * width + rank;
 					__m128i a0 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(v));
@@ -134,7 +175,7 @@ struct Modular {
 			}
 			out[0] = _mm256_setzero_si256();
 #pragma GCC unroll 20
-			for (int rank = 1; rank < 20; ++rank) {
+			for (int rank = 1; rank < Ranks; ++rank) {
 				__m256i value = _mm256_setzero_si256();
 				for (int first = 0; first < rank; first += 8) {
 					__m256i sum = _mm256_setzero_si256();
@@ -145,7 +186,7 @@ struct Modular {
 				}
 				out[rank] = reduce(_mm256_mul_epu32(value, scale));
 			}
-			for (int rank = 0; rank < 20; rank += 4) {
+			for (int rank = 0; rank < Ranks; rank += 4) {
 				__m128i z[4];
 				for (int j = 0; j < 4; ++j) z[j] = _mm256_castsi256_si128(_mm256_permutevar8x32_epi32(out[rank + j], _mm256_setr_epi32(0, 2, 4, 6, 0, 2, 4, 6)));
 				__m128i u = _mm_unpacklo_epi32(z[0], z[1]), v = _mm_unpackhi_epi32(z[0], z[1]), w = _mm_unpacklo_epi32(z[2], z[3]), zz = _mm_unpackhi_epi32(z[2], z[3]);
@@ -161,18 +202,19 @@ struct Modular {
 	__attribute__((target("avx2"))) static std::vector<T> convolution(const std::vector<T> &a, const std::vector<T> &b, int n) {
 		int levels = std::bit_width(unsigned(n)) - 1;
 		int bottom = n >> (std::min(levels - 3, 2) + 1);
-		std::vector<V> x(std::size_t(bottom) * width), y(x.size()), counts(n), result(n);
+		std::vector<V> x(std::size_t(bottom) * width), y(x.size()), counts(2 * bottom), result(n);
 		std::vector<V> aa(n), bb(n);
 		for (int i = 0; i < int(a.size()); ++i) aa[i] = a[i].val();
 		for (int i = 0; i < int(b.size()); ++i) bb[i] = b[i].val();
-		for (int i = 1; i < n; ++i) counts[i] = std::popcount(unsigned(i)) - 1;
+		for (int i = 1; i < 2 * bottom; ++i) counts[i] = std::popcount(unsigned(i));
 		for (int top = 0; top < n / 2; top += bottom) {
 			std::fill(x.begin(), x.end(), 0);
 			std::fill(y.begin(), y.end(), 0);
 			for (int start = 0; start < n; start += 2 * bottom) {
 				bool negative = std::popcount(unsigned((start >> 1) & top)) & 1;
+				int count = std::popcount(unsigned(start)) - 1;
 				for (int mask = start == 0; mask < 2 * bottom; ++mask) {
-					std::size_t index = std::size_t(mask >> 1) * width + counts[start + mask];
+					std::size_t index = std::size_t(mask >> 1) * width + count + counts[mask];
 					if (negative) x[index] = sub(x[index], aa[start + mask]), y[index] = sub(y[index], bb[start + mask]);
 					else x[index] = add(x[index], aa[start + mask]), y[index] = add(y[index], bb[start + mask]);
 				}
@@ -183,8 +225,9 @@ struct Modular {
 			transform(x.data(), bottom);
 			for (int start = 0; start < n; start += 2 * bottom) {
 				bool negative = std::popcount(unsigned((start >> 1) & top)) & 1;
+				int count = std::popcount(unsigned(start)) - 1;
 				for (int mask = start == 0; mask < 2 * bottom; ++mask) {
-					V value = x[std::size_t(mask >> 1) * width + counts[start + mask]];
+					V value = x[std::size_t(mask >> 1) * width + count + counts[mask]];
 					result[start + mask] = negative ? sub(result[start + mask], value) : add(result[start + mask], value);
 				}
 			}
@@ -216,10 +259,21 @@ template <class T>
 std::vector<T> subset_convolution(const std::vector<T> &a, const std::vector<T> &b) {
 	if (a.empty() || b.empty()) return {};
 	std::size_t n = std::bit_ceil(std::max(a.size(), b.size()));
+	if (n <= 128) {
+		std::vector<T> result(n, T(0));
+		for (std::size_t i = 0; i < a.size(); ++i)
+			for (std::size_t j = 0; j < b.size(); j = (j + i + 1) & ~i)
+				result[i | j] += a[i] * b[j];
+		return result;
+	}
 #if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
 	if constexpr (subset_convolution_detail::SmallModint<T>::value)
-		if (n >= 256 && n <= (std::size_t(1) << 20) && subset_convolution_detail::avx2())
+		if (n >= 256 && n <= (std::size_t(1) << 20) && subset_convolution_detail::avx2()) {
+			if (n <= (std::size_t(1) << 8)) return subset_convolution_detail::Modular<T::mod(), 8>::convolution(a, b, int(n));
+			if (n <= (std::size_t(1) << 12)) return subset_convolution_detail::Modular<T::mod(), 12>::convolution(a, b, int(n));
+			if (n <= (std::size_t(1) << 16)) return subset_convolution_detail::Modular<T::mod(), 16>::convolution(a, b, int(n));
 			return subset_convolution_detail::Modular<T::mod()>::convolution(a, b, int(n));
+		}
 #endif
 	int levels = std::bit_width(n) - 1, width = levels + 1;
 	std::vector<T> x(n * width, T(0)), y(n * width, T(0)), result(n, T(0));
@@ -273,12 +327,39 @@ std::vector<T> subset_convolution(const std::vector<T> &a, const std::vector<T> 
 #line 1 "math/mint.hpp"
 
 
+#line 1 "components/compiler_features.hpp"
+
+
+
+#if defined(__x86_64__) || defined(__i386__)
+#define CP_X86 1
+#else
+#define CP_X86 0
+#endif
+#if CP_X86 && defined(__GNUC__) && !defined(__clang__)
+#define CP_GCC_X86 1
+#else
+#define CP_GCC_X86 0
+#endif
+#if CP_X86 && (defined(__GNUC__) || defined(__clang__))
+#define CP_GNU_X86 1
+#else
+#define CP_GNU_X86 0
+#endif
+#if CP_GCC_X86 && defined(__linux__) && defined(__x86_64__)
+#define CP_GCC_LINUX64 1
+#else
+#define CP_GCC_LINUX64 0
+#endif
+
+
+#line 4 "math/mint.hpp"
 #include <cassert>
 #include <istream>
 #include <ostream>
-#line 7 "math/mint.hpp"
+#line 8 "math/mint.hpp"
 
-#if defined(__GNUC__) && !defined(__clang__) && (defined(__x86_64__) || defined(__i386__))
+#if CP_GCC_X86
 #pragma GCC push_options
 #pragma GCC optimize("O3")
 #endif
@@ -290,11 +371,11 @@ constexpr bool mint_integral = std::is_integral_v<I>
 							   || std::is_same_v<I, __int128> || std::is_same_v<I, unsigned __int128>
 #endif
 	;
-struct Mint {
+struct [[gnu::warn_unused]] Mint {
 	using mint = Mint;
 	unsigned v = 0;
-	static constexpr unsigned mod() { return 998244353; }
-	[[gnu::always_inline]] static unsigned reduce(unsigned long long x) {
+	[[nodiscard]] static constexpr unsigned mod() { return 998244353; }
+	[[nodiscard, gnu::always_inline]] static unsigned reduce(unsigned long long x) {
 		return (x + (unsigned long long)(unsigned(x) * 998244351u) * mod()) >> 32;
 	}
 	[[gnu::always_inline]] Mint() = default;
@@ -304,17 +385,15 @@ struct Mint {
 		if (r < 0) r += mod();
 		v = reduce((unsigned long long)r * 932051910);
 	}
-	[[gnu::always_inline]] static Mint raw(unsigned x) {
-		Mint a;
-		a.v = reduce((unsigned long long)x * 932051910);
-		return a;
+	[[nodiscard, gnu::always_inline]] static Mint raw(unsigned x) {
+		return word(reduce((unsigned long long)x * 932051910));
 	}
-	[[gnu::always_inline]] static Mint word(unsigned x) {
+	[[nodiscard, gnu::always_inline]] static Mint word(unsigned x) {
 		Mint a;
 		a.v = x;
 		return a;
 	}
-	[[gnu::always_inline]] unsigned val() const {
+	[[nodiscard, gnu::always_inline]] unsigned val() const {
 		unsigned r = reduce(v);
 		return r < mod() ? r : r - mod();
 	}
@@ -341,8 +420,8 @@ struct Mint {
 		return *this;
 	}
 	Mint &operator/=(Mint b) { return *this *= b.inv(); }
-	Mint &operator++() { return *this += Mint(1); }
-	Mint &operator--() { return *this -= Mint(1); }
+	Mint &operator++() { return *this += 1; }
+	Mint &operator--() { return *this -= 1; }
 	Mint operator++(int) {
 		Mint a = *this;
 		++*this;
@@ -353,35 +432,36 @@ struct Mint {
 		--*this;
 		return a;
 	}
-	[[gnu::always_inline]] Mint operator+() const { return *this; }
-	[[gnu::always_inline]] Mint operator-() const { return word(v ? 2 * mod() - v : 0); }
-	[[gnu::always_inline]] Mint operator+(Mint b) const { return Mint(*this) += b; }
-	[[gnu::always_inline]] Mint operator-(Mint b) const { return Mint(*this) -= b; }
-	[[gnu::always_inline]] Mint operator*(Mint b) const { return Mint(*this) *= b; }
-	Mint operator/(Mint b) const { return Mint(*this) /= b; }
-	[[gnu::always_inline]] bool operator==(Mint b) const { return (v < mod() ? v : v - mod()) == (b.v < mod() ? b.v : b.v - mod()); }
-	[[gnu::always_inline]] bool operator!=(Mint b) const { return !(*this == b); }
+	[[nodiscard, gnu::always_inline]] Mint operator+() const { return *this; }
+	[[nodiscard, gnu::always_inline]] Mint operator-() const { return word(v ? 2 * mod() - v : 0); }
+	[[nodiscard, gnu::always_inline]] Mint operator+(Mint b) const { return Mint(*this) += b; }
+	[[nodiscard, gnu::always_inline]] Mint operator-(Mint b) const { return Mint(*this) -= b; }
+	[[nodiscard, gnu::always_inline]] Mint operator*(Mint b) const { return Mint(*this) *= b; }
+	[[nodiscard]] Mint operator/(Mint b) const { return Mint(*this) /= b; }
+	[[nodiscard, gnu::always_inline]] bool operator==(Mint b) const { return (v < mod() ? v : v - mod()) == (b.v < mod() ? b.v : b.v - mod()); }
+	[[nodiscard, gnu::always_inline]] bool operator!=(Mint b) const { return !(*this == b); }
 	template <class I, std::enable_if_t<mint_integral<I>, int> = 0>
-	friend Mint operator+(I a, Mint b) { return Mint(a) + b; }
+	[[nodiscard]] friend Mint operator+(I a, Mint b) { return Mint(a) + b; }
 	template <class I, std::enable_if_t<mint_integral<I>, int> = 0>
-	friend Mint operator-(I a, Mint b) { return Mint(a) - b; }
+	[[nodiscard]] friend Mint operator-(I a, Mint b) { return Mint(a) - b; }
 	template <class I, std::enable_if_t<mint_integral<I>, int> = 0>
-	friend Mint operator*(I a, Mint b) { return Mint(a) * b; }
+	[[nodiscard]] friend Mint operator*(I a, Mint b) { return Mint(a) * b; }
 	template <class I, std::enable_if_t<mint_integral<I>, int> = 0>
-	friend Mint operator/(I a, Mint b) { return Mint(a) / b; }
+	[[nodiscard]] friend Mint operator/(I a, Mint b) { return Mint(a) / b; }
 	template <class I, std::enable_if_t<mint_integral<I>, int> = 0>
-	friend bool operator==(I a, Mint b) { return Mint(a) == b; }
+	[[nodiscard]] friend bool operator==(I a, Mint b) { return Mint(a) == b; }
 	template <class I, std::enable_if_t<mint_integral<I>, int> = 0>
-	friend bool operator!=(I a, Mint b) { return Mint(a) != b; }
-	Mint pow(long long n) const {
-		assert(n >= 0);
-		if (!n) return Mint(1);
+	[[nodiscard]] friend bool operator!=(I a, Mint b) { return Mint(a) != b; }
+	[[nodiscard]] Mint pow(long long n) const {
+		if (!n) return 1;
+		unsigned long long k = n;
 		Mint r(1), a = *this;
-		for (; n > 1; n >>= 1, a *= a)
-			if (n & 1) r *= a;
+		if (n < 0) a = inv(), k = -k;
+		for (; k > 1; k >>= 1, a *= a)
+			if (k & 1) r *= a;
 		return r * a;
 	}
-	[[gnu::noinline]] Mint inv() const {
+	[[nodiscard, gnu::noinline]] Mint inv() const {
 		assert(*this != Mint(0));
 		Mint a2 = *this * *this, a3 = a2 * *this;
 		Mint a7 = a3 * a3 * *this;
@@ -405,7 +485,7 @@ struct Mint {
 using mint = mint_detail::Mint;
 using fps_mint = mint;
 
-#if defined(__GNUC__) && !defined(__clang__) && (defined(__x86_64__) || defined(__i386__))
+#if CP_GCC_X86
 #pragma GCC pop_options
 #endif
 
@@ -600,10 +680,9 @@ public:
 	}
 	void write(char c) { *reserve(1) = c; ++length; }
 	void write(__uint128_t value) {
-		char digits[40];
-		char *end = digits + sizeof(digits), *begin = end;
-		do { *--begin = char('0' + value % 10); value /= 10; } while (value);
-		write(std::string_view(begin, end - begin));
+		if (value <= UINT64_MAX) return write(std::uint64_t(value));
+		write(value / 10000);
+		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
 		__uint128_t magnitude = __uint128_t(value);

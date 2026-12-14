@@ -1,0 +1,46 @@
+name: Update submissions
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: submissions-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r test/requirements.txt
+      - name: Regenerate and check submissions
+        run: |
+          python tools/update_submissions.py
+          python tools/update_submissions.py --check
+          git add -- 'submissions/*.cpp'
+      - name: Check changed C++ sources
+        run: |
+          git diff --cached --name-only -z -- 'submissions/*.cpp' |
+            xargs -0 -r -P 2 -n 1 g++ -std=c++23 -O2 -fsyntax-only \
+              -fconstexpr-depth=1024 -fconstexpr-loop-limit=524288 -fconstexpr-ops-limit=2097152
+      - name: Push changed submissions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name=qandori -c user.email=129817240+qandori@users.noreply.github.com commit -m "Update submissions"
+          gh auth setup-git
+          git push origin HEAD:main

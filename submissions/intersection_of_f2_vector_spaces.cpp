@@ -174,12 +174,21 @@ class XorBasis {
 		return result;
 	}
 	UInt combine(UInt coefficients) const {
+		assert(std::bit_width(coefficients) <= rank());
 		UInt result = 0;
-		for (int i = 0; i < rank(); ++i) {
-			if (coefficients & 1) result ^= core.row[i];
-			coefficients >>= 1;
+		std::uint64_t remaining = coefficients;
+		while (remaining) {
+			int first = std::countr_zero(remaining);
+			auto shifted = remaining >> first;
+			if ((shifted & 0b1111) == 0b1111) {
+				int end = first + std::countr_one(shifted);
+				for (int i = first; i < end; ++i) result ^= core.row[i];
+				remaining &= remaining + (std::uint64_t(1) << first);
+			} else {
+				result ^= core.row[first];
+				remaining &= remaining - 1;
+			}
 		}
-		assert(!coefficients);
 		return result;
 	}
 	std::optional<UInt> kth(count_type k, UInt x = 0) const {
@@ -574,10 +583,9 @@ public:
 	}
 	void write(char c) { *reserve(1) = c; ++length; }
 	void write(__uint128_t value) {
-		char digits[40];
-		char *end = digits + sizeof(digits), *begin = end;
-		do { *--begin = char('0' + value % 10); value /= 10; } while (value);
-		write(std::string_view(begin, end - begin));
+		if (value <= UINT64_MAX) return write(std::uint64_t(value));
+		write(value / 10000);
+		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
 		__uint128_t magnitude = __uint128_t(value);

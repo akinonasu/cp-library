@@ -4,10 +4,42 @@
 
 
 
+#line 1 "components/union_find_groups.hpp"
+
+
+
+#include <vector>
+
+namespace union_find_detail {
+inline std::vector<std::vector<int>> groups(const std::vector<int> &parent, int components, bool root_order) {
+	int n = static_cast<int>(parent.size());
+	std::vector<int> index(n, -1);
+	std::vector<std::vector<int>> result;
+	result.reserve(components);
+	auto add = [&](int root) {
+		index[root] = static_cast<int>(result.size());
+		result.emplace_back().reserve(-parent[root]);
+	};
+	if (root_order)
+		for (int v = 0; v < n; ++v) if (parent[v] < 0) add(v);
+	auto locate = [&](auto &self, int v) -> int {
+		if (index[v] < 0) {
+			if (parent[v] < 0) add(v);
+			else index[v] = self(self, parent[v]);
+		}
+		return index[v];
+	};
+	for (int v = 0; v < n; ++v) result[locate(locate, v)].push_back(v);
+	return result;
+}
+}
+
+
+#line 5 "data_structure/rollback_union_find.hpp"
 #include <cassert>
 #include <cstddef>
 #include <utility>
-#include <vector>
+#line 9 "data_structure/rollback_union_find.hpp"
 
 class RollbackUnionFind {
 	struct Change { int child, size; };
@@ -60,19 +92,7 @@ class RollbackUnionFind {
 		while (history_.size() > state) undo();
 	}
 	std::vector<std::vector<int>> groups() const {
-		std::vector<std::vector<int>> result;
-		result.reserve(components_);
-		std::vector<int> index(vertex_count(), -1);
-		for (int v = 0; v < vertex_count(); ++v) {
-			int r = leader(v);
-			if (index[r] == -1) {
-				index[r] = static_cast<int>(result.size());
-				result.emplace_back();
-				result.back().reserve(-parent_[r]);
-			}
-			result[index[r]].push_back(v);
-		}
-		return result;
+		return union_find_detail::groups(parent_, components_, false);
 	}
 };
 
@@ -269,10 +289,9 @@ public:
 	}
 	void write(char c) { *reserve(1) = c; ++length; }
 	void write(__uint128_t value) {
-		char digits[40];
-		char *end = digits + sizeof(digits), *begin = end;
-		do { *--begin = char('0' + value % 10); value /= 10; } while (value);
-		write(std::string_view(begin, end - begin));
+		if (value <= UINT64_MAX) return write(std::uint64_t(value));
+		write(value / 10000);
+		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
 		__uint128_t magnitude = __uint128_t(value);

@@ -8,76 +8,71 @@
 
 
 
+#line 1 "components/inversion_merge.hpp"
+
+
+
 #include <algorithm>
-#include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
-#include <limits>
-#include <ranges>
-#include <type_traits>
+#include <utility>
 #include <vector>
 
-template<class Range, class Compare = std::less<>>
-	requires std::ranges::random_access_range<const Range> && std::ranges::sized_range<const Range>
-std::int64_t inversion_count(const Range &a, Compare compare = {}) {
-	assert(std::ranges::size(a) <= std::size_t(std::numeric_limits<int>::max()));
-	const std::size_t n = std::ranges::size(a);
-	auto first = std::ranges::begin(a);
-	std::size_t ordered = 1;
-	while (ordered < n && !compare(first[ordered], first[ordered - 1])) ++ordered;
-	if (ordered >= n) return 0;
-	std::int64_t equal_pairs = 0;
-	std::size_t run = 1, reversed = 1;
-	for (; reversed < n && !compare(first[reversed - 1], first[reversed]); ++reversed) {
-		if (compare(first[reversed], first[reversed - 1])) run = 1;
-		else equal_pairs += static_cast<std::int64_t>(run++);
+namespace inversion_detail {
+template<class Less, class Equal>
+std::pair<std::size_t, bool> scan_monotone(std::size_t n, Less less, Equal equal) {
+	if (n == 0) return {0, false};
+	std::size_t prefix = 1;
+	while (prefix < n && !less(prefix, prefix - 1)) ++prefix;
+	if (prefix == n || (prefix > 1 && less(0, prefix - 1))) return {prefix, false};
+	for (std::size_t i = 1; i < prefix; ++i) equal(i, i);
+	std::size_t start = prefix;
+	for (std::size_t i = prefix + 1; i < n; ++i) {
+		if (less(i, i - 1)) start = i;
+		else if (less(i - 1, i)) return {prefix, false};
+		else equal(i, i - start);
 	}
-	if (reversed == n) return static_cast<std::int64_t>(n) * (n - 1) / 2 - equal_pairs;
-	using T = std::ranges::range_value_t<const Range>;
-	constexpr bool cached = std::is_trivially_copyable_v<T> && sizeof(T) <= 16 &&
-		std::is_default_constructible_v<T> && std::is_copy_constructible_v<T> &&
-		std::is_copy_assignable_v<T> && !std::is_same_v<T, bool>;
-	using Stored = std::conditional_t<cached, T, int>;
-	std::vector<Stored> current(n), buffer(n);
-	for (std::size_t i = 0; i < n; ++i) {
-		if constexpr (cached) current[i] = first[i];
-		else current[i] = static_cast<int>(i);
-	}
-	auto value = [&](const Stored &x) -> decltype(auto) {
-		if constexpr (cached) return (x);
-		else return first[x];
-	};
+	return {prefix, true};
+}
+
+template<bool Count, bool CheapCompare, class T, class Less>
+std::int64_t merge_sort(std::vector<T> &current, std::vector<T> &buffer, std::size_t prefix, Less less) {
+	const auto n = current.size();
 	std::int64_t result = 0;
 	constexpr std::size_t block = 8;
-	for (std::size_t l = 0; l < n; l += block) {
+	for (std::size_t l = prefix / block * block; l < n; l += block) {
 		const auto end = std::min(l + block, n);
-		for (std::size_t i = l + 1; i < end; ++i) {
-			Stored x = current[i];
+		for (std::size_t i = std::max(l + 1, prefix); i < end; ++i) {
+			T x = current[i];
 			std::size_t j = i;
-			while (j > l && compare(value(x), value(current[j - 1]))) current[j] = current[j - 1], --j;
+			if constexpr (CheapCompare) {
+				while (j > l && less(x, current[j - 1])) current[j] = current[j - 1], --j;
+			} else if (i == prefix || less(x, current[i - 1])) {
+				j = std::upper_bound(current.begin() + l, current.begin() + i - 1, x, less) - current.begin();
+				for (std::size_t k = i; k > j; --k) current[k] = current[k - 1];
+			}
 			current[j] = x;
-			result += static_cast<std::int64_t>(i - j);
+			if constexpr (Count) result += static_cast<std::int64_t>(i - j);
 		}
 	}
 	for (std::size_t width = block; width < n; width *= 2) {
 		for (std::size_t l = 0; l < n; l += 2 * width) {
 			const auto mid = std::min(l + width, n), r = std::min(l + 2 * width, n);
-			if (mid == r || !compare(value(current[mid]), value(current[mid - 1]))) {
+			if (mid == r || r <= prefix || !less(current[mid], current[mid - 1])) {
 				std::copy(current.begin() + l, current.begin() + r, buffer.begin() + l);
 				continue;
 			}
-			if (compare(value(current[r - 1]), value(current[l]))) {
-				result += static_cast<std::int64_t>(mid - l) * (r - mid);
+			if ((CheapCompare || width >= 32) && less(current[r - 1], current[l])) {
+				if constexpr (Count) result += static_cast<std::int64_t>(mid - l) * (r - mid);
 				std::copy(current.begin() + mid, current.begin() + r, buffer.begin() + l);
 				std::copy(current.begin() + l, current.begin() + mid, buffer.begin() + (l + r - mid));
 				continue;
 			}
 			std::size_t i = l, j = mid, k = l;
 			while (i < mid && j < r) {
-				if (compare(value(current[j]), value(current[i]))) {
+				if (less(current[j], current[i])) {
 					buffer[k++] = current[j++];
-					result += static_cast<std::int64_t>(mid - i);
+					if constexpr (Count) result += static_cast<std::int64_t>(mid - i);
 				} else buffer[k++] = current[i++];
 			}
 			std::copy(current.begin() + i, current.begin() + mid, buffer.begin() + k);
@@ -87,6 +82,7 @@ std::int64_t inversion_count(const Range &a, Compare compare = {}) {
 	}
 	return result;
 }
+}
 
 
 #line 1 "components/radix_sort.hpp"
@@ -95,8 +91,8 @@ std::int64_t inversion_count(const Range &a, Compare compare = {}) {
 
 #line 5 "components/radix_sort.hpp"
 #include <array>
-#line 9 "components/radix_sort.hpp"
-#include <utility>
+#line 8 "components/radix_sort.hpp"
+#include <type_traits>
 #line 11 "components/radix_sort.hpp"
 
 template <int Bits, class T, class Key>
@@ -179,6 +175,146 @@ void sort_by_key(std::vector<T> &values, Key key) {
 }
 
 
+#line 6 "sequence/inversion_count.hpp"
+#include <cassert>
+#include <concepts>
+#line 10 "sequence/inversion_count.hpp"
+#include <functional>
+#include <limits>
+#include <ranges>
+#line 15 "sequence/inversion_count.hpp"
+
+template<class Range, class Compare = std::less<>>
+	requires std::ranges::random_access_range<const Range> && std::ranges::sized_range<const Range> &&
+		requires(Compare &compare, std::ranges::iterator_t<const Range> first) {
+			bool(compare(first[0], first[0]));
+		}
+std::int64_t inversion_count(const Range &a, Compare compare = {}) {
+	assert(std::ranges::size(a) <= std::size_t(std::numeric_limits<int>::max()));
+	const std::size_t n = std::ranges::size(a);
+	auto first = std::ranges::begin(a);
+	std::int64_t equal_pairs = 0;
+	auto [prefix, reversed] = inversion_detail::scan_monotone(n,
+		[&](std::size_t i, std::size_t j) { return bool(compare(first[i], first[j])); },
+		[&](std::size_t, std::size_t previous) { equal_pairs += static_cast<std::int64_t>(previous); });
+	if (prefix >= n) return 0;
+	if (reversed) return static_cast<std::int64_t>(n) * (n - 1) / 2 - equal_pairs;
+	using T = std::ranges::range_value_t<const Range>;
+	constexpr bool cached = std::is_trivially_copyable_v<T> && sizeof(T) <= 16 &&
+		std::is_default_constructible_v<T> && std::is_copy_constructible_v<T> &&
+		std::is_copy_assignable_v<T> && !std::is_same_v<T, bool>;
+	using Stored = std::conditional_t<cached, T, int>;
+	std::vector<Stored> current(n), buffer(n);
+	for (std::size_t i = 0; i < n; ++i) {
+		if constexpr (cached) current[i] = first[i];
+		else current[i] = static_cast<int>(i);
+	}
+	auto value = [&](const Stored &x) -> decltype(auto) {
+		if constexpr (cached) return (x);
+		else return first[x];
+	};
+	constexpr bool cheap_compare = std::is_arithmetic_v<T> &&
+		(std::is_same_v<Compare, std::less<>> || std::is_same_v<Compare, std::greater<>>);
+	return inversion_detail::merge_sort<true, cheap_compare>(current, buffer, prefix,
+		[&](const Stored &x, const Stored &y) { return bool(compare(value(x), value(y))); });
+}
+
+template<class A, class B>
+	requires std::ranges::random_access_range<const A> && std::ranges::sized_range<const A> &&
+		std::ranges::random_access_range<const B> && std::ranges::sized_range<const B> &&
+		std::same_as<std::ranges::range_value_t<const A>, std::ranges::range_value_t<const B>> &&
+		std::integral<std::ranges::range_value_t<const A>> && (sizeof(std::ranges::range_value_t<const A>) <= 8)
+std::int64_t inversion_count(const A &a, const B &b) {
+	if (std::ranges::size(a) != std::ranges::size(b)) return -1;
+	assert(std::ranges::size(a) <= std::size_t(std::numeric_limits<int>::max()));
+	if (std::ranges::equal(a, b)) return 0;
+	using T = std::ranges::range_value_t<const A>;
+	using U = std::make_unsigned_t<std::conditional_t<std::is_same_v<T, bool>, unsigned char, T>>;
+	const int n = static_cast<int>(std::ranges::size(a));
+	auto sorted_positions = [](auto first, int n) {
+		std::vector<std::pair<U, int>> positions(n);
+		for (int i = 0; i < n; ++i) positions[i] = {U(first[i]), i};
+		stable_radix_sort<11>(positions, [](const auto &p) { return p.first; });
+		return positions;
+	};
+	auto x = sorted_positions(std::ranges::begin(a), n), y = sorted_positions(std::ranges::begin(b), n);
+	std::vector<int> permutation(n);
+	for (int i = 0; i < n; ++i) {
+		if (x[i].first != y[i].first) return -1;
+		permutation[x[i].second] = y[i].second;
+	}
+	return inversion_count(permutation);
+}
+
+
+#line 1 "components/incremental_prefix_count.hpp"
+
+
+
+#line 10 "components/incremental_prefix_count.hpp"
+#if defined(__x86_64__) || defined(__i386__)
+#include <immintrin.h>
+#endif
+
+class IncrementalPrefixCount {
+	std::vector<std::vector<std::array<std::uint32_t, 16>>> levels;
+	int n = 0, total = 0;
+	[[maybe_unused]] bool vectorized = false;
+	static void add_scalar(std::uint32_t *values, int first) {
+		for (int i = first; i < 16; ++i) ++values[i];
+	}
+#if defined(__x86_64__) || defined(__i386__)
+	__attribute__((target("avx2"), always_inline)) static void add_avx2(std::uint32_t *values, int first) {
+		if (first == 16) return;
+		int i = first & ~7;
+		auto active = _mm256_cmpgt_epi32(_mm256_setr_epi32(i, i + 1, i + 2, i + 3, i + 4, i + 5, i + 6, i + 7), _mm256_set1_epi32(first - 1));
+		auto p = reinterpret_cast<__m256i *>(values + i);
+		_mm256_storeu_si256(p, _mm256_sub_epi32(_mm256_loadu_si256(p), active));
+		if (!i) {
+			p = reinterpret_cast<__m256i *>(values + 8);
+			_mm256_storeu_si256(p, _mm256_add_epi32(_mm256_loadu_si256(p), _mm256_set1_epi32(1)));
+		}
+	}
+	__attribute__((target("avx2"))) void increment_avx2(std::size_t p) {
+		add_avx2(levels[0][p >> 4].data(), p & 15);
+		for (unsigned level = 1; level < levels.size(); ++level)
+			add_avx2(levels[level][p >> (4 * (level + 1))].data(), ((p >> (4 * level)) & 15) + 1);
+	}
+#endif
+  public:
+	explicit IncrementalPrefixCount(int size = 0) : n(size) {
+		assert(size >= 0);
+		for (std::size_t width = std::size_t(size); width > 1 || levels.empty();) {
+			width = (width + 15) >> 4;
+			levels.emplace_back(width);
+		}
+#if defined(__x86_64__) || defined(__i386__)
+		vectorized = __builtin_cpu_supports("avx2");
+#endif
+	}
+	int size() const { return n; }
+	void increment(int p) {
+		assert(0 <= p && p < n && total < std::numeric_limits<int>::max());
+		++total;
+#if defined(__x86_64__) || defined(__i386__)
+		if (vectorized) { increment_avx2(unsigned(p)); return; }
+#endif
+		std::size_t index = unsigned(p);
+		add_scalar(levels[0][index >> 4].data(), index & 15);
+		for (unsigned level = 1; level < levels.size(); ++level)
+			add_scalar(levels[level][index >> (4 * (level + 1))].data(), ((index >> (4 * level)) & 15) + 1);
+	}
+	int prefix(int r) const {
+		assert(0 <= r && r <= n);
+		if (!r) return 0;
+		std::size_t p = unsigned(r - 1);
+		std::uint32_t result = levels[0][p >> 4][p & 15];
+		for (unsigned level = 1; level < levels.size(); ++level) result += levels[level][p >> (4 * (level + 1))][(p >> (4 * level)) & 15];
+		return int(result);
+	}
+};
+
+
 #line 1 "data_structure/mo_order.hpp"
 
 
@@ -214,9 +350,9 @@ inline std::vector<int> mo_order(const std::vector<std::pair<int, int>>& ranges,
 }
 
 
-#line 13 "data_structure/static_range_inversions.hpp"
+#line 14 "data_structure/static_range_inversions.hpp"
 #include <numeric>
-#line 18 "data_structure/static_range_inversions.hpp"
+#line 19 "data_structure/static_range_inversions.hpp"
 
 template<class Range, class Compare = std::less<>>
 	requires std::ranges::random_access_range<const Range> && std::ranges::sized_range<const Range>
@@ -229,17 +365,24 @@ std::vector<std::int64_t> static_range_inversion_counts(const Range &values,
 	std::vector<std::int64_t> answer(q);
 	if (!q || n < 2) return answer;
 	auto first = std::ranges::begin(values);
-	if (q == 1) {
-		auto [l, r] = ranges[0];
-		answer[0] = inversion_count(std::ranges::subrange(first + l, first + r), compare);
+	std::int64_t total_length = 0;
+	for (auto [l, r] : ranges) {
+		total_length += r - l;
+		if (total_length > n) break;
+	}
+	if (total_length <= n) {
+		for (int i = 0; i < q; ++i) {
+			auto [l, r] = ranges[i];
+			answer[i] = inversion_count(std::ranges::subrange(first + l, first + r), compare);
+		}
 		return answer;
 	}
 	using T = std::ranges::range_value_t<const Range>;
 	std::vector<int> ordered(n), rank(n);
-	std::iota(ordered.begin(), ordered.end(), 0);
 	if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool> && sizeof(T) <= 8 &&
 		(std::is_same_v<Compare, std::less<>> || std::is_same_v<Compare, std::greater<>>)) {
 		using U = std::make_unsigned_t<T>;
+		std::iota(ordered.begin(), ordered.end(), 0);
 		stable_radix_sort(ordered, [&](int i) {
 			U key = U(first[i]);
 			if constexpr (std::is_signed_v<T>) key ^= U(1) << (std::numeric_limits<U>::digits - 1);
@@ -247,10 +390,36 @@ std::vector<std::int64_t> static_range_inversion_counts(const Range &values,
 			return key;
 		});
 	} else {
-		std::sort(ordered.begin(), ordered.end(), [&](int a, int b) {
-			if (compare(first[a], first[b])) return true;
-			return !compare(first[b], first[a]) && a < b;
+		auto less = [&](int i, int j) { return bool(compare(first[i], first[j])); };
+		auto &equal_before = rank;
+		auto [prefix, reversed] = inversion_detail::scan_monotone(n, less, [&](std::size_t i, std::size_t previous) {
+			equal_before[i] = static_cast<int>(previous);
 		});
+		if (prefix == std::size_t(n)) return answer;
+		if (reversed) {
+			auto &group_end = ordered;
+			for (int i = n, end = n; i-- > 0;) {
+				group_end[i] = end;
+				if (!equal_before[i]) end = i;
+			}
+			std::vector<std::int64_t> equal_pairs(std::size_t(n) + 1);
+			for (int i = 0; i < n; ++i) equal_pairs[i + 1] = equal_pairs[i] + equal_before[i];
+			for (int i = 0; i < q; ++i) {
+				auto [l, r] = ranges[i];
+				if (r - l < 2) continue;
+				const auto crossing = std::int64_t(equal_before[l]) * (std::min(r, group_end[l]) - l);
+				answer[i] = std::int64_t(r - l) * (r - l - 1) / 2 - (equal_pairs[r] - equal_pairs[l] - crossing);
+			}
+			return answer;
+		}
+		std::iota(ordered.begin(), ordered.end(), 0);
+		if constexpr (std::is_trivially_copyable_v<T>) {
+			inversion_detail::merge_sort<false, false>(ordered, rank, prefix, less);
+		} else {
+			std::sort(ordered.begin(), ordered.end(), [&](int i, int j) {
+				return i < j ? !less(j, i) : less(i, j);
+			});
+		}
 	}
 	for (int i = 0; i < n; ++i) rank[ordered[i]] = i;
 	auto queries = mo_order(ranges);
@@ -276,26 +445,53 @@ std::vector<std::int64_t> static_range_inversion_counts(const Range &values,
 		if (r < right) add(left - 1, r, right, -1, false, i), right = r;
 		if (left < l) add(right - 1, left, l, -1, true, i), left = l;
 	}
-	int shift = 0;
-	while ((std::uint64_t(1) << (2 * shift + 2)) <= std::uint64_t(n)) ++shift;
-	const int block = 1 << shift;
-	std::vector<int> direct(n), lazy((std::size_t(n) + block - 1) >> shift);
 	std::vector<std::int64_t> prefix(std::size_t(n) + 1), delta(q);
-	for (int sweep = 0; sweep < n; ++sweep) {
-		const int key = rank[sweep], group = key >> shift;
-		prefix[sweep + 1] = prefix[sweep] + direct[key] + lazy[group];
-		for (int i = 0; i < group; ++i) ++lazy[i];
-		for (int i = group << shift; i <= key; ++i) ++direct[i];
-		for (std::size_t i = heads[sweep]; i != none; i = events[i].next) {
-			const auto &event = events[i];
-			std::int64_t sum = 0;
-			for (int p = event.left; p < event.right; ++p) {
-				int key = rank[p];
-				sum += int(event.kind == 2 || event.kind == -2) * (sweep - p + 1) - direct[key] - lazy[key >> shift];
+	auto sweep_events = [&](auto count, auto increment) {
+		for (int sweep = 0; sweep < n; ++sweep) {
+			const int key = rank[sweep];
+			prefix[sweep + 1] = prefix[sweep] + count(key);
+			increment(key);
+			for (std::size_t i = heads[sweep]; i != none; i = events[i].next) {
+				const auto &event = events[i];
+				std::int64_t sum = 0;
+				for (int p = event.left; p < event.right; ++p)
+					sum += int(event.kind == 2 || event.kind == -2) * (sweep - p + 1) - count(rank[p]);
+				delta[event.query] += event.kind > 0 ? sum : -sum;
 			}
-			delta[event.query] += event.kind > 0 ? sum : -sum;
 		}
-	}
+	};
+	auto process = [&]<bool ThreeLevels>() {
+		int shift = 0;
+		if constexpr (ThreeLevels) {
+			while ((std::uint64_t(1) << (3 * shift)) < std::uint64_t(n)) ++shift;
+		} else {
+			while ((std::uint64_t(1) << (2 * shift + 2)) <= std::uint64_t(n)) ++shift;
+		}
+		std::vector<int> direct(n), middle(((n - 1) >> shift) + 1);
+		std::vector<int> top(ThreeLevels ? ((n - 1) >> (2 * shift)) + 1 : 0);
+		auto count = [&](int key) {
+			int value = direct[key] + middle[key >> shift];
+			if constexpr (ThreeLevels) value += top[key >> (2 * shift)];
+			return value;
+		};
+		auto increment = [&](int key) {
+			const int group = key >> shift;
+			int middle_begin = 0;
+			if constexpr (ThreeLevels) {
+				const int outer = group >> shift;
+				for (int i = 0; i < outer; ++i) ++top[i];
+				middle_begin = outer << shift;
+			}
+			for (int i = middle_begin; i < group; ++i) ++middle[i];
+			for (int i = group << shift; i <= key; ++i) ++direct[i];
+		};
+		sweep_events(count, increment);
+	};
+	if (n <= (1 << 20) || std::int64_t(q) * 8 >= n) process.template operator()<false>();
+	else if (std::int64_t(q) * q <= n) {
+		IncrementalPrefixCount counts(n);
+		sweep_events([&](int key) { return counts.prefix(n - key); }, [&](int key) { counts.increment(n - 1 - key); });
+	} else process.template operator()<true>();
 	std::int64_t sum = 0;
 	for (int i : queries) {
 		sum += delta[i];
@@ -309,6 +505,34 @@ std::vector<std::int64_t> static_range_inversion_counts(const Range &values,
 #line 1 "components/fast_io_bulk.hpp"
 
 
+
+#line 1 "components/compiler_features.hpp"
+
+
+
+#if defined(__x86_64__) || defined(__i386__)
+#define CP_X86 1
+#else
+#define CP_X86 0
+#endif
+#if CP_X86 && defined(__GNUC__) && !defined(__clang__)
+#define CP_GCC_X86 1
+#else
+#define CP_GCC_X86 0
+#endif
+#if CP_X86 && (defined(__GNUC__) || defined(__clang__))
+#define CP_GNU_X86 1
+#else
+#define CP_GNU_X86 0
+#endif
+#if CP_GCC_X86 && defined(__linux__) && defined(__x86_64__)
+#define CP_GCC_LINUX64 1
+#else
+#define CP_GCC_LINUX64 0
+#endif
+
+
+#line 5 "components/fast_io_bulk.hpp"
 
 #line 1 "components/fast_io_output.hpp"
 
@@ -504,10 +728,9 @@ public:
 	}
 	void write(char c) { *reserve(1) = c; ++length; }
 	void write(__uint128_t value) {
-		char digits[40];
-		char *end = digits + sizeof(digits), *begin = end;
-		do { *--begin = char('0' + value % 10); value /= 10; } while (value);
-		write(std::string_view(begin, end - begin));
+		if (value <= UINT64_MAX) return write(std::uint64_t(value));
+		write(value / 10000);
+		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
 		__uint128_t magnitude = __uint128_t(value);
@@ -620,11 +843,11 @@ void write_unsigned_records(FastOutput &output, std::size_t count, Read read) {
 }
 
 
-#line 6 "components/fast_io_bulk.hpp"
-#include <span>
 #line 8 "components/fast_io_bulk.hpp"
+#include <span>
+#line 10 "components/fast_io_bulk.hpp"
 
-#if defined(__linux__) && defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+#if CP_GCC_LINUX64
 #include <immintrin.h>
 #pragma GCC push_options
 _Pragma("GCC target(\"avx2\")")
@@ -643,24 +866,41 @@ struct BulkInput {
 		return unsigned(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_max_epu8(bytes, _mm256_set1_epi8(' ')), _mm256_set1_epi8(' '))));
 	}
 
-	[[gnu::always_inline]] static __m256i two(const char *&p, __m256i &invalid) {
+	template <bool Signed = false>
+	[[gnu::always_inline]] static __m256i two(const char *&p, __m256i &invalid, unsigned *signs = nullptr) {
 		const auto bytes = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(p));
 		const unsigned sep = separators(bytes), a = std::countr_zero(sep), b = std::countr_zero(sep & (sep - 1));
-		if (a < 1 || a > 10 || b <= a + 1 || b - a - 1 > 10) [[unlikely]] {
+		unsigned n0 = 0, n1 = 0;
+		if constexpr (Signed) {
+			if (a < 1 || a > 11 || b <= a + 1 || b - a - 1 > 11) [[unlikely]] {
+				invalid = _mm256_set1_epi32(-1);
+				p += std::min(b + 1, 32u);
+				*signs = 0;
+				return _mm256_setzero_si256();
+			}
+			n0 = p[0] == '-', n1 = p[a + 1] == '-';
+			*signs = n0 | (n1 << 1);
+		}
+		if (a < n0 + 1 || a - n0 > 10 || b <= a + n1 + 1 || b - a - n1 - 1 > 10) [[unlikely]] {
 			invalid = _mm256_set1_epi32(-1);
 			p += std::min(b + 1, 32u);
 			return _mm256_setzero_si256();
 		}
-		const auto window = _mm256_inserti128_si256(bytes, _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + a + 1)), 1);
-		const auto control = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[b - a - 1].data())),
-			_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[a].data())));
+		auto window = bytes;
+		if constexpr (Signed) window = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i *>(p + a + 1 + n1)), _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + n0)));
+		else window = _mm256_inserti128_si256(bytes, _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + a + 1)), 1);
+		const auto control = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[b - a - n1 - 1].data())),
+			_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[a - n0].data())));
 		const auto digits = _mm256_shuffle_epi8(_mm256_sub_epi8(window, _mm256_set1_epi8('0')), control);
 		invalid = _mm256_or_si256(invalid, _mm256_subs_epu8(digits, _mm256_set1_epi8(9)));
 		p += b + 1;
 		return _mm256_madd_epi16(_mm256_maddubs_epi16(digits, _mm256_set1_epi16(0x010a)), _mm256_set1_epi32(0x00010064));
 	}
 
+	template <bool Signed = false>
 	static std::uint32_t one(const char *&p, bool &bad) {
+		bool negative = false;
+		if constexpr (Signed) negative = *p == '-', p += negative;
 		const auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p));
 		const auto spaces = _mm_cmpeq_epi8(_mm_max_epu8(bytes, _mm_set1_epi8(' ')), _mm_set1_epi8(' '));
 		const unsigned n = std::countr_zero(unsigned(_mm_movemask_epi8(spaces)) | 0x10000u);
@@ -676,9 +916,10 @@ struct BulkInput {
 		const auto groups = _mm_madd_epi16(_mm_maddubs_epi16(digits, _mm_set1_epi16(0x010a)), _mm_set1_epi32(0x00010064));
 		const auto halves = _mm_madd_epi16(_mm_packus_epi32(groups, groups), _mm_set1_epi32(0x00012710));
 		const std::uint64_t value = std::uint64_t(unsigned(_mm_cvtsi128_si32(halves))) * 100000000 + unsigned(_mm_extract_epi32(halves, 1));
-		bad |= value > 0xffffffffULL;
+		if constexpr (Signed) bad |= value > 2147483647ULL + negative;
+		else bad |= value > 0xffffffffULL;
 		p += n + 1;
-		return std::uint32_t(value);
+		return negative ? 0u - std::uint32_t(value) : std::uint32_t(value);
 	}
 
 	static const char *after_separator(const char *p) {
@@ -686,6 +927,7 @@ struct BulkInput {
 		return mask ? p + std::countr_zero(mask) + 1 : nullptr;
 	}
 
+	template <bool Signed = false>
 	static std::size_t lockstep(const char *(&streams)[4], const char *const (&end)[4], unsigned *const (&out)[4], __m256i &invalid) {
 		const char *p[4] = {streams[0], streams[1], streams[2], streams[3]};
 		std::size_t done = 0;
@@ -695,16 +937,27 @@ struct BulkInput {
 			const auto steps = std::min(left / 33, std::ptrdiff_t((kCapacity - done) / 2));
 			if (steps <= 0) break;
 			for (auto j = steps; j; --j, done += 2) {
-				const auto g0 = two(p[0], invalid), g1 = two(p[1], invalid), g2 = two(p[2], invalid), g3 = two(p[3], invalid);
+				unsigned signs0 = 0, signs1 = 0, signs2 = 0, signs3 = 0;
+				const auto g0 = two<Signed>(p[0], invalid, &signs0), g1 = two<Signed>(p[1], invalid, &signs1), g2 = two<Signed>(p[2], invalid, &signs2), g3 = two<Signed>(p[3], invalid, &signs3);
 				const auto k = _mm256_set1_epi32(0x00012710);
 				const auto h01 = _mm256_castsi256_ps(_mm256_madd_epi16(_mm256_packus_epi32(g0, g1), k));
 				const auto h23 = _mm256_castsi256_ps(_mm256_madd_epi16(_mm256_packus_epi32(g2, g3), k));
 				const auto high = _mm256_castps_si256(_mm256_shuffle_ps(h01, h23, 0x88));
 				const auto low = _mm256_castps_si256(_mm256_shuffle_ps(h01, h23, 0xdd));
-				const auto overflow = _mm256_or_si256(_mm256_cmpgt_epi32(high, _mm256_set1_epi32(42)),
-					_mm256_and_si256(_mm256_cmpeq_epi32(high, _mm256_set1_epi32(42)), _mm256_cmpgt_epi32(low, _mm256_set1_epi32(94967295))));
+				auto max_high = _mm256_set1_epi32(42), max_low = _mm256_set1_epi32(94967295);
+				auto signs = _mm256_setzero_si256();
+				if constexpr (Signed) {
+					signs = _mm256_setr_epi32(signs0 & 1, signs1 & 1, signs2 & 1, signs3 & 1, signs0 >> 1, signs1 >> 1, signs2 >> 1, signs3 >> 1);
+					max_high = _mm256_set1_epi32(21), max_low = _mm256_add_epi32(_mm256_set1_epi32(47483647), signs);
+				}
+				const auto overflow = _mm256_or_si256(_mm256_cmpgt_epi32(high, max_high),
+					_mm256_and_si256(_mm256_cmpeq_epi32(high, max_high), _mm256_cmpgt_epi32(low, max_low)));
 				invalid = _mm256_or_si256(invalid, overflow);
-				const auto value = _mm256_add_epi32(_mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)), low);
+				auto value = _mm256_add_epi32(_mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)), low);
+				if constexpr (Signed) {
+					const auto mask = _mm256_sub_epi32(_mm256_setzero_si256(), signs);
+					value = _mm256_sub_epi32(_mm256_xor_si256(value, mask), mask);
+				}
 				const auto q = _mm256_permutevar8x32_epi32(value, _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7));
 				const auto q01 = _mm256_castsi256_si128(q), q23 = _mm256_extracti128_si256(q, 1);
 				_mm_storel_epi64(reinterpret_cast<__m128i *>(out[0] + done), q01);
@@ -717,7 +970,7 @@ struct BulkInput {
 		return done;
 	}
 
-	template <class Emit>
+	template <bool Signed = false, class Emit>
 	static std::size_t chunk_blocks(const char *&p, const char *limit, std::size_t count, unsigned *const (&out)[4], Emit &&emit) {
 		const auto bytes = std::min({kChunk, 2 * (count - 32), std::size_t(limit - p) - 64}) & ~std::size_t(3);
 		const std::size_t stream = bytes / 4;
@@ -726,12 +979,12 @@ struct BulkInput {
 		if (!p1 || !p2 || !p3 || !last) return 0;
 		const char *s[4] = {p, p1, p2, p3}, *const end[4] = {p1, p2, p3, last};
 		auto invalid = _mm256_setzero_si256();
-		const auto done = lockstep(s, end, out, invalid);
+		const auto done = lockstep<Signed>(s, end, out, invalid);
 		bool bad = !_mm256_testz_si256(invalid, invalid);
 		std::size_t n[4];
 		for (int k = 0; k < 4; ++k) {
 			n[k] = done;
-			while (s[k] < end[k] && n[k] < kCapacity) out[k][n[k]++] = one(s[k], bad);
+			while (s[k] < end[k] && n[k] < kCapacity) out[k][n[k]++] = one<Signed>(s[k], bad);
 			bad |= s[k] != end[k];
 		}
 		const auto parsed = n[0] + n[1] + n[2] + n[3];
@@ -752,7 +1005,7 @@ struct BulkInput {
 		});
 	}
 
-	template <class Emit>
+	template <bool Signed = false, class Emit>
 	static void read_blocks(FastInput &in, std::size_t count, Emit emit) {
 		std::unique_ptr<unsigned[]> scratch;
 		std::size_t done = 0;
@@ -763,7 +1016,7 @@ struct BulkInput {
 			while (chunks && count - done >= 1024 && in.end - p >= 1088) {
 				if (!scratch) scratch = std::make_unique_for_overwrite<unsigned[]>(4 * kCapacity);
 				unsigned *const out[4] = {scratch.get(), scratch.get() + kCapacity, scratch.get() + 2 * kCapacity, scratch.get() + 3 * kCapacity};
-				const auto parsed = chunk_blocks(p, in.end, count - done, out, emit);
+				const auto parsed = chunk_blocks<Signed>(p, in.end, count - done, out, emit);
 				if (!parsed) {
 					chunks = false;
 					break;
@@ -772,7 +1025,7 @@ struct BulkInput {
 			}
 			unsigned tail[64];
 			std::size_t used = 0;
-			while (done + 2 <= count && in.end - p >= 32) {
+			while (!Signed && done + 2 <= count && in.end - p >= 32) {
 				const char *next = p;
 				auto invalid = _mm256_setzero_si256();
 				const auto groups = two(next, invalid);
@@ -793,9 +1046,9 @@ struct BulkInput {
 			if (used) emit(tail, used);
 			in.current = p;
 			if (done < count) {
-				unsigned value = 0;
+				std::conditional_t<Signed, std::int32_t, unsigned> value = 0;
 				in.read(value);
-				emit(&value, 1);
+				emit(reinterpret_cast<unsigned *>(&value), 1);
 				++done;
 			}
 		}
@@ -815,15 +1068,15 @@ struct BulkInput {
 
 
 namespace fast_io_detail {
-template <class Emit, std::size_t... I>
-void emit_record(Emit &emit, const std::uint32_t *values, std::index_sequence<I...>) {
+template <class Emit, class T, std::size_t... I>
+void emit_record(Emit &emit, const T *values, std::index_sequence<I...>) {
 	emit(values[I]...);
 }
 }
 
 template <class Emit>
 void read_unsigned_blocks(FastInput &input, std::size_t count, Emit emit) {
-#if defined(__linux__) && defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+#if CP_GCC_LINUX64
 	if (__builtin_cpu_supports("avx2")) {
 		fast_io_detail::BulkInput::read_blocks(input, count, emit);
 		return;
@@ -853,6 +1106,46 @@ void read_unsigned_records(FastInput &input, std::size_t count, Emit emit) {
 	std::size_t used = 0;
 	constexpr auto indices = std::make_index_sequence<Fields>();
 	read_unsigned_blocks(input, count * Fields, [&](const std::uint32_t *values, std::size_t n) {
+		std::size_t i = 0;
+		if (used) {
+			while (used < Fields && i < n) pending[used++] = values[i++];
+			if (used == Fields) {
+				fast_io_detail::emit_record(emit, pending.data(), indices);
+				used = 0;
+			}
+		}
+		for (; i < n && n - i >= Fields; i += Fields) fast_io_detail::emit_record(emit, values + i, indices);
+		while (i < n) pending[used++] = values[i++];
+	});
+}
+
+template <class Emit>
+void read_signed_blocks(FastInput &input, std::size_t count, Emit emit) {
+#if CP_GCC_LINUX64
+	if (__builtin_cpu_supports("avx2")) {
+		fast_io_detail::BulkInput::read_blocks<true>(input, count, [&](const unsigned *values, std::size_t n) {
+			emit(reinterpret_cast<const std::int32_t *>(values), n);
+		});
+		return;
+	}
+#endif
+	std::int32_t values[64];
+	while (count) {
+		const auto n = std::min<std::size_t>(count, 64);
+		for (std::size_t i = 0; i < n; ++i) input.read(values[i]);
+		emit(values, n);
+		count -= n;
+	}
+}
+
+template <std::size_t Fields, class Emit>
+void read_signed_records(FastInput &input, std::size_t count, Emit emit) {
+	static_assert(Fields > 0);
+	if (count > std::numeric_limits<std::size_t>::max() / Fields) throw std::length_error("input size");
+	std::array<std::int32_t, Fields> pending;
+	std::size_t used = 0;
+	constexpr auto indices = std::make_index_sequence<Fields>();
+	read_signed_blocks(input, count * Fields, [&](const std::int32_t *values, std::size_t n) {
 		std::size_t i = 0;
 		if (used) {
 			while (used < Fields && i < n) pending[used++] = values[i++];
