@@ -1333,7 +1333,212 @@ optional<std::pair<T, vector<T>>> block_inverse(const vector<T> &a, int n, bool 
 }
 
 
-#line 14 "graph/matrix_tree.hpp"
+#line 1 "graph/block_cut_tree.hpp"
+
+
+
+#line 1 "components/undirected_csr.hpp"
+
+
+
+#line 13 "components/undirected_csr.hpp"
+
+namespace undirected_csr_detail {
+template <bool Oriented = false, class Buffer>
+int build(int n, std::span<const std::pair<int, int>> edges, std::vector<int>& start, Buffer& adj) {
+	using Arc = std::remove_reference_t<decltype(adj[0])>;
+	assert(0 <= n && n < std::numeric_limits<int>::max());
+	assert(edges.size() <= std::size_t(std::numeric_limits<int>::max() / 2));
+	start.assign(std::size_t(n) + 1, 0);
+	for (auto [u, v] : edges) {
+		assert(0 <= u && u < n && 0 <= v && v < n);
+		++start[u], ++start[v];
+	}
+	int maximum = 0, end = 0;
+	for (int v = 0; v < n; ++v) {
+		if constexpr (Oriented) maximum = std::max(maximum, start[v]);
+		end += start[v];
+		start[v] = end;
+	}
+	start[n] = end;
+	if constexpr (std::is_same_v<Buffer, std::vector<Arc>>) adj.resize(end);
+	else adj.reset(new Arc[end]);
+	for (int i = static_cast<int>(edges.size()); i-- > 0;) {
+		auto [u, v] = edges[i];
+		if constexpr (std::is_same_v<Arc, int>) {
+			adj[--start[v]] = u;
+			adj[--start[u]] = v;
+		} else {
+			adj[--start[v]] = {u, Oriented ? 2 * i + 1 : i};
+			adj[--start[u]] = {v, Oriented ? 2 * i : i};
+		}
+	}
+	return maximum;
+}
+}
+
+struct UndirectedCSR {
+	struct Arc { int to, id; };
+	int n;
+	std::vector<int> start;
+	std::unique_ptr<Arc[]> adj;
+	UndirectedCSR(int n, std::span<const std::pair<int, int>> edges) : n(n) {
+		undirected_csr_detail::build(n, edges, start, adj);
+	}
+	std::span<const Arc> operator[](int v) const {
+		assert(0 <= v && v < n);
+		return {adj.get() + start[v], std::size_t(start[v + 1] - start[v])};
+	}
+};
+
+struct UndirectedVertexCSR {
+	int n;
+	std::vector<int> start;
+	std::unique_ptr<int[]> adj;
+	UndirectedVertexCSR(int n, std::span<const std::pair<int, int>> edges) : n(n) {
+		undirected_csr_detail::build(n, edges, start, adj);
+	}
+	std::span<const int> operator[](int v) const {
+		assert(0 <= v && v < n);
+		return {adj.get() + start[v], std::size_t(start[v + 1] - start[v])};
+	}
+};
+
+
+#line 6 "graph/block_cut_tree.hpp"
+
+class BlockCutTree {
+	struct Frame { int v, next, low; };
+	bool built_ = false;
+	std::vector<int> vertices_, boundaries_;
+	void check_([[maybe_unused]] int v) const { assert(built_ && 0 <= v && v < n); }
+
+  public:
+	int n;
+	std::vector<std::pair<int, int>> edges;
+	std::vector<int> node_id, articulation;
+	std::vector<std::vector<int>> tree;
+
+	explicit BlockCutTree(int n = 0) : n(n) {
+		assert(0 <= n && n <= std::numeric_limits<int>::max() / 2);
+	}
+	int add_edge(int u, int v) {
+		assert(0 <= u && u < n && 0 <= v && v < n);
+		assert(edges.size() < std::size_t(std::numeric_limits<int>::max() / 2));
+		built_ = false;
+		int id = static_cast<int>(edges.size());
+		edges.emplace_back(u, v);
+		return id;
+	}
+	void build() { build_impl(true); }
+	void build_components() { build_impl(false); }
+
+  private:
+	void build_impl(bool build_tree) {
+		built_ = false;
+		UndirectedVertexCSR graph(n, edges);
+		std::vector<int> ord(n, -1), active;
+		std::vector<Frame> stack;
+		active.reserve(n), stack.reserve(n);
+		vertices_.clear(), boundaries_.assign(1, 0);
+		vertices_.reserve(n);
+		node_id.assign(n, -1), articulation.clear(), tree.clear();
+		int timer = 0;
+		auto append = [&](int v, int block) {
+			vertices_.push_back(v);
+			node_id[v] = node_id[v] == -1 ? block : -2;
+		};
+		for (int root = 0; root < n; ++root) if (ord[root] == -1) {
+			ord[root] = timer++;
+			active.push_back(root);
+			stack.push_back({root, graph.start[root], ord[root]});
+			while (!stack.empty()) {
+				auto& frame = stack.back();
+				int v = frame.v;
+				if (frame.next == graph.start[v + 1]) {
+					int value = frame.low;
+					stack.pop_back();
+					if (stack.empty()) {
+						active.pop_back();
+						if (node_id[v] == -1) {
+							append(v, static_cast<int>(boundaries_.size()) - 1);
+							boundaries_.push_back(static_cast<int>(vertices_.size()));
+						}
+					} else {
+						int p = stack.back().v;
+						stack.back().low = std::min(stack.back().low, value);
+						if (value >= ord[p]) {
+							int block = static_cast<int>(boundaries_.size()) - 1, u;
+							append(p, block);
+							do {
+								u = active.back();
+								active.pop_back();
+								append(u, block);
+							} while (u != v);
+							boundaries_.push_back(static_cast<int>(vertices_.size()));
+						}
+					}
+					continue;
+				}
+				while (frame.next != graph.start[v + 1]) {
+					int to = graph.adj[frame.next++];
+					if (ord[to] != -1) frame.low = std::min(frame.low, ord[to]);
+					else {
+						ord[to] = timer++;
+						active.push_back(to);
+						stack.push_back({to, graph.start[to], ord[to]});
+						break;
+					}
+				}
+			}
+		}
+		int blocks = static_cast<int>(boundaries_.size()) - 1;
+		for (int v = 0; v < n; ++v) if (node_id[v] == -2) {
+			node_id[v] = blocks + static_cast<int>(articulation.size());
+			articulation.push_back(v);
+		}
+		if (!build_tree) { built_ = true; return; }
+		tree.resize(std::size_t(blocks) + articulation.size());
+		std::vector<int> degree(tree.size());
+		for (int c = 0; c < blocks; ++c)
+			for (int i = boundaries_[c]; i < boundaries_[c + 1]; ++i) {
+				int v = node_id[vertices_[i]];
+				if (v >= blocks) ++degree[c], ++degree[v];
+			}
+		for (std::size_t v = 0; v < tree.size(); ++v) tree[v].reserve(degree[v]);
+		for (int c = 0; c < blocks; ++c)
+			for (int i = boundaries_[c]; i < boundaries_[c + 1]; ++i) {
+				int v = node_id[vertices_[i]];
+				if (v >= blocks) tree[c].push_back(v), tree[v].push_back(c);
+			}
+		built_ = true;
+	}
+
+  public:
+	int block_count() const { assert(built_); return static_cast<int>(boundaries_.size()) - 1; }
+	int node_count() const { assert(built_); return block_count() + static_cast<int>(articulation.size()); }
+	bool is_articulation(int v) const { check_(v); return node_id[v] >= block_count(); }
+	bool is_block(int node) const { assert(built_ && 0 <= node && node < node_count()); return node < block_count(); }
+	int vertex(int node) const {
+		assert(built_ && 0 <= node && node < node_count());
+		return node < block_count() ? -1 : articulation[node - block_count()];
+	}
+	std::span<const int> group(int block) const {
+		assert(built_ && 0 <= block && block < block_count());
+		return {vertices_.data() + boundaries_[block], std::size_t(boundaries_[block + 1] - boundaries_[block])};
+	}
+	std::vector<std::vector<int>> groups() const {
+		std::vector<std::vector<int>> result(block_count());
+		for (int c = 0; c < block_count(); ++c) {
+			auto members = group(c);
+			result[c].assign(members.begin(), members.end());
+		}
+		return result;
+	}
+};
+
+
+#line 16 "graph/matrix_tree.hpp"
 
 template <class T = mint>
 class MatrixTree {
@@ -1389,6 +1594,8 @@ class MatrixTree {
 	}
 
 public:
+	struct Edge { int u, v; T weight = T(1); };
+
 	explicit MatrixTree(int n) : n_(n) {
 		assert(n >= 1);
 		stride_ = Arithmetic::modular && n <= std::numeric_limits<int>::max() - 7 ? (n + 7) / 8 * 8 : n;
@@ -1416,6 +1623,79 @@ public:
 		MatrixTree work(std::move(*this));
 		n_ = stride_ = 1;
 		return work.cofactor(root, toward_root);
+	}
+
+	[[nodiscard]] std::vector<T> count_all(bool toward_root = false) const requires (!matrix_detail::integer<T>) {
+		const int d = n_ - 1;
+		if (!d) return {T(1)};
+		std::vector<V> a(std::size_t(d) * stride_);
+		for (int i = 0; i < d; ++i) {
+			V *row = a.data() + std::size_t(i) * stride_;
+			if (toward_root) std::copy_n(adjacency_.data() + std::size_t(i) * stride_, n_, row);
+			else for (int j = 0; j < n_; ++j) row[j] = adjacency_[std::size_t(j) * stride_ + i];
+			row[i] = diagonal(i, toward_root);
+		}
+		auto result = Arithmetic::template eliminate<Ops>(a, d, stride_, n_, false, 0);
+		if (int(result.pivots.size()) < d) return std::vector<T>(n_, T(0));
+		int free_col = 0;
+		while (free_col < d && result.pivots[free_col] == free_col) ++free_col;
+		std::vector<V> x(n_, V(0));
+		x[free_col] = (d - free_col) % 2 ? Ops::neg(result.determinant) : result.determinant;
+		for (int i = free_col - 1; i >= 0; --i) {
+			const V *row = a.data() + std::size_t(i) * stride_;
+			x[i] = Ops::neg(Ops::dot(row + i + 1, x.data() + i + 1, free_col - i));
+		}
+		if constexpr (Arithmetic::modular) return std::vector<T>(x.begin(), x.end());
+		else return x;
+	}
+
+	[[nodiscard]] static T count_undirected(int n, std::span<const Edge> edges) {
+		assert(n >= 1 && edges.size() <= std::size_t(std::numeric_limits<int>::max() / 2));
+		if (n == 1) return T(1);
+		if (edges.size() < std::size_t(n - 1)) return T(0);
+		BlockCutTree blocks(n);
+		blocks.edges.reserve(edges.size());
+		for (const auto &e : edges) if (e.u != e.v) blocks.add_edge(e.u, e.v);
+		blocks.build();
+		const int k = blocks.block_count();
+		std::vector<int> order{0}, owner(n, -1);
+		order.reserve(k);
+		for (int i = 0; i < int(order.size()); ++i) {
+			int b = order[i];
+			for (int v : blocks.group(b)) if (owner[v] == -1) {
+				owner[v] = i;
+				if (blocks.is_articulation(v))
+					for (int c : blocks.tree[blocks.node_id[v]]) if (c != b) order.push_back(c);
+			}
+		}
+		if (int(order.size()) != k) return T(0);
+		std::vector<int> head(k, -1), next(edges.size());
+		for (int i = int(edges.size()) - 1; i >= 0; --i) {
+			const auto &e = edges[i];
+			if (e.u == e.v) continue;
+			int b = std::max(owner[e.u], owner[e.v]);
+			next[i] = head[b];
+			head[b] = i;
+		}
+		T result = 1;
+		for (int i = 0; i < k; ++i) {
+			auto group = blocks.group(order[i]);
+			if (group.size() == 2) {
+				T sum = 0;
+				for (int j = head[i]; j != -1; j = next[j]) sum += edges[j].weight;
+				result *= sum;
+				continue;
+			}
+			int size = int(group.size());
+			for (int j = 0; j < size; ++j) owner[group[j]] = j;
+			MatrixTree part(size);
+			for (int j = head[i]; j != -1; j = next[j]) {
+				const auto &e = edges[j];
+				part.add_edge(owner[e.u], owner[e.v], e.weight);
+			}
+			result *= std::move(part).count();
+		}
+		return result;
 	}
 };
 

@@ -13,22 +13,89 @@
 
 #include <algorithm>
 #line 6 "components/static_top_tree_structure.hpp"
-#include <functional>
 #include <limits>
 #line 1 "tree/hld.hpp"
 
 
 
-#line 5 "tree/hld.hpp"
-#include <array>
-#line 7 "tree/hld.hpp"
+#line 1 "components/level_ancestor.hpp"
+
+
+
+#line 5 "components/level_ancestor.hpp"
+#include <bit>
 #include <cstddef>
+#include <cstdint>
+#line 9 "components/level_ancestor.hpp"
+
+namespace tree_detail {
+class LevelAncestor {
+	static constexpr unsigned stride = 4;
+	std::vector<int> ladder;
+	std::vector<std::size_t> sample;
+
+public:
+	static constexpr int min_jump = 2 * stride;
+	void build(const std::vector<int> &parent, const std::vector<int> &depth, const std::vector<int> &preorder) {
+		ladder.clear();
+		ladder.reserve(preorder.size());
+		sample.assign(1, 0);
+		sample.reserve(1 + 2 * preorder.size() / stride);
+		std::vector<int> leaf(parent.size());
+		for (int v : preorder) leaf[v] = v;
+		for (auto it = preorder.rbegin(); it != preorder.rend(); ++it) {
+			int v = *it, p = parent[v];
+			if (p >= 0 && depth[leaf[p]] < depth[leaf[v]]) leaf[p] = leaf[v];
+		}
+		std::vector<std::size_t> offset(parent.size());
+		for (int v : preorder) if (parent[v] < 0 || leaf[v] != leaf[parent[v]]) {
+			int u = leaf[v], bottom = depth[u];
+			if (bottom - depth[v] < int(stride)) continue;
+			auto length = std::min<std::int64_t>(bottom + 1LL, 5LL * (bottom - depth[v] + 1));
+			auto origin = ladder.size() + bottom - stride;
+			for (unsigned i = 0; i < stride; ++i) u = parent[u];
+			for (int i = stride; i < length; ++i, u = parent[u]) {
+				if (depth[u] >= depth[v]) offset[u] = origin;
+				ladder.push_back(u);
+			}
+		}
+		auto &path = leaf;
+		std::size_t time = 0, length = 0;
+		auto visit = [&] {
+			if (++time % stride) return;
+			auto distance = time & -time;
+			sample.push_back(distance < length ? offset[path[length - 1 - distance]] : 0);
+		};
+		for (int v : preorder) {
+			while (length > unsigned(depth[v])) --length, visit();
+			path[length++] = v;
+			visit();
+		}
+		while (length) --length, visit();
+	}
+	int ancestor(int preorder_index, int depth, unsigned k) const {
+		std::size_t time = 2 * static_cast<std::size_t>(preorder_index) + 1 - depth;
+		std::size_t step = std::bit_floor(k / 2);
+		auto near = (time & -step) | step;
+		return ladder[sample[near / stride] - (depth - k)];
+	}
+};
+}
+
+
+#line 6 "tree/hld.hpp"
+#include <array>
 #line 11 "tree/hld.hpp"
+#include <optional>
+#line 14 "tree/hld.hpp"
 
 class HLD {
 	int shape_ = 0, center_ = 0;
 	struct Node { int position, head, parent, offset; };
 	std::vector<Node> nodes;
+	std::vector<unsigned> asc;
+	std::vector<int> jump_parent;
+	std::optional<tree_detail::LevelAncestor> levels;
 	void check([[maybe_unused]] int v) const { assert(0 <= v && v < n && int(in.size()) == n); }
 
 	void initialize() {
@@ -37,6 +104,7 @@ class HLD {
 		heavy.assign(n, -1);
 		head.resize(n), in.resize(n), out.resize(n), order.resize(n);
 		nodes.clear();
+		asc.clear(), jump_parent.clear(), levels.reset();
 		shape_ = center_ = 0;
 	}
 	void finish(int root) {
@@ -149,10 +217,41 @@ class HLD {
 		}
 		finish(root);
 	}
+	void prepare_lca() {
+		assert(int(order.size()) == n);
+		if (shape_ || !n || !asc.empty()) return;
+		jump_parent.resize(n + 1);
+		asc.resize(n);
+		for (int v : order) {
+			unsigned bit = std::bit_floor(unsigned(in[v] ^ out[v]));
+			int p = parent[v];
+			unsigned mask = p < 0 ? 0 : asc[p];
+			asc[v] = mask | bit;
+			if (!(mask & bit)) jump_parent[out[v] & -bit] = p < 0 ? -1 : in[p];
+		}
+	}
+	void prepare_ancestor() {
+		assert(int(order.size()) == n);
+		if (shape_ || !n || levels) return;
+		tree_detail::LevelAncestor index;
+		index.build(parent, depth, order);
+		levels.emplace(std::move(index));
+	}
 	int lca(int u, int v) const {
 		check(u), check(v);
 		if (shape_ == 1) return head[u] != head[v] ? order[0] : in[u] < in[v] ? u : v;
 		if (shape_ == 2) return u == v ? u : u == order[0] || v == order[0] ? order[0] : center_;
+		if (!asc.empty()) {
+			if (u == v) return u;
+			unsigned x = in[u] + 1, y = in[v] + 1;
+			unsigned common = asc[u] & asc[v] & -std::bit_floor(x ^ y);
+			unsigned below = (common & -common) - 1;
+			auto enter = [&](unsigned pos, unsigned mask) {
+				unsigned bit = std::bit_floor(mask & below);
+				return bit ? jump_parent[(pos & -bit) | bit] : int(pos) - 1;
+			};
+			return order[std::min(enter(x, asc[u]), enter(y, asc[v]))];
+		}
 		while (nodes[u].head != nodes[v].head) {
 			if (nodes[u].position > nodes[v].position) u = nodes[u].parent;
 			else v = nodes[v].parent;
@@ -170,6 +269,12 @@ class HLD {
 	}
 	int ancestor(int v, int k) const {
 		check(v);
+		if (levels) {
+			if (k < 0 || k > depth[v]) return -1;
+			if (k >= levels->min_jump) return levels->ancestor(in[v], depth[v], k);
+			while (k--) v = parent[v];
+			return v;
+		}
 		if (shape_) {
 			if (k < 0 || k > depth[v]) return -1;
 			if (!k) return v;
@@ -201,6 +306,11 @@ class HLD {
 			int d = (u != center_) + (v != center_);
 			if (u == v || k > d) return -1;
 			return k == d ? v : center_;
+		}
+		if (!asc.empty() && levels) {
+			int w = lca(u, v), up = depth[u] - depth[w];
+			if (k <= up) return ancestor(u, k);
+			return ancestor(v, up + depth[v] - depth[w] - k);
 		}
 		int from = u, to = v, target = nodes[u].position + nodes[u].offset - k;
 		while (nodes[u].head != nodes[v].head) {
@@ -271,7 +381,7 @@ class HLD {
 };
 
 
-#line 11 "components/static_top_tree_structure.hpp"
+#line 10 "components/static_top_tree_structure.hpp"
 
 namespace static_top_tree_detail {
 struct Structure {
@@ -289,15 +399,17 @@ struct Structure {
 		int n = tree.n;
 		assert(n <= std::numeric_limits<int>::max() / 2);
 		assert(int(tree.order.size()) == n);
-		nodes.assign(n, {}), order.clear();
+		nodes.clear(), order.clear();
 		nodes.reserve(std::max(0, 2 * n - 1)), order.reserve(std::max(0, 2 * n - 1));
+		nodes.resize(n);
 		parent = tree.parent;
 		edge_child.clear(), edge_child.reserve(tree.edges.size());
 		for (auto [u, v] : tree.edges) edge_child.push_back(parent[u] == v ? u : v);
 		paths = n, points = 0, root = -1, height = 0;
 		root_vertex = n ? tree.order[0] : -1;
 		for (int v = 0; v < n; ++v) nodes[v].index = v;
-		std::vector<std::pair<int, int>> heads(n), stack, heap;
+		std::vector<std::pair<int, int>> heads(n), stack;
+		std::vector<int> bucket;
 		auto join = [&](std::pair<int, int> a, std::pair<int, int> b, Kind kind) {
 			int id = int(nodes.size());
 			nodes.push_back({-1, a.second, b.second, kind == Compress ? paths++ : points++, kind});
@@ -309,31 +421,39 @@ struct Structure {
 			auto b = stack.back(); stack.pop_back();
 			auto a = stack.back(); stack.back() = join(a, b, Compress);
 		};
+		auto rake = [&](int j, int end) {
+			int first = tree.order[j];
+			if (tree.out[first] == end) return heads[first];
+			bucket.clear();
+			while (j < end) {
+				int u = tree.order[j];
+				auto x = heads[u];
+				while (x.first < int(bucket.size()) && bucket[x.first] != -1) {
+					int left = std::exchange(bucket[x.first], -1);
+					x = join({x.first, left}, x, Rake);
+				}
+				if (x.first >= int(bucket.size())) bucket.resize(x.first + 1, -1);
+				bucket[x.first] = x.second;
+				j = tree.out[u];
+			}
+			std::pair<int, int> result{-1, -1};
+			for (int h = 0; h < int(bucket.size()); ++h) if (bucket[h] != -1) {
+				std::pair<int, int> x{h, bucket[h]};
+				result = result.second == -1 ? x : join(result, x, Rake);
+			}
+			return result;
+		};
 		for (int i = n - 1; i >= 0; --i) {
 			int head = tree.order[i];
 			if (tree.head[head] != head) continue;
 			stack.clear();
 			for (int v = head; v != -1; v = tree.heavy[v]) {
-				heap.clear();
-				for (int j = tree.in[v] + 1; j < tree.out[v];) {
-					int u = tree.order[j];
-					if (u != tree.heavy[v]) heap.push_back(heads[u]);
-					j = tree.out[u];
-				}
-				using Greater = std::greater<std::pair<int, int>>;
-				std::make_heap(heap.begin(), heap.end(), Greater{});
-				while (heap.size() > 1) {
-					std::pop_heap(heap.begin(), heap.end(), Greater{});
-					auto a = heap.back(); heap.pop_back();
-					std::pop_heap(heap.begin(), heap.end(), Greater{});
-					auto b = heap.back(); heap.back() = join(a, b, Rake);
-					std::push_heap(heap.begin(), heap.end(), Greater{});
-				}
-				int h = 0;
-				if (!heap.empty()) {
-					nodes[v].left = heap[0].second;
-					nodes[heap[0].second].parent = v;
-					h = heap[0].first + 1;
+				int h = 0, child = tree.heavy[v];
+				if (child != -1 && tree.out[child] < tree.out[v]) {
+					auto [level, id] = rake(tree.out[child], tree.out[v]);
+					nodes[v].left = id;
+					nodes[id].parent = v;
+					h = level + 1;
 				}
 				order.push_back(v);
 				stack.emplace_back(h, v);
@@ -388,13 +508,7 @@ class StaticTopTree {
 		for (auto& value : values) vertices_.push_back({std::move(value), DP::point_identity(), {}});
 		paths_.assign(structure.paths - n, PathNode{{DP::path_identity(), DP::path_identity()}, {}});
 		points_.assign(structure.points, PointNode{{DP::point_identity(), DP::point_identity()}, {}});
-		std::vector<Path> paths(structure.paths, DP::path_identity());
-		std::vector<Point> points(structure.points, DP::point_identity());
-		auto point = [&](int id) {
-			if (id == -1) return DP::point_identity();
-			const auto& node = structure.nodes[id];
-			return node.kind == Structure::Rake ? points[node.index] : DP::add_edge(paths[node.index]);
-		};
+		if (!n) all_ = DP::path_identity();
 		for (int id : structure.order) {
 			const auto& node = structure.nodes[id];
 			Link up;
@@ -402,21 +516,29 @@ class StaticTopTree {
 				const auto& p = structure.nodes[node.parent];
 				up = {p.kind == Structure::Compress ? p.index - n : p.index, p.kind, p.right == id};
 			}
+			auto put_point = [&](const Point& value) {
+				if (up.kind == Structure::Vertex) vertices_[up.index].light = value;
+				else points_[up.index].child[up.right] = value;
+			};
+			auto put_path = [&](const Path& value) {
+				if (up.index == -1) all_ = value;
+				else if (up.kind == Structure::Compress) paths_[up.index].child[up.right] = value;
+				else put_point(DP::add_edge(value));
+			};
 			if (node.kind == Structure::Vertex) {
 				auto& v = vertices_[id];
-				v.light = point(node.left), v.up = up;
-				paths[id] = DP::add_vertex(v.light, v.info);
+				v.up = up;
+				put_path(DP::add_vertex(v.light, v.info));
 			} else if (node.kind == Structure::Compress) {
 				auto& v = paths_[node.index - n];
-				v = {{paths[structure.nodes[node.left].index], paths[structure.nodes[node.right].index]}, up};
-				paths[node.index] = DP::compress(v.child[0], v.child[1]);
+				v.up = up;
+				put_path(DP::compress(v.child[0], v.child[1]));
 			} else {
 				auto& v = points_[node.index];
-				v = {{point(node.left), point(node.right)}, up};
-				points[node.index] = DP::rake(v.child[0], v.child[1]);
+				v.up = up;
+				put_point(DP::rake(v.child[0], v.child[1]));
 			}
 		}
-		all_ = n ? paths[structure.nodes[structure.root].index] : DP::path_identity();
 		root_ = structure.root_vertex;
 		parent_ = std::move(structure.parent), edge_child_ = std::move(structure.edge_child);
 	}
@@ -501,12 +623,9 @@ class StaticTopTree {
 
 
 
-#line 6 "components/fast_io.hpp"
-#include <bit>
 #line 8 "components/fast_io.hpp"
 #include <charconv>
-#line 10 "components/fast_io.hpp"
-#include <cstdint>
+#line 11 "components/fast_io.hpp"
 #include <cstdio>
 #include <cstring>
 #include <memory>
