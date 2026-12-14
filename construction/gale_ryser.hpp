@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <iterator>
 #include <optional>
 #include <vector>
 
@@ -14,7 +13,8 @@
 		if (cols[j] < 0 || std::size_t(cols[j]) > h) return std::nullopt;
 		bucket[cols[j]].push_back(j);
 	}
-	std::vector<std::size_t> order, next;
+	std::vector<std::size_t> order;
+	order.reserve(w);
 	for (auto i = h; i > 0; --i) order.insert(order.end(), bucket[i].begin(), bucket[i].end());
 	auto remaining = cols;
 	const auto larger = [&](auto a, auto b) { return remaining[a] > remaining[b]; };
@@ -27,10 +27,13 @@
 			row[order[i]] = 1;
 			--remaining[order[i]];
 		}
-		next.clear();
-		std::merge(order.begin(), order.begin() + d, order.begin() + d, order.end(), std::back_inserter(next), larger);
-		while (!next.empty() && !remaining[next.back()]) next.pop_back();
-		order.swap(next);
+		const auto mid = order.begin() + d;
+		if (d && mid != order.end() && larger(*mid, mid[-1])) {
+			const auto l = std::lower_bound(order.begin(), mid, mid[-1], larger);
+			const auto r = std::upper_bound(mid, order.end(), *mid, larger);
+			std::rotate(l, mid, r);
+		}
+		while (!order.empty() && !remaining[order.back()]) order.pop_back();
 	}
 	if (!order.empty()) return std::nullopt;
 	return result;

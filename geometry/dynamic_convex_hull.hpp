@@ -18,12 +18,15 @@ template<class T = std::int64_t> class DynamicConvexHull {
 	using P = Point<T>;
 	using W = __int128_t;
 	struct Direction { W x, y; };
+	struct Abscissa { T x; };
 	struct Node { P point; mutable P next; mutable bool last; };
 	struct Compare {
 		using is_transparent = void;
 		bool operator()(const Node &a, const Node &b) const { return a.point < b.point; }
 		bool operator()(const Node &a, P b) const { return a.point < b; }
 		bool operator()(P a, const Node &b) const { return a < b.point; }
+		bool operator()(const Node &a, Abscissa p) const { return !a.last && a.next.x <= p.x; }
+		bool operator()(Abscissa p, const Node &a) const { return p.x < a.point.x; }
 		bool operator()(const Node &a, Direction d) const {
 			return !a.last && (W(a.next.x) - a.point.x) * d.x + (W(a.next.y) - a.point.y) * d.y > 0;
 		}
@@ -73,14 +76,11 @@ template<class T = std::int64_t> class DynamicConvexHull {
 			}
 			return true;
 		}
-		int side(P p, bool upper) const {
-			if (nodes.empty() || p.x < nodes.begin()->point.x || p.x > nodes.rbegin()->point.x) return -1;
-			auto i = nodes.lower_bound(P{p.x, std::numeric_limits<T>::lowest()});
-			W value;
-			if (i != nodes.end() && i->point.x == p.x) value = W(p.y) - i->point.y;
-			else value = cross(std::prev(i)->point, i->point, p);
+		Location side(P p, bool upper) const {
+			auto i = nodes.lower_bound(Abscissa{p.x});
+			W value = cross(i->point, i->next, p);
 			if (upper) value = -value;
-			return (value > 0) - (value < 0);
+			return value < 0 ? Location::outside : value > 0 ? Location::inside : Location::boundary;
 		}
 	};
 	Chain lower_, upper_;
@@ -134,10 +134,20 @@ public:
 	}
 	Location contains(P p) const {
 		check(p);
-		if (lower_.side(p, false) < 0 || upper_.side(p, true) < 0) return Location::outside;
-		if (p.x == lower_.nodes.begin()->point.x || p.x == lower_.nodes.rbegin()->point.x
-			|| !lower_.side(p, false) || !upper_.side(p, true) || !doubled_area()) return Location::boundary;
-		return Location::inside;
+		if (empty()) return Location::outside;
+		const P a = lower_.nodes.begin()->point, b = lower_.nodes.rbegin()->point;
+		if (p.x < a.x || p.x > b.x) return Location::outside;
+		if (p.x == a.x || p.x == b.x) {
+			const T low = p.x == a.x ? a.y : b.y;
+			const T high = p.x == a.x ? upper_.nodes.begin()->point.y : upper_.nodes.rbegin()->point.y;
+			return low <= p.y && p.y <= high ? Location::boundary : Location::outside;
+		}
+		const W turn = cross(a, b, p);
+		if (turn <= 0) {
+			auto result = lower_.side(p, false);
+			if (turn || result != Location::inside) return result;
+		}
+		return upper_.side(p, true);
 	}
 	std::optional<P> support(P direction) const { check(direction); return support_impl(Direction{direction.x, direction.y}); }
 	std::optional<W> max_dot(P direction) const {

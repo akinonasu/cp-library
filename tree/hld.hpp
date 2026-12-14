@@ -20,7 +20,7 @@ class HLD {
 		size.assign(n, 1);
 		heavy.assign(n, -1);
 		head.resize(n), in.resize(n), out.resize(n), order.resize(n);
-		nodes.resize(n);
+		nodes.clear();
 		shape_ = center_ = 0;
 	}
 	void finish(int root) {
@@ -34,6 +34,8 @@ class HLD {
 		}
 		for (int v = 0; v < n; ++v) out[v] = in[v] + size[v], order[in[v]] = v;
 		parent[root] = -1;
+		if (shape_ == 1) return;
+		nodes.resize(n);
 		for (int v = 0; v < n; ++v) nodes[v] = {in[v], in[head[v]], parent[head[v]], depth[v] - in[v]};
 	}
 
@@ -57,10 +59,10 @@ class HLD {
 	void build(int root = 0) {
 		assert(n >= 0 && edges.size() == std::size_t(std::max(0, n - 1)));
 		assert(!n || (0 <= root && root < n));
-		parent.assign(n, -1);
+		parent.assign(n, 0);
 		initialize();
 		if (!n) return;
-		std::vector<int> degree(n), neighbors(n);
+		auto &degree = depth, &neighbors = parent;
 		for (auto [u, v] : edges) {
 			++degree[u], ++degree[v];
 			neighbors[u] ^= v, neighbors[v] ^= u;
@@ -72,13 +74,13 @@ class HLD {
 		for (int v = 0; v < n; ++v) if (degree[v] == 1) order[count++] = v;
 		for (int i = 0; i < count; ++i) {
 			int v = order[i], p = neighbors[v];
-			parent[v] = p;
 			size[p] += size[v];
 			if (heavy[p] == -1 || size[heavy[p]] < size[v]) heavy[p] = v;
 			neighbors[p] ^= v;
 			if (--degree[p] == 1) order[count++] = p;
 		}
 		assert(count == n - 1);
+		depth[root] = 0;
 		finish(root);
 	}
 	void build_from_parents(std::vector<int> parents) {

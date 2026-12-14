@@ -144,7 +144,7 @@ template<class S, auto op, auto e, auto reverse = nullptr> class TreePathProduct
 		assert(values.size() == std::size_t(tree.n) && tree.order.size() == values.size());
 		index_.resize(values.size());
 		nodes_.clear();
-		for (int v : tree.order) index_[v] = tree.in[v] + 1;
+		for (int v = 0; v < tree.n; ++v) index_[v] = tree.in[v] + 1;
 		flat_ = false;
 		dense_.clear();
 		if constexpr (has_reverse) {
@@ -153,6 +153,7 @@ template<class S, auto op, auto e, auto reverse = nullptr> class TreePathProduct
 			for (int v : tree.order) {
 				if (tree.parent[v] != -1) levels[v] = levels[tree.parent[v]] + (tree.head[v] == v);
 				maximum = std::max(maximum, unsigned(levels[v]));
+				if (maximum > 4) break;
 			}
 			flat_ = maximum <= 4;
 		}
@@ -173,8 +174,7 @@ template<class S, auto op, auto e, auto reverse = nullptr> class TreePathProduct
 		nodes_.reserve(values.size() + 1);
 		nodes_.emplace_back(e());
 		for (int v : tree.order) nodes_.emplace_back(values[v]);
-		std::vector<int> stack, order;
-		order.reserve(values.size());
+		std::vector<int> stack;
 		for (int v : tree.order) {
 			if (tree.head[v] != v) continue;
 			stack.clear();
@@ -189,6 +189,7 @@ template<class S, auto op, auto e, auto reverse = nullptr> class TreePathProduct
 				int last = 0;
 				while (!stack.empty() && nodes_[stack.back()].priority < node.priority) {
 					last = stack.back();
+					pull(last);
 					stack.pop_back();
 				}
 				node.left = last;
@@ -196,14 +197,8 @@ template<class S, auto op, auto e, auto reverse = nullptr> class TreePathProduct
 				if (!stack.empty()) nodes_[stack.back()].right = id, node.parent = stack.back();
 				stack.push_back(id);
 			}
-			order.push_back(stack[0]);
+			for (auto it = stack.rbegin(); it != stack.rend(); ++it) pull(*it);
 		}
-		for (std::size_t i = 0; i < order.size(); ++i) {
-			const auto& node = nodes_[order[i]];
-			if (node.left) order.push_back(node.left);
-			if (node.right) order.push_back(node.right);
-		}
-		for (auto it = order.rbegin(); it != order.rend(); ++it) pull(*it);
 	}
 	int size() const { return int(index_.size()); }
 	bool empty() const { return index_.empty(); }

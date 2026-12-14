@@ -29,6 +29,16 @@ void check(const std::vector<std::pair<int, int>> &ranges, int block_size) {
 }
 
 int main() {
+	for (int upper : {65535, 65536}) {
+		std::vector<std::pair<int, int>> ranges;
+		for (int i = 0; i < 512; ++i) {
+			ranges.emplace_back(32768, upper);
+			ranges.emplace_back(1, upper - i);
+			ranges.emplace_back(0, 0);
+			ranges.emplace_back(65535, upper);
+		}
+		check(ranges, 1);
+	}
 	std::mt19937_64 rng(20261020);
 	for (int size : {0, 1, 16, 255, 256, 511, 512, 1023, 1024, 2047, 2048, 2049, 8192, 200000}) {
 		for (int shape = 0; shape < 4; ++shape) {

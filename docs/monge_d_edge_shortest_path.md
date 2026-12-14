@@ -53,4 +53,4 @@ $$
 
 参考: [Nyaan's Library](https://github.com/NyaanNyaan/library/blob/master/dp/monge-d-edge-shortest-path.hpp)、[maspypy library](https://github.com/maspypy/library/blob/main/convex/monge/monge_shortest_path_d_edge.hpp)。
 
-`weight` の評価を $$O(1)$$、全ての辺について $$\lvert w(i,j)\rvert\le W$$、$$W\ge2$$ とすると、時間は $$O(n\log n\log W)$$、追加空間は $$O(n)$$ です。ペナルティの探索幅を $$R$$ とすると、$$R\ge2$$ で時間は $$O(n\log n\log R)$$、幅が 0 または 1 の場合は $$O(n\log n)$$ です。`d == 1` は $$O(1)$$ 時間・空間、`d == n-1`・`d == 2`・`d == n-2` は $$O(n)$$ 時間・空間で直接計算します。コールバックを呼ばない入力は $$O(1)$$ 時間・空間です。
+`weight` の評価を $$O(1)$$、全ての辺について $$\lvert w(i,j)\rvert\le W$$、$$W\ge2$$ とすると、時間は $$O(n\log n\log W)$$、追加空間は $$O(n)$$ です。ペナルティの探索幅を $$R$$ とすると、$$R\ge2$$ で時間は $$O(n\log n\log R)$$、幅が 0 または 1 の場合は $$O(n\log n)$$ です。`d == 1` は $$O(1)$$ 時間・空間、`d == n-1`・`d == 2`・`d == n-2` は $$O(n)$$ 時間・$$O(1)$$ 追加空間で直接計算します。コールバックを呼ばない入力は $$O(1)$$ 時間・空間です。

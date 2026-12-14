@@ -22,15 +22,17 @@ T linear_recurrence(const std::vector<T, InitialAllocator> &initial, const std::
 	q[0] = T(1);
 	for (std::size_t i = 0; i < d; ++i) q[i + 1] = T(0) - coefficients[i];
 	p = multiply(p, q);
+	if (k == static_cast<long long>(d)) return T(0) - p[d];
 	p.erase(p.begin() + d, p.end());
 	while (k) {
 		std::vector<T> negative = q;
 		for (std::size_t i = 1; i < negative.size(); i += 2) negative[i] = T(0) - negative[i];
 		std::vector<T> numerator = multiply(p, negative), denominator = multiply(q, negative);
+		const std::size_t degree = (k >> 1) < static_cast<long long>(d) ? std::size_t(k >> 1) : d;
 		p.clear();
-		for (std::size_t i = std::size_t(k & 1); i < numerator.size(); i += 2) p.push_back(numerator[i]);
+		for (std::size_t i = std::size_t(k & 1); i < numerator.size() && p.size() <= degree; i += 2) p.push_back(numerator[i]);
 		q.clear();
-		for (std::size_t i = 0; i < denominator.size(); i += 2) q.push_back(denominator[i]);
+		for (std::size_t i = 0; i < denominator.size() && q.size() <= degree; i += 2) q.push_back(denominator[i]);
 		k >>= 1;
 	}
 	return p[0];

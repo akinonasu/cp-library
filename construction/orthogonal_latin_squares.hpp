@@ -11,7 +11,7 @@
 	using Square = std::vector<std::vector<int>>;
 	std::pair<Square, Square> result;
 	if (!n) return result;
-	const int q = n & -n, m = n / q;
+	const int q = n & -n, step = n == q ? 0 : 2 * q;
 	auto p = xor_complete_mapping(q);
 	auto &[a, b] = result;
 	a.resize(n);
@@ -19,9 +19,15 @@
 	for (int i = 0; i < n; ++i) {
 		a[i].resize(n);
 		b[i].resize(n);
-		for (int j = 0; j < n; ++j) {
-			a[i][j] = int((i / q + 1LL * (j / q)) % m) * q + ((i % q) ^ (j % q));
-			b[i][j] = int((i / q + 2LL * (j / q)) % m) * q + ((i % q) ^ (*p)[j % q]);
+		const int offset = i % q;
+		int x = i - offset, y = x;
+		for (int j = 0; j < n; j += q) {
+			for (int t = 0; t < q; ++t) {
+				a[i][j + t] = x + (offset ^ t);
+				b[i][j + t] = y + (offset ^ (*p)[t]);
+			}
+			x = x == n - q ? 0 : x + q;
+			y = y >= n - step ? y - (n - step) : y + step;
 		}
 	}
 	return result;

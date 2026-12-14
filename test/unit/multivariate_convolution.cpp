@@ -1,6 +1,7 @@
 #include "convolution/multivariate_convolution.hpp"
 #include "convolution/multivariate_convolution_light.hpp"
 #include "math/modint.hpp"
+#include <bit>
 #include <cassert>
 #include <numeric>
 #include <random>
@@ -41,6 +42,13 @@ int main() {
 		for (int i = 0; i < n; ++i) x[i] = a[i].val(), y[i] = b[i].val(), result[i] = expected[i].val();
 		assert(multivariate_convolution(x, y, dims) == result);
 		assert(light_convolution::multivariate_convolution(x, y, dims) == result);
+	}
+	{
+		std::vector<int> dims(13, 2);
+		dims.push_back(1);
+		std::vector<mint> ones(1 << 13, 1);
+		auto square = multivariate_convolution(ones, ones, dims);
+		for (unsigned i = 0; i < square.size(); ++i) assert(square[i] == mint(1 << std::popcount(i)));
 	}
 	for (bool alternating : {false, true}) {
 		const std::vector<int> dims{67, 71};

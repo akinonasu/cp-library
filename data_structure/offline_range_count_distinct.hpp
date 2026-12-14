@@ -2,7 +2,7 @@
 #define OFFLINE_RANGE_COUNT_DISTINCT_HPP
 
 #include "flat_hash_map.hpp"
-#include "../components/incremental_prefix_count.hpp"
+#include "../components/fenwick_bitset.hpp"
 #include <array>
 #include <cassert>
 #include <functional>
@@ -30,24 +30,24 @@ class OfflineRangeCountDistinct {
 	std::vector<int> solve() const {
 		std::vector<int> result(queries.size());
 		if (queries.empty()) return result;
-		std::vector<int> ends(std::size_t(size()) + 2), order(queries.size());
-		for (auto query : queries) ++ends[std::size_t(query[1]) + 1];
+		std::vector<int> ends(std::size_t(size()) + 2);
+		for (auto query : queries) ++ends[query[1]];
 		for (std::size_t i = 1; i < ends.size(); ++i) ends[i] += ends[i - 1];
-		auto cursor = ends;
-		for (int i = 0; i < int(queries.size()); ++i) order[cursor[queries[i][1]]++] = i;
+		std::vector<std::array<int, 2>> order(queries.size());
+		for (int i = 0; i < int(queries.size()); ++i) order[--ends[queries[i][1]]] = {i, queries[i][0]};
 		FlatHashMap<T, int, Hash, Equal> last;
 		last.reserve(values.size());
-		IncrementalPrefixCount positions(size());
+		FenwickBitset positions(size());
 		for (std::size_t r = 0; r <= values.size(); ++r) {
 			if (r) {
+				if (r + 16 < values.size()) last.prefetch(values[r + 16]);
 				int &previous = last[values[r - 1]];
-				positions.increment(previous);
+				if (previous) positions.set(previous - 1, true);
 				previous = r;
 			}
 			for (int i = ends[r]; i < ends[r + 1]; ++i) {
-				int id = order[i];
-				int l = queries[id][0];
-				result[id] = std::size_t(l) == r ? 0 : positions.prefix(l + 1) - l;
+				auto [id, l] = order[i];
+				result[id] = int(last.size()) - l + positions.count(0, l);
 			}
 		}
 		return result;

@@ -1,3 +1,4 @@
+#include "components/incremental_prefix_count.hpp"
 #include "data_structure/offline_range_frequency.hpp"
 #include "data_structure/offline_range_count_distinct.hpp"
 #include "data_structure/offline_range_sum.hpp"

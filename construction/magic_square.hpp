@@ -8,17 +8,14 @@
 
 namespace magic_square_detail {
 inline void fill_odd(std::vector<std::vector<std::int64_t>> &square, int n) {
-	int row = 0, column = n / 2;
-	const auto size = std::int64_t(n) * n;
-	for (std::int64_t value = 1; value <= size; ++value) {
-		square[row][column] = value;
-		const int up = row == 0 ? n - 1 : row - 1;
-		const int right = column + 1 == n ? 0 : column + 1;
-		if (square[up][right] == 0) {
-			row = up;
-			column = right;
-		} else {
-			row = row + 1 == n ? 0 : row + 1;
+	for (int row = 0; row < n; ++row) {
+		int high = row - n / 2;
+		if (high < 0) high += n;
+		int low = row + 1 == n ? 0 : row + 1;
+		for (int column = 0; column < n; ++column) {
+			square[row][column] = std::int64_t(high) * n + low + 1;
+			if (++high == n) high = 0;
+			low = low >= n - 2 ? low - (n - 2) : low + 2;
 		}
 	}
 }

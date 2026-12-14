@@ -1,6 +1,7 @@
 #ifndef CYCLIC_CONVOLUTION_HPP
 #define CYCLIC_CONVOLUTION_HPP
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <vector>
@@ -15,22 +16,24 @@ std::vector<T> cyclic_convolution(const std::vector<T> &a, const std::vector<T> 
 	assert(n > 0);
 	auto fold = [n](const std::vector<T> &v) {
 		std::vector<T> result(n, T(0));
-		for (std::size_t i = 0; i < v.size(); ++i) {
-			if constexpr (negative) {
-				if ((i / n) & 1) result[i % n] -= v[i];
-				else result[i % n] += v[i];
-			} else result[i % n] += v[i];
+		bool minus = false;
+		for (std::size_t i = 0; i < v.size(); minus = !minus) {
+			const auto count = std::min(n, v.size() - i);
+			for (std::size_t j = 0; j < count; ++j, ++i) {
+				if constexpr (negative) {
+					if (minus) result[j] -= v[i];
+					else result[j] += v[i];
+				} else result[j] += v[i];
+			}
 		}
 		return result;
 	};
-	auto x = fold(a), y = fold(b);
-	auto product = convolution(x, y);
-	x.assign(n, T(0));
-	for (std::size_t i = 0; i < product.size(); ++i) {
-		if constexpr (negative) {
-			if (i >= n) x[i - n] -= product[i];
-			else x[i] += product[i];
-		} else x[i % n] += product[i];
+	auto x = fold(a);
+	auto product = &a == &b ? convolution(x, x) : convolution(x, fold(b));
+	std::copy_n(product.begin(), n, x.begin());
+	for (std::size_t i = n; i < product.size(); ++i) {
+		if constexpr (negative) x[i - n] -= product[i];
+		else x[i - n] += product[i];
 	}
 	return x;
 }

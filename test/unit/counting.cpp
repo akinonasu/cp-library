@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cassert>
 #include <climits>
+#include <cstdint>
 #include <random>
 #include <set>
 
@@ -64,8 +65,10 @@ static void numbers() {
 	auto der = montmort_number(n);
 	assert(der[0] == 1 && der[1] == 0);
 	for (int i = 2; i <= n; ++i) assert(der[i] == (i - 1) * (der[i - 1] + der[i - 2]));
-	for (int m : {1, 2, 6, 998244353, INT_MAX}) {
+	for (int m : {1, 2, 3, 6, 998244353, INT_MAX}) {
 		auto v = montmort_number(n, m);
+		assert(montmort_number(0, m) == std::vector<int>{1 % m});
+		assert(montmort_number(n - 1, m) == std::vector<int>(v.begin(), v.end() - 1));
 		assert(v[0] == 1 % m && v[1] == 0);
 		for (int i = 2; i <= n; ++i) assert(v[i] == (i - 1) * (1LL * v[i - 1] + v[i - 2]) % m);
 	}
@@ -86,6 +89,22 @@ static void counts() {
 		for (int &x : a) x = x * 10000 - 7000;
 		assert(count_distinct_subsequences(a) == mint(all.size()));
 	}
+	std::vector<int> ids(4096);
+	std::vector<std::uint64_t> wide, narrow;
+	std::vector<long long> shifted;
+	for (auto &x : ids) {
+		x = gen() % 521;
+		wide.push_back(x * 0xf1de83e19937733dULL);
+		narrow.push_back(UINT64_MAX - 12 * x);
+		shifted.push_back(x ? LLONG_MAX - x : LLONG_MIN);
+	}
+	const auto total = count_distinct_subsequences(ids, 521);
+	assert(count_distinct_subsequences(ids) == total);
+	assert(count_distinct_subsequences(wide) == total);
+	assert(count_distinct_subsequences(narrow) == total);
+	assert(count_distinct_subsequences(shifted) == total);
+	assert(count_distinct_subsequences(std::vector<bool>{true, false, true}) == 6);
+	assert(count_distinct_subsequences(std::vector<std::vector<int>>{{1}, {2}, {1}}) == 6);
 	assert(subset_sum_count({0, 0, 1}, 0) == Row{4});
 	for (int n : {0, 1, 5, 33, 1024}) {
 		std::vector<int> a(n);

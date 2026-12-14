@@ -63,7 +63,43 @@ class SteinerTree {
 		std::vector<int> trace;
 		if constexpr (Restore) trace.assign(count, -1);
 		bool dense = std::uint64_t(n_) * n_ <= 4 * std::uint64_t(edges_.size());
-		std::vector<unsigned char> used(dense ? n_ : 0);
+		auto improves = [=](Sum a, Sum b, Sum best) {
+			if constexpr (std::numeric_limits<Sum>::is_integer && std::numeric_limits<Sum>::is_signed)
+				return b < best - a;
+			else return b < inf - a && a + b < best;
+		};
+		const bool closure = std::numeric_limits<Sum>::is_integer && states >= n_ &&
+			std::uint64_t(n_) * n_ <= 16 * std::uint64_t(edges_.size());
+		std::vector<unsigned char> used(dense || closure ? n_ : 0);
+		std::vector<Sum> distance;
+		std::vector<int> last;
+		if (closure) {
+			auto square = std::size_t(n_) * n_;
+			distance.assign(square, inf);
+			if constexpr (Restore) last.assign(square, -1);
+			for (int u = 0; u < n_; ++u) {
+				auto row = std::size_t(u) * n_;
+				distance[row + u] = 0;
+				for (auto [v, id] : graph[u]) if (Sum(edges_[id].cost) < distance[row + v]) {
+					distance[row + v] = Sum(edges_[id].cost);
+					if constexpr (Restore) last[row + v] = id;
+				}
+			}
+			for (int k = 0; k < n_; ++k) {
+				auto via = std::size_t(k) * n_;
+				for (int u = 0; u < n_; ++u) {
+					auto row = std::size_t(u) * n_;
+					Sum cost = distance[row + k];
+					if (cost == inf) continue;
+					for (int v = 0; v < n_; ++v) {
+						Sum weight = distance[via + v];
+						if (!improves(cost, weight, distance[row + v])) continue;
+						distance[row + v] = cost + weight;
+						if constexpr (Restore) last[row + v] = last[via + v];
+					}
+				}
+			}
+		}
 		for (int mask = 1; mask < states; ++mask) {
 			std::size_t offset = std::size_t(mask) * n_;
 			Sum *current = dp.data() + offset;
@@ -71,13 +107,9 @@ class SteinerTree {
 			else for (int part = (mask - 1) & mask; part > (mask ^ part); part = (part - 1) & mask) {
 				const Sum *left = dp.data() + std::size_t(part) * n_;
 				const Sum *right = dp.data() + std::size_t(mask ^ part) * n_;
-				for (int v = 0; v < n_; ++v) {
-					if (right[v] >= inf - left[v]) continue;
-					Sum next = left[v] + right[v];
-					if (next < current[v]) {
-						current[v] = next;
-						if constexpr (Restore) trace[offset + v] = -part - 1;
-					}
+				for (int v = 0; v < n_; ++v) if (improves(left[v], right[v], current[v])) {
+					current[v] = left[v] + right[v];
+					if constexpr (Restore) trace[offset + v] = -part - 1;
 				}
 			}
 			auto relax = [&](int v, Sum cost, auto push) {
@@ -92,7 +124,20 @@ class SteinerTree {
 					}
 				}
 			};
-			if (dense) {
+			if (closure) {
+				std::fill(used.begin(), used.end(), 0);
+				for (int u = 0; u < n_; ++u) if (!used[u] && current[u] < inf) {
+					Sum cost = current[u];
+					const Sum *row = distance.data() + std::size_t(u) * n_;
+					for (int v = 0; v < n_; ++v) {
+						Sum weight = row[v];
+						if (!improves(cost, weight, current[v])) continue;
+						current[v] = cost + weight;
+						used[v] = 1;
+						if constexpr (Restore) trace[offset + v] = u;
+					}
+				}
+			} else if (dense) {
 				std::fill(used.begin(), used.end(), 0);
 				for (int iteration = 0; iteration < n_; ++iteration) {
 					int v = -1;
@@ -131,12 +176,15 @@ class SteinerTree {
 						work.emplace_back(mask ^ part, v);
 						mask = part;
 					} else {
-						const auto &e = edges_[step];
-						if (!uf.same(e.from, e.to)) {
-							uf.merge(e.from, e.to);
-							result.edges.push_back(step);
-						}
-						v ^= e.from ^ e.to;
+						do {
+							int id = closure ? last[std::size_t(step) * n_ + v] : step;
+							const auto &e = edges_[id];
+							if (!uf.same(e.from, e.to)) {
+								uf.merge(e.from, e.to);
+								result.edges.push_back(id);
+							}
+							v ^= e.from ^ e.to;
+						} while (closure && v != step);
 					}
 				}
 			}

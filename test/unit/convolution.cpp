@@ -154,6 +154,8 @@ void check_boolean_neutral() {
 }
 
 void check_boolean() {
+	vector<unsigned> ones(1 << 16, 1);
+	assert(xor_or_convolution(ones, ones) == ones);
 	for (int trial = 0; trial < 20; ++trial) {
 		vector<uint64_t> a(1 + random_engine() % 20), b(1 + random_engine() % 20);
 		for (auto &x : a) x = random_engine();
@@ -299,6 +301,9 @@ void check_extrema() {
 			assert(min_max_convolution(a, b) == extrema(a, b, minimum, maximum));
 		}
 	}
+	vector<I> zeros(256), ones(257, 1);
+	assert(max_min_convolution(zeros, ones) == vector<I>(512));
+	assert(min_max_convolution(zeros, ones) == vector<I>(512, 1));
 	vector<string> a(40), b(39);
 	for (auto &x : a) x = string(1, 'a' + random_engine() % 26);
 	for (auto &x : b) x = string(1, 'a' + random_engine() % 26);
@@ -307,6 +312,8 @@ void check_extrema() {
 }
 
 void check_indexed() {
+	vector<mint> f{1, 3, 4, 5};
+	assert(cyclic_convolution<true>(f, f, 2) == vector<mint>({5, 12}));
 	for (int trial = 0; trial < 30; ++trial) {
 		int n = random_engine() % 100, m = random_engine() % 100;
 		vector<mint> a(n), b(m);

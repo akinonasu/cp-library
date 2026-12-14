@@ -1,6 +1,7 @@
 #ifndef BINARY_MATRIX_WITH_K_ONES_HPP
 #define BINARY_MATRIX_WITH_K_ONES_HPP
 
+#include <algorithm>
 #include <optional>
 #include <vector>
 
@@ -11,9 +12,12 @@
 	for (int i = 0; i < h; ++i) {
 		a[i].resize(w);
 		const int count = int(k / h) + (i < k % h);
-		for (int j = 0; j < count; ++j) {
-			a[i][col] = 1;
-			if (++col == w) col = 0;
+		const int run = std::min(w - col, count);
+		std::fill_n(a[i].begin() + col, run, 1);
+		col += run;
+		if (col == w) {
+			col = count - run;
+			std::fill_n(a[i].begin(), col, 1);
 		}
 	}
 	return a;

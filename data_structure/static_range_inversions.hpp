@@ -87,17 +87,17 @@ std::vector<std::int64_t> static_range_inversion_counts(const Range &values,
 	for (int i = 0; i < n; ++i) rank[ordered[i]] = i;
 	auto queries = mo_order(ranges);
 	struct Event {
-		std::size_t next;
+		std::uint32_t next;
 		int left, right, query, kind;
 	};
-	constexpr std::size_t none = std::numeric_limits<std::size_t>::max();
-	std::vector<std::size_t> heads(n, none);
+	constexpr auto none = std::numeric_limits<std::uint32_t>::max();
+	std::vector<std::uint32_t> heads(n, none);
 	std::vector<Event> events;
 	events.reserve(std::size_t(q) * 2);
 	auto add = [&](int sweep, int l, int r, int sign, bool length, int query) {
 		if (sweep >= 0) {
 			events.push_back({heads[sweep], l, r, query, sign * (1 + int(length))});
-			heads[sweep] = events.size() - 1;
+			heads[sweep] = std::uint32_t(events.size() - 1);
 		}
 	};
 	int left = 0, right = 0;
@@ -117,8 +117,9 @@ std::vector<std::int64_t> static_range_inversion_counts(const Range &values,
 			for (std::size_t i = heads[sweep]; i != none; i = events[i].next) {
 				const auto &event = events[i];
 				std::int64_t sum = 0;
-				for (int p = event.left; p < event.right; ++p)
-					sum += int(event.kind == 2 || event.kind == -2) * (sweep - p + 1) - count(rank[p]);
+				if (event.kind == 2 || event.kind == -2)
+					sum = (2 * std::int64_t(sweep) + 3 - event.left - event.right) * (event.right - event.left) / 2;
+				for (int p = event.left; p < event.right; ++p) sum -= count(rank[p]);
 				delta[event.query] += event.kind > 0 ? sum : -sum;
 			}
 		}
@@ -130,7 +131,8 @@ std::vector<std::int64_t> static_range_inversion_counts(const Range &values,
 		} else {
 			while ((std::uint64_t(1) << (2 * shift + 2)) <= std::uint64_t(n)) ++shift;
 		}
-		std::vector<int> direct(n), middle(((n - 1) >> shift) + 1);
+		std::vector<std::uint16_t> direct(n);
+		std::vector<int> middle(((n - 1) >> shift) + 1);
 		std::vector<int> top(ThreeLevels ? ((n - 1) >> (2 * shift)) + 1 : 0);
 		auto count = [&](int key) {
 			int value = direct[key] + middle[key >> shift];

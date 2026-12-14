@@ -31,8 +31,16 @@ T linear_recurrence(const std::vector<T> &initial, const std::vector<T> &coeffic
 			c[i] = mint::raw(coefficients[i].val());
 		}
 		return T::raw(linear_recurrence<mint>(a, c, k - d + order).val());
+	} else if (order == 1) {
+		return initial[d - 1] * coefficients[0].pow(k - d + 1);
+	} else if (k - d < 16) {
+		T tail[16]{};
+		for (int i = 0; i <= k - d; ++i) {
+			if (i < order) tail[i] = O::dot(coefficients.data() + i, initial.data() + d - 1, order - i);
+			for (int j = 0; j < std::min(order, i); ++j) tail[i] += coefficients[j] * tail[i - 1 - j];
+		}
+		return tail[k - d];
 	}
-	if (order == 1) return initial[d - 1] * coefficients[0].pow(k - d + 1);
 	F q(order + 1);
 	q[0] = 1;
 	for (int i = 0; i < order; ++i) q[i + 1] = -coefficients[i];

@@ -177,8 +177,11 @@ static void sequences() {
 		}
 		const auto s = sidon_sequence(n).value();
 		assert(int(s.size()) == n);
+		int modulus = std::max(n, 3);
+		while (!prime(modulus)) ++modulus;
 		std::set<unsigned long long> sums, distances;
 		for (int i = 0; i < n; ++i) {
+			assert(s[i] == 2ULL * modulus * i + i * i % modulus);
 			for (int j = 0; j <= i; ++j) assert(sums.insert(s[i] + s[j]).second);
 			for (int j = 0; j < i; ++j) assert(s[i] > s[j] && distances.insert(s[i] - s[j]).second);
 		}

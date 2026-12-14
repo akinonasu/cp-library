@@ -67,6 +67,8 @@ int main() {
 	check(5, { {0, 0, 0}, {0, 1, 9}, {1, 0, 2}, {1, 2, 3}, {2, 3, 4} }, {0, 3});
 	check(6, { {0, 1, 2}, {1, 2, 3}, {3, 4, 0} }, {0, 2});
 	check(5, { {0, 4, 1}, {1, 4, 1}, {2, 4, 1}, {3, 4, 1} }, {0, 1, 2, 3});
+	check(8, { {0, 4, 0}, {4, 5, 0}, {5, 6, 0}, {4, 6, 0}, {6, 1, 7}, {5, 2, 8},
+		{6, 7, 1}, {7, 3, 2}, {3, 0, 30}, {6, 0, 0}, {3, 7, 10} }, {0, 1, 2, 3});
 	std::mt19937 random(391754);
 	for (int trial = 0; trial < 1000; ++trial) {
 		int n = 1 + random() % 7, m = random() % 13;
@@ -97,6 +99,12 @@ int main() {
 		assert(!graph.minimum_cost({0, 3}));
 		graph.add_edge(0, 3, 11);
 		assert(graph.minimum_cost({0, 2, 3}) == 20);
+		graph.clear();
+		graph.add_edge(0, 1, max - 10), graph.add_edge(1, 2, 7), graph.add_edge(2, 3, 2);
+		graph.add_edge(0, 3, max - 1);
+		auto result = graph.solve({0, 1, 2, 3});
+		assert(result && result->cost == max - 1 && result->edges.size() == 3);
+		assert(!graph.minimum_cost({0, 1, 2, 3}, max - 1));
 	}
 	{
 		SteinerTree<std::uint32_t, std::uint64_t> graph(3);

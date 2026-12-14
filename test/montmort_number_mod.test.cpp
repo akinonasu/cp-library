@@ -1,12 +1,16 @@
 #define PROBLEM "https://judge.yosupo.jp/problem/montmort_number_mod"
 #include "../math/montmort_number.hpp"
-#include <iostream>
+#include "../components/fast_io.hpp"
 
 int main() {
-	std::ios::sync_with_stdio(false);
-	std::cin.tie(nullptr);
-	int n, k; std::cin >> n >> k;
+	FastInput in;
+	FastOutput out;
+	int n = 0, k = 0;
+	in.read(n);
+	in.read(k);
 	const auto result = montmort_number(n, k);
-	for (int i = 1; i < int(result.size()); ++i)
-		std::cout << result[i] << (i + 1 == int(result.size()) ? '\n' : ' ');
+	for (std::size_t i = 1; i < result.size(); ++i) {
+		out.write(std::uint32_t(result[i]));
+		out.write(i + 1 == result.size() ? '\n' : ' ');
+	}
 }

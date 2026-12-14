@@ -6,6 +6,7 @@
 #include "polygon.hpp"
 #include <cassert>
 #include <optional>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -31,16 +32,21 @@ Rational area_exact(const std::vector<Point<T>> &polygon) {
 template<ExactCoordinate T>
 std::optional<RPoint> centroid_exact(const std::vector<Point<T>> &polygon) {
 	if (polygon.size() < 3) return std::nullopt;
-	RPoint origin = to_rational(polygon[0]), sum{};
-	Rational total = 0;
+	using Scalar = std::conditional_t<exact_integer_detail::coordinate<T>, Integer, Rational>;
+	using P = Point<Scalar>;
+	P origin(polygon[0]), a = P(polygon[1]) - origin, sum{};
+	Scalar total = 0;
 	for (std::size_t i = 2; i < polygon.size(); ++i) {
-		RPoint a = to_rational(polygon[i - 1]) - origin, b = to_rational(polygon[i]) - origin;
-		Rational weight = cross(a, b);
+		P b = P(polygon[i]) - origin;
+		Scalar weight = cross(a, b);
 		sum += (a + b) * weight;
 		total += weight;
+		a = std::move(b);
 	}
 	if (total == 0) return std::nullopt;
-	return origin + sum / Rational(3 * total);
+	if constexpr (exact_integer_detail::coordinate<T>)
+		return to_rational(origin) + exact_integer_detail::quotient(sum, 3 * total);
+	else return origin + sum / Rational(3 * total);
 }
 
 template<ExactCoordinate T, ExactCoordinate U>

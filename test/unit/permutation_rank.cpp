@@ -132,7 +132,7 @@ int main() {
 	int b[]{1, 0};
 	assert(permutation_rank(b) == 1);
 	std::mt19937 random(208371);
-	for (int n : {20, 21, 33, 34, 63, 64, 65, 100}) {
+	for (int n : {20, 21, 33, 34, 63, 64, 65, 100, 127, 128, 129, 257}) {
 		std::vector<int> p(n);
 		std::iota(p.begin(), p.end(), 0);
 		assert(permutation_rank(p) == 0);

@@ -300,7 +300,20 @@ class [[nodiscard, gnu::warn_unused]] DynamicBitset {
 	}
 	DynamicBitset &rotate_left(std::size_t amount) {
 		if (!n_ || !(amount %= std::size_t(n_))) return *this;
-		auto wrap = *this; wrap >>= std::size_t(n_) - amount; *this <<= amount; return *this |= wrap;
+		auto shift_prefix = [&](std::size_t length, unsigned bits, Word carry) {
+			for (std::size_t i = length - 1; i; --i)
+				data_[i] = (data_[i] << bits) | (data_[i - 1] >> (64 - bits));
+			data_[0] = (data_[0] << bits) | carry;
+			trim();
+		};
+		if (const auto words = amount / 64) {
+			std::reverse(data_.begin(), data_.end());
+			std::reverse(data_.begin(), data_.begin() + words);
+			std::reverse(data_.begin() + words, data_.end());
+			if (const unsigned tail = n_ & 63) shift_prefix(words, 64 - tail, data_.back() >> tail);
+		}
+		if (const int bits = amount & 63) shift_prefix(data_.size(), bits, extract(n_ - bits, bits));
+		return *this;
 	}
 	DynamicBitset &rotate_right(std::size_t amount) { if (n_ && (amount %= std::size_t(n_))) rotate_left(std::size_t(n_) - amount); return *this; }
 	[[nodiscard]] std::string to_string() const {
