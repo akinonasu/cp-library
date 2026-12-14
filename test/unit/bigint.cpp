@@ -24,6 +24,9 @@ Oracle parse_decimal(std::string_view text) {
 
 void equal(const BigInt &actual, const Oracle &expected) {
 	assert(actual.to_string() == expected.str());
+	std::string buffer(actual.decimal_capacity(), 0);
+	auto end = actual.to_chars(buffer.data());
+	assert(std::string_view(buffer.data(), end - buffer.data()) == expected.str());
 	assert(actual.sign() == (expected > 0 ? 1 : expected < 0 ? -1 : 0));
 	assert(bool(actual) == (expected != 0));
 }

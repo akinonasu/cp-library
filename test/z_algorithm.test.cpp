@@ -1,16 +1,10 @@
 #define PROBLEM "https://judge.yosupo.jp/problem/zalgorithm"
 #include "string/z_algorithm.hpp"
-#include "components/fast_io.hpp"
+#include "components/fast_io_output_values.hpp"
 
 int main() {
 	FastInput input;
 	FastOutput output;
-	std::string s;
-	input.read(s);
-	auto z = z_algorithm(s);
-	for (int i = 0; i < int(z.size()); ++i) {
-		if (i) output.write(' ');
-		output.write(z[i]);
-	}
-	output.write('\n');
+	const auto z = z_algorithm(input.token());
+	write_unsigned_values<unsigned>(output, z.size(), [&](std::size_t i) { return z[i]; });
 }

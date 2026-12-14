@@ -478,76 +478,102 @@ template<class Cap, class Price = __int128_t> class NetworkSimplex {
 			return true;
 		};
 
-		const int candidate_limit = std::max(
-			int(0.2 * std::sqrt(double(original_edge_count))), 10
-		);
-		const int minor_limit = std::max(candidate_limit / 10, 3);
-		std::vector<int> candidates;
-		candidates.reserve(candidate_limit);
-
-		auto minor_pivot = [&] {
-			Cost best_cost = Cost(0);
-			int best_edge = -1;
-			int index = 0;
-			while (index < int(candidates.size())) {
-				if (++work > budget) return false;
-				int edge = candidates[index];
-				if (edges[edge].cap == Cap(0)) {
-					candidates[index] = candidates.back();
-					candidates.pop_back();
-					continue;
+		if (original_edge_count / 32 >= n && original_edge_count) {
+			const int block = std::max(10, int(std::sqrt(double(original_edge_count / 2))));
+			int edge = 0;
+			for (;;) {
+				Cost best = 0;
+				int entering = -1;
+				for (int scanned = 0; scanned < int(edges.size());) {
+					const int count = std::min({block, (int(edges.size()) - edge) / 2, (int(edges.size()) - scanned) / 2});
+					work += 2 * count;
+					if (work > budget) return false;
+					const int end = edge + 2 * count;
+					for (; edge < end; edge += 2) {
+						const auto &f = edges[edge], &r = edges[edge + 1];
+						const Cost cost = f.cost + potential[r.to] - potential[f.to];
+						if (cost < best && f.cap) best = cost, entering = edge;
+						else if (-cost < best && r.cap) best = -cost, entering = edge + 1;
+					}
+					scanned += 2 * count;
+					if (edge == int(edges.size())) edge = 0;
+					if (entering >= 0) break;
 				}
-				Cost reduced_cost =
-					edges[edge].cost
-					+ potential[edges[edge ^ 1].to]
-					- potential[edges[edge].to];
-				if (reduced_cost >= Cost(0)) {
-					candidates[index] = candidates.back();
-					candidates.pop_back();
-					continue;
-				}
-				if (reduced_cost < best_cost) {
-					best_cost = reduced_cost;
-					best_edge = edge;
-				}
-				++index;
+				if (entering < 0) break;
+				if (!push_flow(entering)) return false;
 			}
-			if (best_edge == -1) return false;
-			return push_flow(best_edge);
-		};
+		} else {
+			const int candidate_limit = std::max(
+				int(0.2 * std::sqrt(double(original_edge_count))), 10
+			);
+			const int minor_limit = std::max(candidate_limit / 10, 3);
+			std::vector<int> candidates;
+			candidates.reserve(candidate_limit);
 
-		int edge = 0;
-		while (true) {
-			for (int iteration = 0; iteration < minor_limit; ++iteration) {
-				if (++work > budget) return false;
-				if (!minor_pivot()) break;
-			}
-
-			if (work > budget) return false;
-			Cost best_cost = Cost(0);
-			int best_edge = -1;
-			candidates.clear();
-			for (int scanned = 0; scanned < int(edges.size()); ++scanned) {
-				if (++work > budget) return false;
-				if (edges[edge].cap != Cap(0)) {
+			auto minor_pivot = [&] {
+				Cost best_cost = Cost(0);
+				int best_edge = -1;
+				int index = 0;
+				while (index < int(candidates.size())) {
+					if (++work > budget) return false;
+					int edge = candidates[index];
+					if (edges[edge].cap == Cap(0)) {
+						candidates[index] = candidates.back();
+						candidates.pop_back();
+						continue;
+					}
 					Cost reduced_cost =
 						edges[edge].cost
 						+ potential[edges[edge ^ 1].to]
 						- potential[edges[edge].to];
-					if (reduced_cost < Cost(0)) {
-						if (reduced_cost < best_cost) {
-							best_cost = reduced_cost;
-							best_edge = edge;
-						}
-						candidates.push_back(edge);
-						if (int(candidates.size()) == candidate_limit) break;
+					if (reduced_cost >= Cost(0)) {
+						candidates[index] = candidates.back();
+						candidates.pop_back();
+						continue;
 					}
+					if (reduced_cost < best_cost) {
+						best_cost = reduced_cost;
+						best_edge = edge;
+					}
+					++index;
 				}
-				++edge;
-				if (edge == int(edges.size())) edge = 0;
+				if (best_edge == -1) return false;
+				return push_flow(best_edge);
+			};
+
+			int edge = 0;
+			while (true) {
+				for (int iteration = 0; iteration < minor_limit; ++iteration) {
+					if (++work > budget) return false;
+					if (!minor_pivot()) break;
+				}
+
+				if (work > budget) return false;
+				Cost best_cost = Cost(0);
+				int best_edge = -1;
+				candidates.clear();
+				for (int scanned = 0; scanned < int(edges.size()); ++scanned) {
+					if (++work > budget) return false;
+					if (edges[edge].cap != Cap(0)) {
+						Cost reduced_cost =
+							edges[edge].cost
+							+ potential[edges[edge ^ 1].to]
+							- potential[edges[edge].to];
+						if (reduced_cost < Cost(0)) {
+							if (reduced_cost < best_cost) {
+								best_cost = reduced_cost;
+								best_edge = edge;
+							}
+							candidates.push_back(edge);
+							if (int(candidates.size()) == candidate_limit) break;
+						}
+					}
+					++edge;
+					if (edge == int(edges.size())) edge = 0;
+				}
+				if (candidates.empty()) break;
+				if (!push_flow(best_edge)) return false;
 			}
-			if (candidates.empty()) break;
-			if (!push_flow(best_edge)) return false;
 		}
 
 		for (int vertex = 0; vertex < n; ++vertex) {
@@ -1362,7 +1388,11 @@ class FastInput {
 		while (end - p >= 8) {
 			std::uint64_t x;
 			std::memcpy(&x, p, 8);
-			if ((x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL) break;
+			const auto spaces = (x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL;
+			if (spaces) {
+				if constexpr (std::endian::native == std::endian::little) return p + std::countr_zero(spaces) / 8;
+				break;
+			}
 			p += 8;
 		}
 		while (p != end && static_cast<unsigned char>(*p) > ' ') ++p;

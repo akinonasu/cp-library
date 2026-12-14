@@ -8,6 +8,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 #include <type_traits>
@@ -26,7 +27,21 @@ template<class T> class SidetrackHeap {
 		nodes.push_back(std::move(node));
 		return id;
 	}
-	template<bool Persistent> int meld(int a, int b) {
+	int meld(int first, int b) {
+		int count = int(nodes.size()) - first;
+		if (!count) return b;
+		if (count > 1) {
+			std::make_heap(nodes.begin() + first, nodes.end(), [](const Node &x, const Node &y) { return x.cost > y.cost; });
+			for (int j = count / 2; j-- > 0;) {
+				auto &node = nodes[first + j];
+				node.left = first + 2 * j + 1;
+				if (2 * j + 2 < count) {
+					node.right = node.left + 1;
+					node.rank = nodes[node.right].rank + 1;
+				}
+			}
+		}
+		int a = first;
 		std::array<int, 64> path;
 		int depth = 0;
 		while (a && b) {
@@ -37,7 +52,7 @@ template<class T> class SidetrackHeap {
 		int root = a ? a : b;
 		while (depth) {
 			int id = path[--depth];
-			if constexpr (Persistent) id = make(nodes[id]);
+			if (id < first) id = make(nodes[id]);
 			auto &node = nodes[id];
 			node.right = root;
 			if ((nodes[node.left].rank) < nodes[root].rank) std::swap(node.left, node.right);
@@ -53,7 +68,7 @@ template<class Distance = std::int64_t, class G>
 std::vector<Distance> k_shortest_walk(const G &g, int start, int target, int k,
 	Distance inf = std::numeric_limits<Distance>::max()) {
 	using T = Distance;
-	using W = std::remove_cvref_t<decltype(g[0][0].second)>;
+	using W = std::remove_cvref_t<decltype((*std::begin(g[0])).second)>;
 	static_assert(std::numeric_limits<T>::is_integer && std::numeric_limits<T>::is_bounded &&
 		sizeof(T) <= 16 && !std::is_same_v<T, bool>);
 	static_assert(std::numeric_limits<W>::is_integer && std::numeric_limits<W>::is_bounded &&
@@ -63,8 +78,45 @@ std::vector<Distance> k_shortest_walk(const G &g, int start, int target, int k,
 	assert(std::size_t(g.size()) <= std::size_t(std::numeric_limits<int>::max()));
 	int n = int(g.size());
 	assert(0 <= start && start < n && 0 <= target && target < n);
+	auto orbit = [&](const auto &graph) {
+		std::vector<T> result;
+		int v = start, steps = 0;
+		T cost = 0;
+		for (;;) {
+			if (v == target) {
+				if (!result.empty()) {
+					T cycle = cost - result.front();
+					for (;;) {
+						result.push_back(cost);
+						if (int(result.size()) == k || cycle >= inf - cost) return result;
+						cost += cycle;
+					}
+				}
+				result.push_back(cost);
+				if (k == 1) return result;
+				steps = 0;
+			}
+			const auto &row = graph[v];
+			if (steps == n || row.size() == 0) return result;
+			const auto &[to, weight] = *std::begin(row);
+			assert(0 <= to && to < n && weight >= 0);
+			if (shortest_path_detail::reaches_limit(weight, T(inf - cost))) return result;
+			cost += T(weight);
+			v = to;
+			++steps;
+		}
+	};
+	if constexpr (requires { directed_csr_detail::Access::has_single_edge_layout(g); })
+		if (directed_csr_detail::Access::has_single_edge_layout(g))
+			return orbit(directed_csr_detail::Access::single_edge_view(g));
 	std::size_t m = 0;
-	for (int v = 0; v < n; ++v) m += g[v].size();
+	bool functional = true;
+	for (int v = 0; v < n; ++v) {
+		auto degree = g[v].size();
+		m += degree;
+		functional &= degree <= 1;
+	}
+	if (functional) return orbit(g);
 	DirectedCSR<W> reverse(n, m, [&](auto emit) {
 		for (int v = 0; v < n; ++v)
 			for (const auto &[to, weight] : g[v]) {
@@ -98,10 +150,11 @@ std::vector<Distance> k_shortest_walk(const G &g, int start, int target, int k,
 	std::vector<T> answer{distance[start]};
 	if (k == 1) return answer;
 	k_shortest_walk_detail::SidetrackHeap<T> heap;
-	std::vector<int> roots(n), local;
+	if (m < std::size_t(std::numeric_limits<int>::max())) heap.nodes.reserve(m + 1);
+	std::vector<int> roots(n);
 	using Compare = std::common_type_t<T, W>;
 	for (int v : order) {
-		local.clear();
+		int first = int(heap.nodes.size());
 		bool skipped = false;
 		for (const auto &[to, weight] : g[v]) {
 			if (distance[to] == inf) continue;
@@ -119,16 +172,10 @@ std::vector<Distance> k_shortest_walk(const G &g, int start, int target, int k,
 				if (shortest_path_detail::reaches_limit(difference, inf)) continue;
 				extra = T(difference);
 			}
-			local.push_back(heap.make({extra, to}));
-		}
-		for (std::size_t size = local.size(); size > 1;) {
-			std::size_t next = 0, i = 0;
-			for (; i + 1 < size; i += 2) local[next++] = heap.template meld<false>(local[i], local[i + 1]);
-			if (i < size) local[next++] = local[i];
-			size = next;
+			heap.make({extra, to});
 		}
 		int inherited = parent[v] == -1 ? 0 : roots[parent[v]];
-		roots[v] = heap.template meld<true>(local.empty() ? 0 : local[0], inherited);
+		roots[v] = heap.meld(first, inherited);
 	}
 	shortest_path_detail::DistanceQueue<T> queue;
 	auto push = [&](T cost, int id) {

@@ -851,7 +851,26 @@ void zero_cost_continuation_check() {
 	validate_state(graph, {2, -2, 0}, 0);
 }
 
+void dense_circulation_check() {
+	std::mt19937 rng(479);
+	for (int n : {3, 17, 40}) for (int extra : {-1, 0, 1, 53}) {
+		MinCostBFlow<> graph(n);
+		for (int i = 0; i < 16 * n + extra; ++i) {
+			int u = rng() % n, v = rng() % n;
+			int low = int(rng() % 5) - 2, high = low + rng() % 6;
+			int flow = low + rng() % (high - low + 1);
+			graph.add_edge(u, v, low, high, int(rng() % 21) - 10);
+			graph.add_supply(u, flow);
+			graph.add_supply(v, -flow);
+		}
+		auto result = graph.solve();
+		assert(result);
+		validate(graph, *result);
+	}
+}
+
 int main() {
+	dense_circulation_check();
 	random_check<int, int>(650);
 	random_check<std::int64_t, std::int64_t>(650);
 	random_check<signed char, short>(100);

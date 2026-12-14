@@ -10,6 +10,6 @@ int main() {
 	while (t--) {
 		BigInt a, b;
 		input.read(a), input.read(b);
-		output.println((a + b).to_string());
+		output.println(a + b);
 	}
 }

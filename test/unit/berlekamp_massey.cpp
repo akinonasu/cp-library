@@ -1,4 +1,4 @@
-#include "fps/berlekamp_massey.hpp"
+#include "fps/berlekamp_massey_mint.hpp"
 #include "math/mint.hpp"
 #include "math/fraction.hpp"
 #include "test/fixtures/recurrence_types.hpp"
@@ -128,6 +128,18 @@ int main() {
 	random_cases<RecurrenceModint<1000000007>>();
 	random_cases<RecurrenceModint<1073741789>>();
 	random_cases<RecurrenceModint<2147483647>>();
+	for (int n : {2048, 2049, 16384}) {
+		std::mt19937 random(n);
+		std::vector<mint> a(n);
+		for (auto &x : a) x = random();
+		auto c = berlekamp_massey(a);
+		assert(c.size() == berlekamp_massey<mint>(a).size());
+		for (std::size_t i = c.size(); i < a.size(); ++i) {
+			mint value = 0;
+			for (std::size_t j = 0; j < c.size(); ++j) value += c[j] * a[i - j - 1];
+			assert(value == a[i]);
+		}
+	}
 	compare_fast_path<mint>(16385);
 	compare_fast_path<RecurrenceModint<1000000007>>(16386);
 	using Rational = Fraction<>;

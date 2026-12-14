@@ -211,6 +211,7 @@
 | `fps/linear_recurrence.hpp` | 線形漸化式の第 k 項 | [使い方](docs/linear_recurrence.md) |
 | `fps/linear_recurrence_generic.hpp` | 線形漸化式（係数型・畳み込み指定） | [使い方](docs/linear_recurrence_generic.md) |
 | `fps/berlekamp_massey.hpp` | 線形漸化式の復元（Berlekamp–Massey） | [使い方](docs/berlekamp_massey.md) |
+| `fps/berlekamp_massey_mint.hpp` | 線形漸化式の復元（mint 専用） | [使い方](docs/berlekamp_massey_mint.md) |
 | `fps/compose.hpp` | 形式的冪級数の合成 | [使い方](docs/compose.md) |
 | `fps/compose_light.hpp` | 軽量 FPS の合成 | [使い方](docs/compose_light.md) |
 | `fps/power_projection.hpp` | 冪ごとの係数・重み付き和（Power Projection） | [使い方](docs/power_projection.md) |

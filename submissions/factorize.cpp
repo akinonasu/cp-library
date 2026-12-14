@@ -839,12 +839,12 @@ class SplitMix64 {
 };
 
 
-#line 9 "math/factorize.hpp"
+#line 10 "math/factorize.hpp"
 #include <cmath>
-#line 11 "math/factorize.hpp"
+#line 12 "math/factorize.hpp"
 #include <limits>
 #include <numeric>
-#line 15 "math/factorize.hpp"
+#line 16 "math/factorize.hpp"
 
 namespace factorize_detail {
 using U = std::uint64_t;
@@ -868,16 +868,206 @@ struct Factorizer {
 		}
 	};
 
+	static U close_factor(U n) {
+		U a = U(std::sqrt(static_cast<long double>(n)));
+		if (W(a) * a < n) ++a;
+		if ((a ^ (n >> 1)) % 2 == 0) ++a;
+		U t = a * a - n;
+		for (int i = 0; i < 64; ++i, a += 2) {
+			if ((0x202021202030213ULL >> (t & 63)) & 1) {
+				U b = U(std::sqrt(double(t)));
+				if (b * b == t) return a - b;
+			}
+			t += 4 * a + 4;
+		}
+		return 0;
+	}
+	static U root_factor(const Montgomery64 &m) {
+		int s = std::countr_zero(m.mod - 1);
+		U x = m.pow(m.in(2), (m.mod - 1) >> s);
+		for (; s && x != m.one && x != m.mod - m.one; --s) {
+			U y = m.mul(x, x);
+			if (y == m.one) return std::gcd(x + m.mod - m.one, m.mod);
+			x = y;
+		}
+		return 0;
+	}
+	static U smooth_factor(const RhoArithmetic &m) {
+		static constexpr int bound = 640, limit = 16000, stride = 210;
+		static constexpr int giants = (limit + stride / 2) / stride;
+		static constexpr auto primes = [] {
+			struct Plan {
+				int count = 0, first = 0;
+				unsigned short value[bound]{};
+				struct Pair { unsigned char giant, baby; };
+				Pair pairs[limit / 2]{};
+			} plan;
+			bool marked[limit + 1]{};
+			for (int i = 2; i <= limit; ++i) if (!marked[i]) {
+				for (int j = i * i; j <= limit; j += i) marked[j] = true;
+				if (i <= bound) {
+					int v = i;
+					while (v <= bound / i) v *= i;
+					plan.value[plan.first++] = v;
+				} else {
+					int j = (i + stride / 2) / stride, d = i - j * stride;
+					if (d > 0 && i - 2 * d > bound && !marked[i - 2 * d]) continue;
+					plan.pairs[plan.count++] = {std::uint8_t(j), std::uint8_t((d < 0 ? -d : d) / 2)};
+				}
+			}
+			return plan;
+		}();
+		auto power = [&](U x, unsigned e) {
+			U y = x;
+			for (int j = int(std::bit_width(e)) - 2; j >= 0; --j) {
+				y = m.mul(y, y);
+				if ((e >> j) & 1) y = m.mul(y, x);
+			}
+			return y;
+		};
+		U x = 2 * m.one;
+		for (int i = 0; i < primes.first; ++i) x = power(x, primes.value[i]);
+		U g = std::gcd(x + m.mod - m.one, m.mod);
+		if (g > 1) return g < m.mod ? g : 0;
+		U baby[stride / 4 + 1], giant[giants + 1];
+		baby[0] = x;
+		U step = power(x, 8), delta = step;
+		for (int i = 1; i <= stride / 4; ++i) {
+			baby[i] = m.mul(baby[i - 1], delta);
+			delta = m.mul(delta, step);
+		}
+		giant[0] = m.one;
+		step = power(x, stride * stride);
+		delta = step;
+		step = m.mul(step, step);
+		for (int i = 1; i <= giants; ++i) {
+			giant[i] = m.mul(giant[i - 1], delta);
+			delta = m.mul(delta, step);
+		}
+		U q[4] = {m.one, m.one, m.one, m.one};
+		auto difference = [&](int i) {
+			auto [j, r] = primes.pairs[i];
+			return giant[j] + 2 * m.mod - baby[r];
+		};
+		int i = 0;
+		for (; i + 4 <= primes.count; i += 4)
+			for (int k = 0; k < 4; ++k) q[k] = m.mul(q[k], difference(i + k));
+		for (; i < primes.count; ++i) q[0] = m.mul(q[0], difference(i));
+		g = std::gcd(m.mul(m.mul(q[0], q[1]), m.mul(q[2], q[3])), m.mod);
+		if (g < m.mod) return g == 1 ? 0 : g;
+		for (auto value : q) {
+			g = std::gcd(value, m.mod);
+			if (g > 1 && g < m.mod) return g;
+		}
+		return 0;
+	}
+	struct MontgomeryCurve {
+		const RhoArithmetic &m;
+		U numerator, denominator;
+		struct Point { U x, z; };
+		U diff(U a, U b) const { return a + 2 * m.mod - b; }
+		U sq(U a) const { return m.mul(a, a); }
+		Point twice(Point p) const {
+			U a = sq(p.x + p.z), b = sq(diff(p.x, p.z)), d = diff(a, b);
+			U c = m.mul(b, denominator);
+			return {m.mul(a, c), m.mul(d, c + m.mul(numerator, d))};
+		}
+		Point add(Point p, Point q, Point delta) const {
+			U a = m.mul(p.x + p.z, diff(q.x, q.z)), b = m.mul(q.x + q.z, diff(p.x, p.z));
+			return {m.mul(delta.z, sq(a + b)), m.mul(delta.x, sq(diff(a, b)))};
+		}
+		Point stage1(Point p) const {
+			static constexpr unsigned bound = 155;
+			static constexpr auto plan = [] {
+				struct Plan {
+					unsigned chains[bound]{};
+					int count = 0;
+				} plan;
+				unsigned best[bound + 1]{};
+				for (unsigned code = 1; code < 1024; ++code) {
+					unsigned a = 1, b = 2;
+					for (unsigned c = code; c > 1; c >>= 1) {
+						if (c & 1) a += b;
+						else b += a;
+					}
+					if (a + b <= bound && !best[a + b]) best[a + b] = code;
+				}
+				bool composite[bound + 1]{};
+				for (unsigned r = 3; r <= bound; r += 2) if (!composite[r]) {
+					for (unsigned j = r * r; j <= bound; j += 2 * r) composite[j] = true;
+					unsigned power = r;
+					while (power <= bound / r) power *= r;
+					plan.chains[plan.count++] = best[power];
+				}
+				return plan;
+			}();
+			static_assert(std::all_of(plan.chains, plan.chains + plan.count, [](unsigned c) { return c != 0; }));
+			for (unsigned i = 2; i <= bound; i *= 2) p = twice(p);
+			for (int k = 0; k < plan.count; ++k) {
+				unsigned code = plan.chains[k];
+				Point a = p, b = twice(p), d = p;
+				for (; code > 1; code >>= 1) {
+					Point c = add(a, b, d);
+					if (code & 1) d = a, a = c;
+					else d = b, b = c;
+				}
+				p = add(a, b, d);
+			}
+			return p;
+		}
+		U stage2(Point p) const {
+			static constexpr int offset[] = {1, 7, 11, 13, 17, 19, 23, 29};
+			Point baby[30];
+			Point two = twice(p);
+			baby[1] = p;
+			baby[3] = add(p, two, p);
+			for (int i = 5; i < 30; i += 2) baby[i] = add(baby[i - 2], two, baby[i - 4]);
+			Point step = twice(twice(baby[15])), a = step, b = twice(step);
+			U prod[4] = {m.one, m.one, m.one, m.one};
+			for (int k = 60; k <= 4320; k += 60) {
+#pragma GCC unroll 8
+				for (int i = 0; i < 8; ++i) {
+					const auto &q = baby[offset[i]];
+					prod[i % 4] = m.mul(prod[i % 4], diff(m.mul(a.x, q.z), m.mul(a.z, q.x)));
+				}
+				Point c = add(b, step, a);
+				a = b;
+				b = c;
+			}
+			return std::gcd(m.mul(m.mul(prod[0], prod[1]), m.mul(prod[2], prod[3])), m.mod);
+		}
+	};
+	static U elliptic_factor(const RhoArithmetic &m) {
+		for (U sigma = 6; sigma < 28; ++sigma) {
+			U u = sigma * sigma - 5, v = 4 * sigma, d = u - v;
+			MontgomeryCurve c{m, m.mod - d * d * d * (3 * u + v), 16 * u * u * u * v};
+			auto p = c.stage1({u * u * u, v * v * v});
+			U g = std::gcd(m.mod, p.z);
+			if (g == 1) g = c.stage2(p);
+			if (g > 1 && g < m.mod) return g;
+		}
+		return 0;
+	}
 	U rho_parallel(const Montgomery64 &original) {
 		RhoArithmetic m(original);
 		const U n = m.mod;
-		bool first = true;
+		bool first = true, tried = n < (U(1) << 50);
 		for (;;) {
 			U y1 = first ? 1 : random() % n, y2 = first ? 2 : random() % n;
 			const U c1 = first ? 1 : (random() & 31) + 1, c2 = first ? 2 : (random() & 31) + 1;
 			first = false;
 			bool restart = false;
 			for (int length = 64; length <= (1 << 18) && !restart; length <<= 1) {
+				if (!tried && length >= 256) {
+					tried = true;
+					if ((n & 3) == 1) {
+						if (U d = root_factor(original)) return d;
+					}
+					if (U d = smooth_factor(m)) return d;
+					if (n >= (U(1) << 54) && n < (U(1) << 60)) {
+						if (U d = elliptic_factor(m)) return d;
+					}
+				}
 				const U x1 = y1 + 2 * n, x2 = y2 + 2 * n;
 				for (int k = 0; k < length; k += 1024) {
 					const U saved1 = y1, saved2 = y2;
@@ -959,7 +1149,8 @@ struct Factorizer {
 		Montgomery64 m(n);
 		if (is_prime_detail::fast_prime(m)) result.push_back(n);
 		else {
-			U d = rho(m);
+			U d = n >= (U(1) << 44) ? close_factor(n) : 0;
+			if (!d) d = rho(m);
 			split(d);
 			split(n / d);
 		}

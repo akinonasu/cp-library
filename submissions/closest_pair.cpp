@@ -562,7 +562,9 @@ inline std::optional<std::pair<std::uint64_t, std::uint64_t>> packed(std::vector
 	if (!best) return std::pair{a, b};
 	SplitMix64 random(n);
 	for (std::uint32_t i = 0; i < (n + 3) / 4; ++i) {
-		auto x = std::uint32_t((__uint128_t(random()) * n) >> 64), y = std::uint32_t((__uint128_t(random()) * n) >> 64);
+		U sample = random();
+		auto x = std::uint32_t((U(std::uint32_t(sample)) * n) >> 32);
+		auto y = std::uint32_t(((sample >> 32) * n) >> 32);
 		if (x == y) continue;
 		U d = distance(points[x], points[y]);
 		if (d < best) {
@@ -1065,7 +1067,11 @@ class FastInput {
 		while (end - p >= 8) {
 			std::uint64_t x;
 			std::memcpy(&x, p, 8);
-			if ((x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL) break;
+			const auto spaces = (x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL;
+			if (spaces) {
+				if constexpr (std::endian::native == std::endian::little) return p + std::countr_zero(spaces) / 8;
+				break;
+			}
 			p += 8;
 		}
 		while (p != end && static_cast<unsigned char>(*p) > ' ') ++p;
