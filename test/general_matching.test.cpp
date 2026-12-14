@@ -1,6 +1,7 @@
 #define PROBLEM "https://judge.yosupo.jp/problem/general_matching"
 #include "../graph/general_matching.hpp"
-#include "../components/fast_io.hpp"
+#include "../components/fast_io_bulk.hpp"
+#include <array>
 
 int main() {
 	FastInput in;
@@ -10,17 +11,10 @@ int main() {
 	in.read(m);
 	GeneralMatching g(n);
 	g.reserve(m);
-	for (int i = 0, u = 0, v = 0; i < m; ++i) {
-		in.read(u);
-		in.read(v);
-		g.add_edge(u, v);
-	}
-	out.write(g.build());
-	out.write('\n');
-	for (auto [u, v] : g.edges()) {
-		out.write(u);
-		out.write(' ');
-		out.write(v);
-		out.write('\n');
-	}
+	read_unsigned_records<2>(in, m, [&](int u, int v) { g.add_edge(u, v); });
+	out.println(g.build());
+	const auto matching = g.edges();
+	write_unsigned_records<2>(out, matching.size(), [&](std::size_t i) {
+		return std::array{matching[i].first, matching[i].second};
+	});
 }

@@ -41,6 +41,82 @@ class BipartiteEdgeColoring {
 		}
 	}
 
+	bool cubic(std::vector<int>& color) const {
+		const int n = l_;
+		std::vector<int> at(n), ids(edge_count()), match(n, -1);
+		std::vector<Edge> next(edge_count());
+		for (int id = 0; id < edge_count(); ++id) {
+			auto [u, v] = edges_[id];
+			const int slot = 3 * u + at[u]++;
+			ids[slot] = id;
+			next[slot] = {v, at[u] == 3 ? slot - 2 : slot + 1};
+		}
+		std::uint64_t budget = 6 * std::uint64_t(edges_.size());
+		for (int p = 0; p < edge_count(); p += 3) {
+			if (next[p + 1].first == next[p + 2].first) {
+				std::swap(next[p].first, next[p + 2].first);
+				std::swap(ids[p], ids[p + 2]);
+			}
+			int e = p;
+			if (next[p].first != next[p + 1].first && next[p].first != next[p + 2].first)
+				e += int((unsigned(p) * 2654435761u) >> 31);
+			int f = next[e].second;
+			if (match[next[e].first] >= 0) e = match[next[f].first] < 0 ? f : next[f].second;
+			while (e >= 0) {
+				if (!budget--) return false;
+				if (match[next[e].first] >= 0 && match[next[next[e].second].first] < 0) e = next[e].second;
+				auto [v, successor] = next[e];
+				e = std::exchange(match[v], successor);
+			}
+		}
+		for (int i = 0, p = 0; i < n; ++i, p += 3) {
+			int e = match[next[p].first] == p + 1 ? p : match[next[p + 1].first] == p + 2 ? p + 1 : p + 2;
+			color[ids[e]] = 0;
+			std::swap(ids[e], ids[p + 2]);
+			std::swap(next[e].first, next[p + 2].first);
+			ids[2 * i] = ids[p], ids[2 * i + 1] = ids[p + 1];
+			next[i] = {next[p].first, next[p + 1].first};
+		}
+		std::fill(match.begin(), match.end(), 0);
+		for (int i = 0; i < n; ++i) {
+			match[next[i].first] ^= 2 * i;
+			match[next[i].second] ^= 2 * i + 1;
+		}
+		for (int i = 0; i < n; ++i) if (at[i]) {
+			int e = 2 * i;
+			do {
+				at[e / 2] = 0;
+				color[ids[e]] = 1;
+				color[ids[e ^ 1]] = 2;
+				e ^= match[e & 1 ? next[e / 2].second : next[e / 2].first] ^ 1;
+			} while (e != 2 * i);
+		}
+		return true;
+	}
+
+	bool first_fit(int d, std::vector<int>& color) const {
+		const auto mask = d < 64 ? (std::uint64_t(1) << d) - 1 : ~std::uint64_t(0);
+		const auto n = std::size_t(l_) + r_;
+		std::vector<std::uint64_t> free(n, mask);
+		std::vector<int> high(d > 64 ? n : 0, 64);
+		for (int id = 0; id < edge_count(); ++id) {
+			auto [u, v] = edges_[id];
+			const auto w = std::size_t(l_) + v;
+			if (auto bits = free[u] & free[w]) {
+				const auto low = bits & -bits;
+				free[u] ^= low, free[w] ^= low;
+				color[id] = std::countr_zero(bits);
+			} else {
+				if (d <= 64) return false;
+				int c = std::max(high[u], high[w]);
+				if (c >= d) return false;
+				high[u] = high[w] = c + 1;
+				color[id] = c;
+			}
+		}
+		return true;
+	}
+
 	struct Regular {
 		int n;
 		std::vector<Edge> edges, next;
@@ -193,7 +269,7 @@ class BipartiteEdgeColoring {
 				for (int j = 0; j < d; ++j)
 					next[p + j] = {edges[tmp[p + j]].second, j + 1 < d ? p + j + 1 : p};
 			}
-			std::uint64_t budget = 12 * std::uint64_t(ids.size());
+			std::uint64_t budget = (d == 3 ? 6 : 2) * std::uint64_t(ids.size());
 			for (int p = 0; p < int(ids.size()); p += d) {
 				int e = p;
 				while (right[next[e].first] >= 0 && e + 1 < p + d) ++e;
@@ -214,16 +290,104 @@ class BipartiteEdgeColoring {
 			return budget != 0;
 		}
 
+		void redistribute(std::span<const int> ids, std::vector<unsigned>& weight, unsigned cap) {
+			for (int id : ids) {
+				auto [u, v] = edges[id];
+				next[id] = {std::exchange(left[u], id), std::exchange(right[v], id)};
+				tmp[id] = u + n + v;
+			}
+			std::vector<int> parent(2 * n, -1);
+			for (int start = 0; start < 2 * n; ++start) {
+				int v = start;
+				for (;;) {
+					auto advance = [&](int& e) {
+						while (e >= 0 && (!weight[e] || weight[e] >= cap))
+							e = v < n ? next[e].first : next[e].second;
+						return e;
+					};
+					int e = advance(v < n ? left[v] : right[v - n]);
+					if (e >= 0 && e == parent[v]) e = advance(v < n ? next[e].first : next[e].second);
+					if (e < 0) {
+						if (v == start) break;
+						int i = std::exchange(parent[v], -1);
+						weight[i] += cap;
+						v = tmp[i] - v;
+						continue;
+					}
+					int w = tmp[e] - v;
+					if (parent[w] < 0 && w != start) {
+						parent[w] = e;
+						v = w;
+						continue;
+					}
+					int diff = int(weight[e]), x = v;
+					unsigned up = cap - weight[e], down = weight[e];
+					for (;;) {
+						int i = parent[x];
+						diff -= int(weight[i]);
+						up = std::min(up, weight[i]);
+						down = std::min(down, cap - weight[i]);
+						x = tmp[i] - x;
+						if (x == w) break;
+						i = parent[x];
+						diff += int(weight[i]);
+						up = std::min(up, cap - weight[i]);
+						down = std::min(down, weight[i]);
+						x = tmp[i] - x;
+					}
+					int delta = diff >= 0 ? int(up) : -int(down);
+					weight[e] += delta;
+					do {
+						int i = std::exchange(parent[v], -1);
+						delta = -delta;
+						weight[i] += delta;
+						v = tmp[i] - v;
+					} while (v != w);
+				}
+			}
+			for (int e : ids) if (weight[e] > cap) weight[e] -= cap;
+		}
+
+		void round_weights(std::span<int> ids, unsigned d, std::vector<unsigned>& weight) {
+			std::vector<int> active(ids.begin(), ids.end());
+			for (unsigned w = 2; w <= d && !active.empty(); w *= 2) {
+				redistribute(active, weight, w);
+				std::erase_if(active, [&](int e) { return weight[e] != w; });
+			}
+			const unsigned unit = 1u << (std::bit_width(d) / 2);
+			active.clear();
+			for (int e : ids) if (weight[e] && weight[e] < unit) active.push_back(e);
+			redistribute(active, weight, unit);
+			active.clear();
+			for (int e : ids) if (weight[e] >= unit) active.push_back(e);
+			redistribute(active, weight, d);
+			active.clear();
+			unsigned power = std::bit_ceil(unsigned(ids.size()));
+			for (int e : ids) if (weight[e]) {
+				weight[e] *= power / d;
+				active.push_back(e);
+			}
+			std::vector<int> odd;
+			odd.reserve(active.size());
+			for (; power > 1; power >>= 1) {
+				odd.clear();
+				for (int e : active) {
+					if (weight[e] & 1) odd.push_back(e);
+					weight[e] >>= 1;
+				}
+				const int count = split<true>(odd);
+				for (int i = 0; i < count; ++i) ++weight[odd[i]];
+			}
+		}
+
 		void take_matching(std::span<int> ids, int d) {
 			if (try_matching(ids, d)) return;
-			unsigned power = std::bit_ceil(unsigned(ids.size()));
-			unsigned copies = power / unsigned(d);
-			std::size_t selected = 0;
-			for (; power > 1; power >>= 1, copies >>= 1) {
-				if (copies & 1) selected += split<true>(ids.subspan(selected));
-				else if (selected) selected = split<true>(ids.first(selected));
-			}
-			assert(selected == std::size_t(n));
+			std::vector<unsigned> weight(edges.size());
+			for (int id : ids) weight[id] = 1;
+			if (std::uint64_t(d) * d <= 16u * std::bit_width(ids.size())) redistribute(ids, weight, d);
+			else round_weights(ids, d, weight);
+			[[maybe_unused]] auto end = std::partition(ids.begin(), ids.end(), [&](int e) { return weight[e] != 0; });
+			assert(end == ids.begin() + n);
 		}
 
 		void divide(std::span<int> ids, int d) {
@@ -275,7 +439,13 @@ public:
 		for (auto [u, v] : edges_) d = std::max({d, ++dl[u], ++dr[v]});
 		if (d == edge_count()) std::iota(color.begin(), color.end(), 0);
 		else if (d == 2) paths(dl, dr, color);
-		else if (d > 2) Regular(edges_, d, std::move(dl), std::move(dr)).solve(d, color);
+		else if (d > 2) {
+			if (edges_.size() <= std::numeric_limits<int>::max() / 4) {
+				if (d == 3 && l_ == r_ && 3LL * l_ == edge_count() && cubic(color)) return {d, std::move(color)};
+				if (d > 3 && std::size_t(l_) + r_ <= 4 * edges_.size() && first_fit(d, color)) return {d, std::move(color)};
+			}
+			Regular(edges_, d, std::move(dl), std::move(dr)).solve(d, color);
+		}
 		return {d, std::move(color)};
 	}
 };

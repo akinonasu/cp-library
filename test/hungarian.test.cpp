@@ -1,6 +1,7 @@
 #define PROBLEM "https://judge.yosupo.jp/problem/assignment"
 #include "../graph/hungarian.hpp"
-#include "../components/fast_io.hpp"
+#include "../components/fast_io_bulk.hpp"
+#include <cstdint>
 #include <vector>
 
 int main() {
@@ -8,8 +9,12 @@ int main() {
 	FastOutput out;
 	int n;
 	in.read(n);
-	std::vector<int> a(std::size_t(n) * n);
-	for (auto &x : a) in.read(x);
+	std::vector<std::int32_t> a;
+	const auto count = std::size_t(n) * n;
+	a.reserve(count);
+	read_signed_blocks(in, count, [&](const std::int32_t *values, std::size_t size) {
+		a.insert(a.end(), values, values + size);
+	});
 	Hungarian res(n, n, a.data());
 	out.write(res.cost);
 	out.write('\n');

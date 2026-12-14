@@ -29,10 +29,28 @@ Wide brute(const std::vector<Weight> &weights, int n) {
 	return solve(solve, (1U << n) - 1);
 }
 
+Wide sparse(const std::vector<Weight> &weights, int n) {
+	struct Edge { int u, v; Weight w; };
+	std::vector<Edge> edges;
+	for (int u = 0; u < n; ++u) for (int v = u + 1; v < n; ++v)
+		if (weights[u * n + v]) edges.push_back({u, v, weights[u * n + v]});
+	if (edges.empty()) return 0;
+	std::vector<int> mate(n, -1);
+	weighted_matching_detail::sparse_solve(n, edges, mate);
+	Wide result = 0;
+	for (int u = 0; u < n; ++u) if (mate[u] != -1) {
+		int v = mate[u];
+		require(0 <= v && v < n && u != v && mate[v] == u && weights[u * n + v] > 0);
+		if (u < v) result += weights[u * n + v];
+	}
+	return result;
+}
+
 void check(GeneralWeightedMatching &graph, const std::vector<Weight> &weights, Wide expected) {
 	require(graph.build() == expected && graph.weight() == expected);
 	int n = graph.size(), count = 0;
 	require(int(graph.mate.size()) == n);
+	if (n <= 18) require(sparse(weights, n) == expected);
 	Wide total = 0;
 	for (int u = 0; u < n; ++u) if (graph.mate[u] != -1) {
 		int v = graph.mate[u];
@@ -106,8 +124,52 @@ int main() {
 		GeneralWeightedMatching graph(100);
 		std::vector<Weight> weights(10000);
 		for (int u = 0; u < 100; ++u) for (int v = u + 1; v < 100; ++v) {
-			graph.add_edge(u, v, w); weights[u * 100 + v] = weights[v * 100 + u] = w;
+			Weight x = u / 2 == v / 2 || w == 1 ? w : w - 1;
+			graph.add_edge(u, v, x); weights[u * 100 + v] = weights[v * 100 + u] = x;
 		}
 		check(graph, weights, Wide(50) * w);
 	}
+	for (int n : {32, 57, 128}) for (int trial = 0; trial < 10; ++trial) {
+		GeneralWeightedMatching graph(n);
+		std::vector<Weight> weights(n * n);
+		for (int u = 0; u < n; ++u) for (int v = 0; v < u; ++v) if (rng() % 4) {
+			Weight w = trial % 3 == 0 ? 1 + rng() % 29 : trial % 3 == 1 ? 1 + rng() % 1000000 : rng() >> 1;
+			graph.add_edge(u, v, w);
+			weights[u * n + v] = weights[v * n + u] = w;
+		}
+		check(graph, weights, sparse(weights, n));
+	}
+	for (int n : {512, 513}) {
+		GeneralWeightedMatching graph(n);
+		std::vector<Weight> weights(n * n);
+		for (int stage = 0; stage < 2; ++stage) {
+			for (int u = 0; u < n; ++u) for (int d : {1, 7}) {
+				int v = (u + d) % n;
+				Weight w = stage || (d == 1 && u % 2 == 0) ? LLONG_MAX : 1;
+				graph.add_edge(u, v, w);
+				weights[u * n + v] = weights[v * n + u] = w;
+			}
+			check(graph, weights, Wide(n / 2) * LLONG_MAX);
+			graph.add_edge(1, 0, LLONG_MAX - 1);
+			require(graph.weight() == Wide(n / 2) * LLONG_MAX);
+		}
+	}
+	GeneralWeightedMatching large(50000);
+	for (int i = 1; i < large.size(); i += 2048) large.add_edge(i, 0, 1);
+	large.add_edge(0, 1 + 23 * 2048, LLONG_MAX);
+	large.add_edge(2, 3, 7); large.add_edge(3, 4, 7); large.add_edge(4, 2, 7);
+	large.add_edge(7, 8, 4); large.add_edge(8, 9, 9); large.add_edge(9, 7, 6);
+	GeneralWeightedMatching copy;
+	copy = large;
+	require(large.build() == Wide(LLONG_MAX) + 16 && large.matching_size() == 3);
+	large.clear();
+	require(large.build() == 0 && large.edges().empty());
+	GeneralWeightedMatching moved_large(std::move(copy));
+	check(copy, {}, 0);
+	require(moved_large.build() == Wide(LLONG_MAX) + 16);
+	for (int i = 1; i < large.size(); ++i) large.add_edge(i - 1, i, 1);
+	require(large.build() == large.size() / 2);
+	large.add_edge(large.size() - 1, 0, LLONG_MAX);
+	require(large.build() == Wide(LLONG_MAX) + large.size() / 2 - 1);
+	require(large.mate[0] == large.size() - 1);
 }

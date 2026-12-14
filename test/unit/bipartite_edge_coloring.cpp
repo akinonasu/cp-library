@@ -1,6 +1,7 @@
 #include "graph/bipartite_edge_coloring.hpp"
 #include <algorithm>
 #include <cassert>
+#include <numeric>
 #include <random>
 
 void check(const BipartiteEdgeColoring& graph) {
@@ -23,7 +24,48 @@ void check(const BipartiteEdgeColoring& graph) {
 	assert(degree == k);
 }
 
+void layered(int d) {
+	constexpr int width = 32, levels = 128, end = (levels + 1) * width, n = end + width + width / 3;
+	const int extra = d == 3 ? 0 : 2 * n;
+	BipartiteEdgeColoring graph(n + extra + 1, n + extra);
+	auto add = [&](int u, int a, int b, int c) {
+		for (int j = 0; j < d / 3; ++j) {
+			graph.add_edge(u, a);
+			graph.add_edge(u, b);
+			graph.add_edge(u, c);
+		}
+	};
+	for (int j = 0; j < width; ++j) add(j, end + j, end + j, j);
+	for (int i = 0; i < levels; ++i) {
+		for (int j = 0; j < width; ++j) {
+			int a = i * width + j, b = i * width + (j ^ (1 << (i % 5)));
+			add(a + width, std::min(a, b), std::max(a, b), a + width);
+		}
+	}
+	for (int j = 0; j < width; ++j) {
+		int v = end - width + j;
+		add(end + j, v, j / 3 < width / 3 ? end + width + j / 3 : end + j, v);
+	}
+	for (int j = 0; j < width / 3; ++j) {
+		int v = end + 3 * j;
+		add(end + width + j, v + 1, v + 2, v);
+	}
+	std::mt19937 rng(22);
+	std::vector<int> order(extra);
+	std::iota(order.begin(), order.end(), n);
+	std::vector<std::pair<int, int>> edges;
+	for (int j = 0; j < d; ++j) {
+		std::shuffle(order.begin(), order.end(), rng);
+		for (int i = 0; i < extra; ++i) edges.emplace_back(n + i, order[i]);
+	}
+	std::shuffle(edges.begin(), edges.end(), rng);
+	for (auto [u, v] : edges) graph.add_edge(u, v);
+	check(graph);
+}
+
 int main() {
+	layered(3);
+	layered(21);
 	check(BipartiteEdgeColoring(0, 0));
 	check(BipartiteEdgeColoring(100, 0));
 	BipartiteEdgeColoring example(3, 2);

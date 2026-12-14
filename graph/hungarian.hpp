@@ -2,6 +2,7 @@
 #define HUNGARIAN_HPP
 
 #include "../components/dense_assignment.hpp"
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <iterator>
@@ -38,6 +39,48 @@ struct Hungarian {
 		else solve<false>(n, m, rows);
 	}
 private:
+	template <bool maximize, class Wide, class T>
+	void ordered_assignment(int n, int m, const std::vector<const T *> &a, bool reverse) {
+		std::vector<Wide> prefix(m - n + 1), suffix(m - n + 1);
+		auto row = [&](int i) { return reverse ? n - 1 - i : i; };
+		auto value = [&](int i, int skip) {
+			Wide x = Wide(a[row(i)][i + skip]);
+			return maximize ? -x : x;
+		};
+		auto solve = [&](auto &self, int first, int last, int lo, int hi) -> void {
+			if (first == last) return;
+			if (lo == hi) {
+				for (int i = first; i < last; ++i) row_to_col[row(i)] = i + lo;
+				return;
+			}
+			int mid = first + (last - first) / 2;
+			std::fill(prefix.begin() + lo, prefix.begin() + hi + 1, 0);
+			std::fill(suffix.begin() + lo, suffix.begin() + hi + 1, 0);
+			for (int i = first; i < mid; ++i) {
+				prefix[lo] += value(i, lo);
+				for (int j = lo + 1; j <= hi; ++j)
+					prefix[j] = std::min(prefix[j - 1], prefix[j] + value(i, j));
+			}
+			for (int i = last - 1; i > mid; --i) {
+				suffix[hi] += value(i, hi);
+				for (int j = hi - 1; j >= lo; --j)
+					suffix[j] = std::min(suffix[j + 1], suffix[j] + value(i, j));
+			}
+			int chosen = lo;
+			auto total = [&](int j) { return prefix[j] + value(mid, j) + suffix[j]; };
+			Wide best = total(lo);
+			for (int j = lo + 1; j <= hi; ++j) {
+				Wide cost = total(j);
+				if (cost < best) best = cost, chosen = j;
+			}
+			row_to_col[row(mid)] = mid + chosen;
+			self(self, first, mid, lo, chosen);
+			self(self, mid + 1, last, chosen, hi);
+		};
+		solve(solve, 0, n, 0, m - n);
+		std::fill(col_to_row.begin(), col_to_row.end(), -1);
+		for (int i = 0; i < n; ++i) col_to_row[row_to_col[i]] = i;
+	}
 	template <bool maximize, class T>
 	void solve(int n, int m, const std::vector<const T *> &a) {
 		assert(n <= m);
@@ -51,8 +94,8 @@ private:
 		auto finish = [&] {
 			for (int i = 0; i < n; ++i) cost += Cost(a[i][row_to_col[i]]);
 		};
+		using Wide = std::conditional_t<(sizeof(T) < 8), long long, __int128_t>;
 		if (n == m) {
-			using Wide = std::conditional_t<(sizeof(T) < 8), long long, __int128_t>;
 			if (dense_assignment_detail::monge_assignment<Wide>(n, a, maximize, row_to_col, col_to_row)) {
 				finish();
 				return;
@@ -60,26 +103,7 @@ private:
 		}
 		std::vector<Cost> price(m);
 		if (n == m) {
-			dense_assignment_detail::column_reduction<maximize>(n, a, value, price, row_to_col, col_to_row);
-			for (int pass = 0; pass < 2; ++pass)
-				for (int i = 0; i < n; ++i) if (row_to_col[i] == -1) {
-					int best_col = 0;
-					Cost best = value(i, 0) - price[0], second = std::numeric_limits<Cost>::max();
-					for (int j = 1; j < m; ++j) {
-						Cost x = value(i, j) - price[j];
-						if (x >= second) continue;
-						second = x;
-						if (x < best) second = best, best = x, best_col = j;
-					}
-					if (best < second) price[best_col] -= second - best;
-					else if (col_to_row[best_col] != -1)
-						for (int j = 0; j < m; ++j)
-							if (col_to_row[j] == -1 && value(i, j) - price[j] == best) { best_col = j; break; }
-					int old = col_to_row[best_col];
-					if (old != -1) row_to_col[old] = -1;
-					row_to_col[i] = best_col;
-					col_to_row[best_col] = i;
-				}
+			if (dense_assignment_detail::reduce_square<maximize>(n, a, value, price, row_to_col, col_to_row)) return finish();
 		} else {
 			for (int i = 0; i < n; ++i) {
 				int best_col = 0;
@@ -90,8 +114,16 @@ private:
 				}
 				if (col_to_row[best_col] == -1) row_to_col[i] = best_col, col_to_row[best_col] = i;
 			}
+			if (std::find(row_to_col.begin(), row_to_col.end(), -1) == row_to_col.end()) return finish();
+			if constexpr (sizeof(T) <= 8) {
+				int order = dense_assignment_detail::monge_order<Wide>(n, m, a);
+				if (order) {
+					ordered_assignment<maximize, Wide>(n, m, a, maximize ? bool(order & 1) : !(order & 1));
+					return finish();
+				}
+			}
 		}
-		dense_assignment_detail::augment(n, m, value, price, row_to_col, col_to_row);
+		dense_assignment_detail::augment<maximize>(n, m, a, price, row_to_col, col_to_row);
 		finish();
 	}
 };

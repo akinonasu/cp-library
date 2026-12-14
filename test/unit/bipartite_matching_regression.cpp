@@ -200,11 +200,100 @@ void isolated_unmatched() {
 	}
 }
 
+void sparse_paths() {
+	const int l = 20000, r = 26000;
+	std::vector<int> left(l, -1), right(r, -1);
+	std::vector<Edge> edges;
+	int count = 0;
+	for (int length = 2; length <= 16; ++length) {
+		for (int i = 1; i < length; ++i) {
+			int u = 113 * (count + i - 1), v = 127 * (count + i);
+			edges.emplace_back(u, v);
+			left[u] = v, right[v] = u;
+		}
+		count += length;
+	}
+	for (int i = 0; i < count; ++i) edges.emplace_back(113 * i, 127 * i);
+	bipartite_matching_detail::CSR csr(l, edges, false);
+	auto first = bipartite_matching_detail::hopcroft_karp(csr, left, right, 3);
+	require(first.added == 3 && !first.maximum);
+	auto rest = bipartite_matching_detail::hopcroft_karp(csr, left, right);
+	require(rest.added == 12 && rest.maximum);
+	for (int i = 0; i < count; ++i) require(left[113 * i] == 127 * i && right[127 * i] == 113 * i);
+	check(l, r, edges, count);
+	for (auto& [u, v] : edges) std::swap(u, v);
+	check(r, l, edges, count);
+}
+
+void sparse_results() {
+	for (int r : {300, 30000}) {
+		BipartiteMatching graph(30000, r);
+		std::vector<Edge> expected;
+		std::vector<int> ids;
+		BipartiteMatching::VertexSet required;
+		for (int i = 0; i < 300; ++i) {
+			int u = 99 * (299 - i);
+			ids.push_back(graph.add_edge(u, i));
+			graph.add_edge(u, i);
+			required.left.push_back(u);
+			required.right.push_back(i);
+			expected.emplace_back(u, i);
+		}
+		std::reverse(expected.begin(), expected.end());
+		std::reverse(ids.begin(), ids.end());
+		require(graph.matching_covering(required) == expected);
+		require(graph.edges() == expected && graph.matching_edge_ids() == ids);
+		graph.clear();
+		require(graph.edges().empty() && graph.matching_edge_ids().empty());
+	}
+}
+
+void contraction(std::mt19937& random) {
+	using namespace bipartite_matching_detail;
+	for (int trial = 0; trial < 200; ++trial) {
+		int l = 2 + random() % 30, r = 2 + random() % 30;
+		std::vector<Edge> edges;
+		for (int v = 0; v < r; ++v) {
+			int degree = random() % 3 ? 2 : random() % 8;
+			for (int j = 0; j < degree; ++j) edges.emplace_back(random() % l, v);
+		}
+		CSR graph(l, edges, false), reverse(r, graph);
+		int active = Degrees(graph).active, bound = std::min(active, Degrees(reverse).active);
+		std::vector<int> left(l, -1), right(r, -1);
+		int count = contract(graph, reverse, left, right, active, bound, trial % 2);
+		if (count < 0) continue;
+		require(count == oracle(l, r, edges));
+		std::vector<Edge> matching;
+		for (int u = 0; u < l; ++u) if (left[u] >= 0) matching.emplace_back(u, left[u]);
+		require(int(matching.size()) == count);
+		matching_check(l, r, edges, matching);
+		for (auto [u, v] : matching) require(right[v] == u);
+		require(std::count(right.begin(), right.end(), -1) == r - count);
+	}
+	std::vector<Edge> edges;
+	for (int i = 0; i < 512; i += 4) {
+		edges.emplace_back(i, i + 1);
+		edges.emplace_back(i + 1, i + 2);
+		edges.emplace_back(i + 3, i + 3);
+		for (int j = 0; j < 4; ++j) {
+			edges.emplace_back(i + j, i + j);
+			edges.emplace_back(i + j, i + (j + 1) % 4);
+			edges.emplace_back(i + j, i + 1);
+		}
+	}
+	check(521, 521, edges, 512);
+	for (auto& [u, v] : edges) std::swap(u, v);
+	check(521, 521, edges, 512);
+}
+
 int main() {
 	std::mt19937 random(20261117);
 	csr_construction(random);
 	isolated_unmatched();
+	sparse_paths();
+	sparse_results();
 	grids(random);
 	alternating_paths(random);
 	incremental(random);
+	contraction(random);
 }
