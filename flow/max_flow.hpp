@@ -4,6 +4,7 @@
 #include "../components/flow_graph.hpp"
 #include "../components/push_relabel.hpp"
 #include <cstdint>
+#include <memory>
 #include <type_traits>
 
 template<class Cap = std::int64_t> class MaxFlow {
@@ -11,6 +12,38 @@ template<class Cap = std::int64_t> class MaxFlow {
 	flow_detail::Graph<Cap> graph_;
 	void vertex([[maybe_unused]] int v) const { assert(0 <= v && v < graph_.n); }
 	int index(int i) const { assert(0 <= i && std::size_t(i) < graph_.arcs.size() / 2); return 2 * i; }
+
+	[[gnu::noinline]] Cap augment(int s, int t, Cap limit) {
+		auto& g = graph_;
+		std::vector<int> parent(g.n, -1);
+		auto stack = std::make_unique_for_overwrite<int[]>(g.n);
+		Cap sent = 0;
+		while (sent < limit) {
+			if (sent) std::fill(parent.begin(), parent.end(), -1);
+			int count = 1;
+			stack[0] = s, parent[s] = -2;
+			while (count && parent[t] < 0) {
+				int v = stack[--count];
+				for (int j = g.start[v]; j < g.start[v + 1]; ++j) {
+					int id = g.order[j];
+					const auto& e = g.arcs[id];
+					if (parent[e.to] != -1 || !e.cap) continue;
+					parent[e.to] = id;
+					if (e.to == t) break;
+					stack[count++] = e.to;
+				}
+			}
+			if (parent[t] < 0) break;
+			Cap amount = limit - sent;
+			for (int v = t; v != s; v = g.arcs[parent[v] ^ 1].to) amount = std::min(amount, g.arcs[parent[v]].cap);
+			for (int v = t; v != s; v = g.arcs[parent[v] ^ 1].to) {
+				g.arcs[parent[v]].cap -= amount;
+				g.arcs[parent[v] ^ 1].cap += amount;
+			}
+			sent += amount;
+		}
+		return sent;
+	}
 
   public:
 	using capacity_type = Cap;
@@ -39,19 +72,30 @@ template<class Cap = std::int64_t> class MaxFlow {
 	}
 	void reset_flow() { graph_.reset_flow(); }
 	Cap flow(int s, int t) {
-		vertex(s), vertex(t);
-		assert(s != t);
-		graph_.build();
-		if (graph_.start[s + 1] - graph_.start[s] >= graph_.n / 3 && graph_.n >= 128)
-			return flow(s, t, std::numeric_limits<Cap>::max());
-		return flow_detail::push_relabel(graph_, s, t);
+		return flow(s, t, std::numeric_limits<Cap>::max());
 	}
 	Cap flow(int s, int t, Cap limit) {
 		vertex(s), vertex(t);
 		assert(s != t && limit >= 0);
 		if (!limit || graph_.arcs.empty()) return Cap(0);
 		graph_.build();
-		return flow_detail::dinic(graph_, s, t, limit, [](int) { return true; });
+		auto all = [](int) { return true; };
+		bool resume = false;
+		const bool dense = graph_.start[s + 1] - graph_.start[s] >= graph_.n / 3;
+		Cap sent = flow_detail::dinic(graph_, s, t, limit, all, dense ? nullptr : &resume);
+		if (!resume) return sent;
+		Cap remaining = limit - sent;
+		if (remaining <= 4) return sent + augment(s, t, remaining);
+		auto fits = [&](int v, int direction) {
+			__uint128_t sum = 0;
+			for (int j = graph_.start[v]; j < graph_.start[v + 1]; ++j) {
+				sum += graph_.arcs[graph_.order[j] ^ direction].cap;
+				if (sum > static_cast<__uint128_t>(remaining)) return false;
+			}
+			return true;
+		};
+		if (fits(s, 0) || fits(t, 1)) return sent + flow_detail::push_relabel(graph_, s, t);
+		return sent + flow_detail::dinic(graph_, s, t, remaining, all);
 	}
 	std::vector<bool> min_cut(int s) {
 		vertex(s);

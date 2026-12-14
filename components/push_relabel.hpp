@@ -3,13 +3,18 @@
 
 #include "flow_graph.hpp"
 #include <cstdint>
+#include <memory>
 
 namespace flow_detail {
-template<class Cap, class Excess> Cap push_relabel_run(Graph<Cap>& graph, int s, int t) {
+template<class Cap, class Excess, bool Preflow = false>
+Cap push_relabel_run(Graph<Cap>& graph, int s, int t, std::vector<int>* labels = nullptr, const int* initial = nullptr) {
 	int n = graph.n;
 	assert(n <= std::numeric_limits<int>::max() / 2 - 1);
 	std::vector<Excess> excess(n);
-	std::vector<int> height(n), current(n), count(n), head(n, -1), next(n), queue(n);
+	std::vector<int> height(n), count(n), head(n, -1);
+	auto current = std::make_unique_for_overwrite<int[]>(n);
+	auto next = std::make_unique_for_overwrite<int[]>(n);
+	auto queue = std::make_unique_for_overwrite<int[]>(n);
 	int highest = -1, tallest = 0;
 	std::size_t work = 0, threshold = 4 * graph.arcs.size() + n;
 	auto activate = [&](int v) {
@@ -17,10 +22,12 @@ template<class Cap, class Excess> Cap push_relabel_run(Graph<Cap>& graph, int s,
 		next[v] = head[h], head[h] = v;
 		highest = std::max(highest, h);
 	};
-	auto global = [&](int root) {
-		std::fill(height.begin(), height.end(), n);
+	auto global = [&](int root, bool returning = false) {
+		if (!returning) std::fill(height.begin(), height.end(), n);
 		std::fill(count.begin(), count.end(), 0);
-		std::copy_n(graph.start.begin(), n, current.begin());
+		std::copy_n(graph.start.begin(), n, current.get());
+		int excluded = root == t ? s : t;
+		height[excluded] = -1;
 		height[root] = 0;
 		int first = 0, last = 0;
 		queue[last++] = root;
@@ -30,13 +37,22 @@ template<class Cap, class Excess> Cap push_relabel_run(Graph<Cap>& graph, int s,
 			tallest = height[v];
 			for (int j = graph.start[v]; j < graph.start[v + 1]; ++j) {
 				int i = graph.order[j], u = graph.arcs[i].to;
-				if (height[u] == n && u != s && u != t && graph.arcs[i ^ 1].cap)
-					height[u] = height[v] + 1, queue[last++] = u;
+				if (height[u] == n && graph.arcs[i ^ 1].cap)
+					height[u] = tallest + 1, queue[last++] = u;
 			}
 		}
+		height[excluded] = n;
 		work = 0;
 	};
-	global(t);
+	if (initial) {
+		std::copy_n(graph.start.begin(), n, current.get());
+		for (int v = 0; v < n; ++v) if (v != s) {
+			int h = height[v] = initial[v];
+			++count[h];
+			tallest = std::max(tallest, h);
+		}
+		height[s] = n;
+	} else global(t);
 	for (int j = graph.start[s]; j < graph.start[s + 1]; ++j) {
 		int i = graph.order[j];
 		auto& e = graph.arcs[i];
@@ -47,17 +63,24 @@ template<class Cap, class Excess> Cap push_relabel_run(Graph<Cap>& graph, int s,
 	bool pending = false;
 	for (int root : {t, s}) {
 		if (root == s) {
+			if constexpr (Preflow) break;
 			if (!pending) break;
-			global(s);
+			global(s, true);
 			for (int v = 0; v < n; ++v) if (v != s && v != t && excess[v]) activate(v);
 		}
 		while (highest >= 0) {
 			if (head[highest] < 0) { --highest; continue; }
 			int v = head[highest];
 			head[highest] = next[v];
-			int end = graph.start[v + 1];
+			int j = current[v], end = graph.start[v + 1];
 			while (excess[v]) {
-				int &j = current[v];
+				int start = j, target = height[v] - 1;
+				while (j < end) {
+					const auto& e = graph.arcs[graph.order[j]];
+					if (e.cap && height[e.to] == target) break;
+					++j;
+				}
+				work += j - start;
 				if (j == end) {
 					int old = height[v], value = n;
 					if (--count[old] == 0 && root == t) {
@@ -86,12 +109,13 @@ template<class Cap, class Excess> Cap push_relabel_run(Graph<Cap>& graph, int s,
 				++work;
 				int i = graph.order[j];
 				auto& e = graph.arcs[i];
-				if (!e.cap || height[v] != height[e.to] + 1) { ++j; continue; }
 				if (!excess[e.to] && e.to != root) activate(e.to);
 				Cap amount = Cap(std::min(excess[v], Excess(e.cap)));
 				e.cap -= amount, graph.arcs[i ^ 1].cap += amount;
 				excess[v] -= amount, excess[e.to] += amount;
+				if (!e.cap) ++j;
 			}
+			current[v] = j;
 			if (work >= threshold) {
 				global(root);
 				std::fill(head.begin(), head.end(), -1);
@@ -102,6 +126,9 @@ template<class Cap, class Excess> Cap push_relabel_run(Graph<Cap>& graph, int s,
 				}
 			}
 		}
+	}
+	if constexpr (Preflow) {
+		if (labels) *labels = std::move(height);
 	}
 	assert(excess[t] <= Excess(std::numeric_limits<Cap>::max()));
 	return Cap(excess[t]);

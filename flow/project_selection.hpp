@@ -19,10 +19,10 @@ template<class Cost = std::int64_t> class ProjectSelection {
 	struct Edge { int from, to; Cap cost; };
 	int n_;
 	Wide constant_ = 0;
-	std::vector<Wide> unary_;
+	std::vector<__uint128_t> unary_;
 	std::vector<bool> flipped_;
-	std::vector<Edge> edges_;
-	std::vector<std::pair<int, int>> hard_;
+	std::vector<Edge> edges_, symmetric_;
+	std::vector<std::pair<int, int>> hard_, equal_;
 	void vertex([[maybe_unused]] int v) const { assert(0 <= v && v < n_); }
 	bool orientation(int v) const { return !flipped_.empty() && flipped_[v]; }
 	void unary(int v, Wide c0, Wide c1) {
@@ -108,8 +108,7 @@ template<class Cost = std::int64_t> class ProjectSelection {
 			constant_ += cost;
 			cost = -cost;
 		}
-		penalty(u, v, cost);
-		penalty(v, u, cost);
+		if (cost) symmetric_.push_back({u, v, capacity(cost)});
 	}
 	void add_pair_cost(int u, int v, Wide c00, Wide c01, Wide c10, Wide c11) {
 		pair(u, v, {c00, c01, c10, c11});
@@ -125,7 +124,7 @@ template<class Cost = std::int64_t> class ProjectSelection {
 		if (!cost) return;
 		for ([[maybe_unused]] int v : vertices) assert(orientation(v) == orientation(vertices[0]));
 		value = value != orientation(vertices[0]);
-		int aux = auxiliary();
+		int aux = vertices.size() == 2 ? vertices[0] : auxiliary();
 		if (value) unary_[aux] += cost;
 		else constant_ += cost, unary_[aux] -= cost;
 		for (int v : vertices) {
@@ -156,39 +155,65 @@ template<class Cost = std::int64_t> class ProjectSelection {
 		hard_.emplace_back(u_value ? u : v, u_value ? v : u);
 	}
 	void force_equal(int u, int v, bool equal = true) {
-		forbid(u, v, false, equal);
-		forbid(u, v, true, !equal);
+		vertex(u), vertex(v);
+		if (u == v) {
+			if (!equal) force(u, true), force(u, false);
+			return;
+		}
+		assert(equal != (orientation(u) != orientation(v)));
+		equal_.emplace_back(u, v);
 	}
 	std::optional<Result> solve() const {
 		Wide bound = 0, base = constant_;
-		std::size_t count = edges_.size() + hard_.size();
-		for (const auto &edge : edges_) bound += Wide(edge.cost);
+		std::size_t count = edges_.size() + symmetric_.size() + hard_.size();
 		for (Wide cost : unary_) {
 			bound += cost < 0 ? -cost : cost;
 			count += cost != 0;
 			if (cost < 0) base += cost;
 		}
+		bool uniform = constant_ == base || bound == constant_ - base;
+		for (const auto &edge : edges_) bound += Wide(edge.cost);
+		for (const auto &edge : symmetric_) bound += 2 * Wide(edge.cost);
 		assert(bound < Wide(std::numeric_limits<Cap>::max()));
-		if (edges_.empty() && hard_.empty()) {
+		if (edges_.empty() && symmetric_.empty() && hard_.empty() && equal_.empty()) {
 			std::vector<bool> selected(n_);
-			for (int v = 0; v < n_; ++v) selected[v] = (unary_[v] < 0) != orientation(v);
+			for (int v = 0; v < n_; ++v) selected[v] = (Wide(unary_[v]) < 0) != orientation(v);
 			return Result{base, std::move(selected)};
 		}
-		const Cap infinity = capacity(bound + 1);
+		if (hard_.empty() && uniform) return result(base, std::vector<bool>(n_, base < constant_));
+		if (bound < Wide(std::numeric_limits<std::uint32_t>::max()))
+			return solve_cut<std::uint32_t>(count, bound, base);
+		return solve_cut<Cap>(count, bound, base);
+	}
+
+  private:
+	template<class C> std::optional<Result> solve_cut(std::size_t count, Wide bound, Wide base) const {
+		const C infinity = static_cast<C>(bound + 1);
 		const int source = static_cast<int>(unary_.size()), sink = source + 1;
-		MaxFlow<Cap> graph(source + 2);
-		graph.reserve(count);
-		auto endpoint = [&](int v) { return v == -1 ? source : v == -2 ? sink : v; };
-		for (auto [u, v] : hard_) graph.add_edge(endpoint(u), endpoint(v), infinity);
-		for (const auto &edge : edges_) graph.add_edge(edge.from, edge.to, edge.cost);
-		for (int v = 0; v < source; ++v) {
-			if (unary_[v] < 0) graph.add_edge(source, v, capacity(-unary_[v]));
-			else if (unary_[v] > 0) graph.add_edge(v, sink, capacity(unary_[v]));
+		MaxFlow<C> graph(source + 2);
+		const bool compact = infinity <= std::numeric_limits<C>::max() / 2;
+		graph.reserve(count + equal_.size() * (compact ? 1 : 2));
+		auto symmetric = [&](int u, int v, C cost) {
+			int id = graph.add_edge(u, v, 2 * cost);
+			graph.change_edge(id, 2 * cost, cost);
+		};
+		for (auto [u, v] : hard_) graph.add_edge(u < 0 ? source : u, v < 0 ? sink : v, infinity);
+		for (auto [u, v] : equal_) {
+			if (compact) symmetric(u, v, infinity);
+			else graph.add_edge(u, v, infinity), graph.add_edge(v, u, infinity);
 		}
-		Cap cut = graph.flow(source, sink, infinity);
+		for (auto [u, v, cost] : symmetric_) symmetric(u, v, C(cost));
+		for (auto [u, v, cost] : edges_) graph.add_edge(u, v, C(cost));
+		for (int v = 0; v < source; ++v) {
+			Wide cost = Wide(unary_[v]);
+			if (cost < 0) graph.add_edge(source, v, C(-cost));
+			else if (cost > 0) graph.add_edge(v, sink, C(cost));
+		}
+		C cut = graph.flow(source, sink, infinity);
 		if (cut == infinity) return std::nullopt;
-		Wide cost = base + Wide(cut);
-		auto selected = graph.min_cut(source);
+		return result(base + Wide(cut), graph.min_cut(source));
+	}
+	Result result(Wide cost, std::vector<bool> selected) const {
 		selected.resize(n_);
 		if (!flipped_.empty()) for (int v = 0; v < n_; ++v) selected[v] = selected[v] != flipped_[v];
 		return Result{cost, std::move(selected)};

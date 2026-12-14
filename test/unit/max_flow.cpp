@@ -64,6 +64,29 @@ template<class Cap> void check_excess() {
 	assert(graph.flow(0, 7) == 7);
 }
 
+template<class Cap> void check_long_paths() {
+	const Cap maximum = std::numeric_limits<Cap>::max();
+	MaxFlow<Cap> graph(68);
+	graph.add_edge(0, 67, 2);
+	for (int i = 0; i < 2; ++i) {
+		int first = 1 + i * 33;
+		graph.add_edge(0, first, maximum);
+		for (int j = first; j < first + 32; ++j) graph.add_edge(j, j + 1, maximum);
+		graph.add_edge(first + 32, 67, 9);
+	}
+	assert(graph.flow(0, 67, 5) == 5);
+	assert(graph.flow(0, 67) == 15);
+	assert(!graph.min_cut(0)[67]);
+	assert(graph.flow(67, 0) == 20);
+	assert(graph.flow(0, 67) == 20);
+	graph.reset_flow();
+	assert(graph.flow(0, 67, 8) == 8);
+	assert(graph.flow(0, 67, 4) == 4);
+	assert(graph.flow(0, 67) == 8);
+	graph.reset_flow();
+	assert(graph.flow(0, 67) == 20);
+}
+
 int main() {
 	check<int>();
 	check<std::int64_t>();
@@ -72,6 +95,9 @@ int main() {
 	check_excess<std::uint32_t>();
 	check_excess<std::int64_t>();
 	check_excess<std::uint64_t>();
+	check_long_paths<unsigned char>();
+	check_long_paths<std::int64_t>();
+	check_long_paths<std::uint64_t>();
 	MaxFlow<> chain(300000);
 	for (int i = 1; i < chain.size(); ++i) chain.add_edge(i - 1, i, 123);
 	assert(chain.flow(0, chain.size() - 1) == 123);

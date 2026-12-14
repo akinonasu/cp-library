@@ -153,6 +153,14 @@ template<class Cost> void initial_potentials() {
 	for (int v = 0; v < 8; ++v) assert(q[v] == -v);
 	assert(q[8] == 0);
 	assert(cyclic.flow(0, 7).second == -7);
+
+	MinCostFlow<int, Cost> ring(160);
+	for (int v = 159; v > 0; --v) ring.add_edge(v - 1, v, 2, v == 80 ? 1 : -1);
+	ring.add_edge(159, 0, 1, 157);
+	assert(ring.potentials()[159] == -157);
+	assert(ring.flow(0, 159, 1).second == -157);
+	ring.add_edge(159, 159, 1, 0);
+	assert(ring.potentials()[159] == -157);
 }
 
 int main() {
@@ -209,6 +217,11 @@ int main() {
 	assert(boundary.flow(1, 0, 1).second == -126);
 	boundary.reset_flow();
 	assert(boundary.flow(0, 1, 1).second == 126);
+	MinCostFlow<int, std::int8_t> detour(3);
+	detour.add_edge(0, 1, 1, 120);
+	detour.add_edge(1, 2, 1, 100);
+	detour.add_edge(0, 2, 1, 126);
+	assert(detour.slope(0, 2, 1).back().second == 126);
 	MinCostFlow<int, std::int8_t> appended(6);
 	appended.add_edge(0, 1, 1, -30);
 	appended.add_edge(1, 2, 1, -30);

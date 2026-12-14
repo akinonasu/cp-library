@@ -337,7 +337,28 @@ void equal_and_group_cases() {
 	assert(zero.solve()->cost == 0);
 }
 
+void check_cut_capacity() {
+	for (int bits : {31, 32, 63, 64}) {
+		const Wide scale = Wide(1) << bits;
+		for (int delta : {-2, -1, 0}) {
+			ProjectSelection<> problem(2);
+			problem.add_cost(0, -scale / 2);
+			problem.add_cost(1, scale / 2 - 2 + delta);
+			problem.force_equal(0, 1);
+			auto answer = problem.solve();
+			assert(answer && answer->cost == delta - 2);
+			assert(answer->selected[0] && answer->selected[1]);
+		}
+		ProjectSelection<> symmetric(2);
+		symmetric.add_equal_cost(0, 1, false, scale / 2 - 1);
+		symmetric.force(0, false);
+		symmetric.force(1, true);
+		assert(symmetric.solve()->cost == scale / 2 - 1);
+	}
+}
+
 int main() {
+	check_cut_capacity();
 	random_cases<int>();
 	random_cases<std::int64_t>();
 	flipped_cases<std::int8_t>();

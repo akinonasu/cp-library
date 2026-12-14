@@ -73,35 +73,62 @@ class GomoryHuTree : public undirected_cut_detail::Graph<Cap> {
 
   private:
 	template<class Wide>
+	static std::vector<Wide> build_graph(const Block &block, flow_detail::Graph<Wide> &graph) {
+		const int n = block.size();
+		graph.reserve(block.edges.size());
+		std::vector<int> head(n, -1), next(block.edges.size()), id(n, -1);
+		for (int i = 0; i < int(block.edges.size()); ++i) {
+			const auto &e = block.edges[i];
+			int u = std::min(e.from, e.to);
+			next[i] = head[u], head[u] = i;
+		}
+		std::vector<Wide> capacity;
+		capacity.reserve(block.edges.size());
+		for (int u = 0; u < n; ++u) {
+			int first = int(capacity.size());
+			for (int i = head[u]; i >= 0; i = next[i]) {
+				const auto &e = block.edges[i];
+				int v = std::max(e.from, e.to);
+				if (id[v] < first) {
+					id[v] = graph.add_edge(u, v, 0);
+					capacity.push_back(e.cap);
+				} else capacity[id[v]] += e.cap;
+			}
+		}
+		graph.build();
+		return capacity;
+	}
+
+	template<class Wide>
 	static void solve_block(const Block &block, Result &out) {
 		const int n = block.size();
 		flow_detail::Graph<Wide> graph(n);
-		graph.reserve(block.edges.size());
-		for (const auto &e : block.edges) graph.add_edge(e.from, e.to, e.cap);
-		graph.build();
-		std::vector<int> parent(n), queue(n);
+		auto capacity = build_graph(block, graph);
+		std::vector<int> parent(n), height, distance(n), queue(n);
 		std::vector<Cap> value(n);
-		std::vector<char> side(n);
+		int previous_sink = -1;
 		for (int s = 1; s < n; ++s) {
 			int t = parent[s];
-			for (std::size_t i = 0; i < block.edges.size(); ++i)
-				graph.arcs[2 * i].cap = graph.arcs[2 * i + 1].cap = block.edges[i].cap;
-			value[s] = Base::narrow(flow_detail::push_relabel_run<Wide, Wide>(graph, s, t));
-			std::fill(side.begin(), side.end(), 0);
-			queue[0] = s, side[s] = 1;
-			int count = 1;
-			for (int i = 0; i < count; ++i) {
-				int v = queue[i];
-				for (int j = graph.start[v]; j < graph.start[v + 1]; ++j) {
-					const auto &e = graph.arcs[graph.order[j]];
-					if (e.cap && !side[e.to]) side[e.to] = 1, queue[count++] = e.to;
+			for (std::size_t i = 0; i < capacity.size(); ++i)
+				graph.arcs[2 * i].cap = graph.arcs[2 * i + 1].cap = capacity[i];
+			if (previous_sink != t) {
+				previous_sink = t;
+				std::fill(distance.begin(), distance.end(), -1);
+				queue[0] = t, distance[t] = 0;
+				int end = 1;
+				for (int i = 0; i < end; ++i) {
+					int u = queue[i];
+					for (int j = graph.start[u]; j < graph.start[u + 1]; ++j) {
+						int x = graph.arcs[graph.order[j]].to;
+						if (distance[x] < 0) distance[x] = distance[u] + 1, queue[end++] = x;
+						else if (x == t) std::swap(graph.order[graph.start[u]], graph.order[j]);
+					}
 				}
 			}
-			for (int i = 1; i < count; ++i) {
-				int v = queue[i];
-				if (v && parent[v] == t) parent[v] = s;
-			}
-			if (t && side[parent[t]]) {
+			value[s] = Base::narrow(flow_detail::push_relabel_run<Wide, Wide, true>(graph, s, t, &height, distance.data()));
+			for (int v = 1; v < n; ++v)
+				if (v != s && parent[v] == t && height[v] == n) parent[v] = s;
+			if (t && height[parent[t]] == n) {
 				parent[s] = parent[t], parent[t] = s;
 				std::swap(value[s], value[t]);
 			}
@@ -112,11 +139,50 @@ class GomoryHuTree : public undirected_cut_detail::Graph<Cap> {
 		}
 	}
 
+	bool solve_forest(Result &out) const {
+		const int n = this->size();
+		std::vector<int> degree(n), incident(n), queue;
+		int remaining = 0;
+		for (int i = 0; i < this->edge_count(); ++i) {
+			auto [u, v, c] = this->get_edge(i);
+			if (!c || u == v) continue;
+			++degree[u], ++degree[v], ++remaining;
+			incident[u] ^= i, incident[v] ^= i;
+		}
+		queue.reserve(n);
+		for (int v = 0; v < n; ++v) if (degree[v] == 1) queue.push_back(v);
+		while (!queue.empty()) {
+			int u = queue.back();
+			queue.pop_back();
+			if (!degree[u]) continue;
+			auto [from, to, c] = this->get_edge(incident[u]);
+			int v = from ^ to ^ u;
+			out.parent[u] = v, out.value[u] = c;
+			incident[v] ^= incident[u], --remaining;
+			if (--degree[v] == 1) queue.push_back(v);
+		}
+		if (remaining) return false;
+		int root = -1;
+		for (int v = 0; v < n; ++v) if (out.parent[v] < 0) {
+			out.parent[v] = root;
+			if (root < 0) root = v;
+		}
+		return true;
+	}
+
   public:
 	Result solve() const {
 		Result out;
 		out.parent.assign(this->size(), -1);
 		out.value.resize(this->size());
+		if (this->edge_count() < this->size()) {
+			if (solve_forest(out)) {
+				out.build_index();
+				return out;
+			}
+			std::fill(out.parent.begin(), out.parent.end(), -1);
+			std::fill(out.value.begin(), out.value.end(), 0);
+		}
 		int root = -1;
 		this->blocks([&](const Block &block, bool first) {
 			auto vertices = block.vertices;

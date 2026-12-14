@@ -528,6 +528,24 @@ void negative_upper_continuation_check() {
 	validate_state(graph, {1, -1, 0});
 }
 
+void reroute_check() {
+	MaxFlowLowerBound<> graph(4);
+	graph.add_edge(0, 2, 1);
+	graph.add_edge(0, 3, 1);
+	graph.add_edge(1, 2, 1);
+	graph.set_supply(0, 1), graph.set_supply(1, 1);
+	graph.set_supply(2, -1), graph.set_supply(3, -1);
+	assert(graph.flow(0, 2, 0) == 0);
+	assert(graph.get_edge(0).flow == 0);
+	validate_state(graph, {1, 1, -1, -1});
+	assert(graph.flow(0, 2, 1) == 1);
+	graph.add_edge(1, 3, 1, 1);
+	assert(!graph.flow(1, 3, 0));
+	assert(graph.get_edge(3).flow == 0);
+	assert(graph.flow(1, 3, 1) == 1);
+	validate_state(graph, {2, 2, -2, -2});
+}
+
 void configuration_reset_check() {
 	MaxFlowLowerBound<> graph(2);
 	graph.add_edge(0, 1, 4);
@@ -615,6 +633,7 @@ int main() {
 	incremental_edges_check<std::int8_t>(150);
 	incremental_edges_check<std::int64_t>(150);
 	negative_upper_continuation_check();
+	reroute_check();
 	configuration_reset_check();
 	exhausted_flow_check();
 }
