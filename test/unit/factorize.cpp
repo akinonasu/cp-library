@@ -68,6 +68,13 @@ int main() {
 		}
 	}
 	for (U n : {550177ULL * 1100353 * 1650529, 602183201ULL * 906611119, 519997903ULL * 631502941}) check(n);
+	for (auto [p, q] : {pair<U, U>{918039407, 1089277859}, {404783521, 2470456301}}) {
+		using F = factorize_detail::Factorizer;
+		const F::RhoArithmetic arithmetic{Montgomery64(p * q)};
+		U d = F::elliptic_factor(arithmetic);
+		assert(d == p || d == q);
+		assert((factorize(p * q) == vector<U>{p, q}));
+	}
 	for (U p : {65537ULL, 1000003ULL, 1000033ULL}) check(p * p * p);
 	mt19937_64 random(123);
 	for (int repeat_index = 0; repeat_index < 10000; ++repeat_index) {
