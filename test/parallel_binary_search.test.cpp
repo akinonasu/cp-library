@@ -1,6 +1,6 @@
 #define PROBLEM "https://judge.yosupo.jp/problem/unionfind"
 #include "data_structure/parallel_binary_search.hpp"
-#include "data_structure/union_find.hpp"
+#include "data_structure/dsu.hpp"
 #include "components/fast_io.hpp"
 
 int main() {
@@ -16,9 +16,9 @@ int main() {
 		if (type == 0) updates.emplace_back(a, b);
 		else { queries.emplace_back(a, b); time.push_back(static_cast<int>(updates.size())); }
 	}
-	UnionFind uf;
+	dsu uf;
 	auto first = parallel_binary_search(static_cast<int>(updates.size()), static_cast<int>(queries.size()),
-		[&] { uf = UnionFind(n); },
+		[&] { uf = dsu(n); },
 		[&](int id) { auto [a, b] = updates[id]; uf.merge(a, b); },
 		[&](int id) { auto [a, b] = queries[id]; return uf.same(a, b); });
 	for (std::size_t id = 0; id < queries.size(); ++id) output.println(int(first[id] >= 0 && first[id] <= time[id]));

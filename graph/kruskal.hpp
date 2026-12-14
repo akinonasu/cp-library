@@ -1,12 +1,16 @@
 #ifndef KRUSKAL_HPP
 #define KRUSKAL_HPP
 
-#include "../data_structure/union_find.hpp"
+#include "../data_structure/dsu.hpp"
 #include "../components/radix_sort.hpp"
+#include <algorithm>
+#include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <type_traits>
+#include <vector>
 
 template<class Cost = std::int64_t, class Sum = Cost>
 class Kruskal {
@@ -95,26 +99,19 @@ class Kruskal {
 				else stable_radix_sort(order, sort_key);
 			}
 		} else std::sort(order.begin(), order.end(), compare);
-		UnionFind uf(n_);
+		::dsu uf(n_);
 		Result result;
+		result.components = n_;
 		result.edges.reserve(std::min(order.size(), std::size_t(n_ ? n_ - 1 : 0)));
 		for (int id : order) {
 			const auto &e = edges_[id];
-			if constexpr (std::is_same_v<Cost, std::int64_t> && std::is_same_v<Sum, Cost>) {
-				int components = uf.count();
-				uf.merge(e.from, e.to);
-				if (uf.count() == components) continue;
-				add_cost(result.cost, e.cost);
-			} else {
-				int u = uf.leader(e.from), v = uf.leader(e.to);
-				if (u == v) continue;
-				add_cost(result.cost, e.cost);
-				uf.merge(u, v);
-			}
+			int u = uf.leader(e.from), v = uf.leader(e.to);
+			if (u == v) continue;
+			add_cost(result.cost, e.cost);
+			uf.merge(u, v);
 			result.edges.push_back(id);
-			if (uf.count() == 1) break;
+			if (--result.components == 1) break;
 		}
-		result.components = uf.count();
 		return result;
 	}
 };

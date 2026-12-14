@@ -11,15 +11,15 @@ redirect_from:
 
 ```cpp
 #include "lib/data_structure/parallel_binary_search.hpp"
-#include "lib/data_structure/union_find.hpp"
+#include "lib/data_structure/dsu.hpp"
 #include <vector>
 
 int main() {
     std::vector<std::pair<int,int>> edges{ {0,1}, {2,3}, {1,2} };
     std::vector<std::pair<int,int>> queries{ {0,0}, {0,1}, {0,3}, {0,4} };
-    UnionFind uf;
+    dsu uf;
     auto answer = parallel_binary_search(int(edges.size()), int(queries.size()),
-        [&] { uf = UnionFind(5); },
+        [&] { uf = dsu(5); },
         [&](int id) { auto [u,v] = edges[id]; uf.merge(u,v); },
         [&](int id) { auto [u,v] = queries[id]; return uf.same(u,v); });
     // answer = {0, 1, 3, -1}

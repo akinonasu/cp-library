@@ -22,7 +22,7 @@ PREFIX = '''#include "math/mint.hpp"
 #include "data_structure/segtree.hpp"
 #include "data_structure/lazy_segtree.hpp"
 #include "data_structure/fenwick_tree.hpp"
-#include "data_structure/union_find.hpp"
+#include "data_structure/dsu.hpp"
 #include "tree/tree_center.hpp"
 #include "tree/tree_diameter.hpp"
 #include "components/fast_io.hpp"
@@ -74,9 +74,10 @@ CASES = [
     ('lazy_product', 'Lazy a(2);', 'a.prod(0, 2)'),
     ('lazy_search', 'Lazy a(2);', 'a.min_left(2, [](auto x) { return x < 9; })'),
     ('fenwick_sum', 'FenwickTree<int> a(2);', 'a.sum(0, 2)'),
-    ('union_same', 'UnionFind a(2);', 'a.same(0, 1)'),
-    ('union_leader', 'UnionFind a(2);', 'a.leader(0)'),
-    ('union_groups', 'UnionFind a(2);', 'a.groups()'),
+    ('dsu_same', 'dsu a(2);', 'a.same(0, 1)'),
+    ('dsu_leader', 'dsu a(2);', 'a.leader(0)'),
+    ('dsu_size', 'dsu a(2);', 'a.size(0)'),
+    ('dsu_groups', 'dsu a(2);', 'a.groups()'),
     ('center', 'std::vector<std::vector<int>> a(1);', 'tree_center(a)'),
     ('diameter', 'TreeDiameter<> a(1);', 'a.solve()'),
 ]
@@ -119,7 +120,7 @@ DynamicBitset bits(2); bits.set(0); bits[1] = true; bits.flip(0); bits <<= 1;
 Segment segment(2); segment.set(0, 1);
 Lazy lazy(2); lazy.apply(0, 2, 2);
 FenwickTree<int> fenwick(2); fenwick.add(0, 1);
-UnionFind uf(2); uf.merge(0, 1);
+dsu uf(2); uf.merge(0, 1);
 TreeDiameter<> tree(2); tree.add_edge(0, 1);
 FastInput input(std::string_view("5")); int n = 0; input.read(n);
 FastOutput output;

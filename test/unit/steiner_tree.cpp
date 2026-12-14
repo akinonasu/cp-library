@@ -1,4 +1,5 @@
 #include "graph/steiner_tree.hpp"
+#include "data_structure/dsu.hpp"
 #include <cmath>
 #include <numeric>
 #include <random>
@@ -41,7 +42,7 @@ void check(int n, const std::vector<Graph::Edge> &edges, const std::vector<int> 
 	assert(bool(result) == bool(expected) && bool(again) == bool(expected));
 	if (!result) return;
 	assert(result->cost == *expected && result->edges == again->edges);
-	UnionFind uf(n);
+	dsu uf(n);
 	std::int64_t sum = 0;
 	for (int id : result->edges) {
 		assert(0 <= id && id < int(edges.size()));

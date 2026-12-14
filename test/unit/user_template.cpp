@@ -17,7 +17,7 @@
 #include "data_structure/dynamic_bitset.hpp"
 #include "data_structure/segtree.hpp"
 #include "data_structure/fenwick_tree.hpp"
-#include "data_structure/union_find.hpp"
+#include "data_structure/dsu.hpp"
 #include "data_structure/super_multiset.hpp"
 #include "data_structure/persistent_heap.hpp"
 #include "graph/k_shortest_walk.hpp"
@@ -121,7 +121,7 @@ void solve() {
 	FormalPowerSeries<atcoder::modint998244353> acl_fps{1, 1};
 	assert((acl_fps * acl_fps == decltype(acl_fps){1, 2, 1}));
 	atcoder::dsu acl(3);
-	UnionFind own(3);
+	::dsu own(3);
 	acl.merge(0, 1); own.merge(0, 1);
 	assert(acl.same(0, 1) && own.same(0, 1));
 #endif

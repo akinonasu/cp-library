@@ -182,7 +182,7 @@
 
 | ファイル | 内容 | 使い方 |
 | --- | --- | --- |
-| `data_structure/union_find.hpp` | Union-Find・連結成分の列挙 | [使い方](docs/union_find.md) |
+| `data_structure/dsu.hpp` | dsu（Union-Find）・連結成分の列挙 | [使い方](docs/dsu.md) |
 | `data_structure/weighted_union_find.hpp` | 重み付き Union-Find | [使い方](docs/weighted_union_find.md) |
 | `data_structure/rollback_union_find.hpp` | Rollback Union Find | [使い方](docs/rollback_union_find.md) |
 

@@ -4,7 +4,7 @@ documentation_of: //components/union_find_groups.hpp
 library_category: components/data_structure
 ---
 
-[永続 Union Find](persistent_union_find.md) と [Rollback Union Find](rollback_union_find.md) の内部部品です。頂点数を $$n$$ とします。
+[dsu](dsu.md)、[永続 Union Find](persistent_union_find.md)、[Rollback Union Find](rollback_union_find.md) の内部部品です。頂点数を $$n$$ とします。
 
 | 操作 | 内容・返り値 | 計算量 |
 | --- | --- | --- |

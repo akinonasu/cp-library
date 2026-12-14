@@ -3,7 +3,7 @@
 
 #include "../components/dijkstra_queue.hpp"
 #include "../components/undirected_csr.hpp"
-#include "../data_structure/union_find.hpp"
+#include "../data_structure/dsu.hpp"
 #include <algorithm>
 #include <bit>
 #include <cassert>
@@ -118,7 +118,7 @@ class SteinerTree {
 		Result result;
 		result.cost = answer;
 		if constexpr (Restore) {
-			UnionFind uf(n_);
+			::dsu uf(n_);
 			std::vector<std::pair<int, int>> work{ {states - 1, root} };
 			while (!work.empty()) {
 				auto [mask, v] = work.back();

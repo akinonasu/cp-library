@@ -1,5 +1,5 @@
 #include "data_structure/parallel_binary_search.hpp"
-#include "data_structure/union_find.hpp"
+#include "data_structure/dsu.hpp"
 #include <limits>
 #include <random>
 
@@ -35,9 +35,9 @@ int main() {
 			}
 			for (int id = 0; id < q; ++id) if (expected[id] < 0 && reach[queries[id].first][queries[id].second]) expected[id] = time;
 		}
-		UnionFind uf;
+		dsu uf;
 		auto run = [&] {
-			return parallel_binary_search(m, q, [&] { uf = UnionFind(n); },
+			return parallel_binary_search(m, q, [&] { uf = dsu(n); },
 				[&](int id) { auto [a, b] = edges[id]; uf.merge(a, b); },
 				[&](int id) { auto [a, b] = queries[id]; return uf.same(a, b); });
 		};
