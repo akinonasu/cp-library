@@ -4084,24 +4084,22 @@ public:
 	size_t length() const { return len_; }
 	Word* a() { return a_; }
 	Word* b() { return b_; }
-	const Word* multiply(bool square = false) { return multiply_words(square, false); }
-	const Word* multiply_residues() { return multiply_words(false, true); }
+	const Word* multiply(bool square = false) {
+		transform_.forward(ConstWords(b_, m_), 0, Words(b_, len_));
+		return finish(blocked_poly::detail::Source(a_, n_, 0), square);
+	}
 	void multiply(std::span<const mint> a, std::span<const mint> b, blocked_poly::Half output) {
 		blocked_poly::detail::mint_forward(transform_, b, Words(b_, len_));
 		finish(blocked_poly::detail::MintSource(a), a.data() == b.data() && a.size() == b.size(), output);
 	}
 private:
-	const Word* multiply_words(bool square, bool residues) {
-		transform_.forward(ConstWords(b_, m_), 0, Words(b_, len_));
-		return finish(blocked_poly::detail::Source(a_, n_, 0), square, blocked_poly::Half::kBoth, residues);
-	}
 	template <class Input>
-	const Word* finish(const Input& left, bool square, blocked_poly::Half output, bool residues = false) {
+	const Word* finish(const Input& left, bool square, blocked_poly::Half output = blocked_poly::Half::kBoth) {
 		using namespace blocked_poly::detail;
 		const Word* roots = transform_.roots();
 		const Word* inverse = transform_.inverse_roots();
 		const ProductBottom product{roots, inverse, b_};
-		const Word scale = kInverseScales[residues][std::countr_zero(len_)];
+		const Word scale = kInverseScales[0][std::countr_zero(len_)];
 		const Words out(a_, len_);
 		if (square) transform_with(out, left, InverseProductBottom{product, b_}, roots, inverse, scale, output);
 		else transform_with(out, left, product, roots, inverse, scale, output);
@@ -4110,10 +4108,6 @@ private:
 };
 }
 using Product = ntt::Convolution;
-inline bool can_shorten(size_t n, size_t m, size_t half) {
-	return half >= 64 && n + m - 1 <= half + half / 4 && std::max(n, m) <= half;
-}
-
 template <class Plan>
 inline std::vector<mint> cyclic_prefix(std::span<const mint> a, std::span<const mint> b, size_t len,
 		size_t count, size_t capacity) {
@@ -4144,7 +4138,7 @@ template <class Plan>
 inline std::vector<mint> run_borrowed_as(std::span<const mint> a, std::span<const mint> b) {
 	const size_t padded = size_t(1) << Plan::log_length(a.size(), b.size());
 	const size_t size = a.size() + b.size() - 1, len = padded / 2;
-	if (!can_shorten(a.size(), b.size(), len))
+	if (len < 64 || size > len + len / 4 || std::max(a.size(), b.size()) > len)
 		return cyclic_prefix<Plan>(a, b, padded, size, size);
 	const size_t excess = size - len;
 	auto result = cyclic_prefix<Plan>(a, b, len, len, size);
@@ -6029,7 +6023,7 @@ void read_signed_records(FastInput &input, std::size_t count, Emit emit) {
 
 
 
-#line 11 "components/fps_write.hpp"
+#line 10 "components/fps_write.hpp"
 
 #if CP_GCC_LINUX64
 #include <immintrin.h>
@@ -6176,9 +6170,8 @@ namespace fps_detail {
 	return _mm256_min_epu32(value, _mm256_sub_epi32(value, p));
 }
 
-template <class T>
-inline void write_coefficients_native(FastOutput &output, const T *in, std::size_t n) {
-	alignas(32) unsigned converted[fps_io_fields::kBlock];
+inline void write_coefficients_native(FastOutput &output, const mint *in, std::size_t n) {
+	alignas(32) unsigned values[25600];
 	alignas(32) char text[256000];
 	const auto &k = fps_io_fields::detail::kConstants;
 	for (std::size_t i = 0; i < n; i += 25600) {
@@ -6194,25 +6187,20 @@ inline void write_coefficients_native(FastOutput &output, const T *in, std::size
 				x = _mm256_min_epu32(x, _mm256_sub_epi32(x, p));
 				if (!_mm256_testz_si256(x, x)) return false;
 			}
-			for (; at < count; ++at) if (in[i + at] != T(0)) return false;
+			for (; at < count; ++at) if (in[i + at] != mint(0)) return false;
 			return true;
 		};
 		if (empty()) {
 			for (std::size_t at = 0; at < count; at += 16) std::memcpy(text + 2 * at, zeros, 32);
 			end += 2 * count;
 		} else {
-			const unsigned *values;
-			if constexpr (std::is_same_v<T, unsigned>) values = in + i;
-			else {
-				values = converted;
-				std::size_t j = 0;
-				for (; j + 8 <= count; j += 8) {
-					alignas(32) unsigned words[8];
-					std::memcpy(words, in + i + j, sizeof(words));
-					_mm256_storeu_si256(reinterpret_cast<__m256i *>(converted + j), io_values(_mm256_load_si256(reinterpret_cast<const __m256i *>(words))));
-				}
-				for (; j < count; ++j) converted[j] = in[i + j].val();
+			std::size_t j = 0;
+			for (; j + 8 <= count; j += 8) {
+				alignas(32) unsigned words[8];
+				std::memcpy(words, in + i + j, sizeof(words));
+				_mm256_storeu_si256(reinterpret_cast<__m256i *>(values + j), io_values(_mm256_load_si256(reinterpret_cast<const __m256i *>(words))));
 			}
+			for (; j < count; ++j) values[j] = in[i + j].val();
 			auto zero = [&](std::size_t at) __attribute__((target("avx2"))) {
 				auto x = _mm256_or_si256(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(values + at)), _mm256_loadu_si256(reinterpret_cast<const __m256i *>(values + at + 8)));
 				return _mm256_testz_si256(x, x);
