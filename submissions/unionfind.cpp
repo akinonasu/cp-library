@@ -1,28 +1,57 @@
 #line 1 "test/union_find.test.cpp"
 #define PROBLEM "https://judge.yosupo.jp/problem/unionfind"
-#line 1 "data_structure/union_find.hpp"
+#line 1 "data_structure/dsu.hpp"
 
 
 
-#include <algorithm>
-#include <cassert>
+#line 1 "components/union_find_groups.hpp"
+
+
+
 #include <vector>
 
-class UnionFind {
+namespace union_find_detail {
+inline std::vector<std::vector<int>> groups(const std::vector<int> &parent, int components, bool root_order) {
+	int n = static_cast<int>(parent.size());
+	std::vector<int> index(n, -1);
+	std::vector<std::vector<int>> result;
+	result.reserve(components);
+	auto add = [&](int root) {
+		index[root] = static_cast<int>(result.size());
+		result.emplace_back().reserve(-parent[root]);
+	};
+	if (root_order)
+		for (int v = 0; v < n; ++v) if (parent[v] < 0) add(v);
+	auto locate = [&](auto &self, int v) -> int {
+		if (index[v] < 0) {
+			if (parent[v] < 0) add(v);
+			else index[v] = self(self, parent[v]);
+		}
+		return index[v];
+	};
+	for (int v = 0; v < n; ++v) result[locate(locate, v)].push_back(v);
+	return result;
+}
+}
+
+
+#line 5 "data_structure/dsu.hpp"
+#include <cassert>
+#include <utility>
+#line 8 "data_structure/dsu.hpp"
+
+class dsu {
 	std::vector<int> parent_;
 	int count_ = 0;
 
   public:
-	explicit UnionFind(int n = 0) : count_(n) {
+	dsu() = default;
+	explicit dsu(int n) : count_(n) {
 		assert(n >= 0);
 		parent_.assign(n, -1);
 	}
-	[[nodiscard]] int size() const { return static_cast<int>(parent_.size()); }
-	[[nodiscard]] int count() const { return count_; }
-	[[nodiscard]] int vertex_count() const { return size(); }
-	[[nodiscard]] int component_count() const { return count(); }
 	[[nodiscard]] int leader(int v) {
-		assert(0 <= v && v < size());
+		assert(0 <= v && v < static_cast<int>(parent_.size()));
 		while (parent_[v] >= 0) {
 			int p = parent_[v];
 			if (parent_[p] < 0) return p;
@@ -42,15 +71,7 @@ class UnionFind {
 	[[nodiscard]] bool same(int a, int b) { return leader(a) == leader(b); }
 	[[nodiscard]] int size(int v) { return -parent_[leader(v)]; }
 	[[nodiscard]] std::vector<std::vector<int>> groups() {
-		std::vector<int> index(size(), -1);
-		std::vector<std::vector<int>> result(count_);
-		int next = 0;
-		for (int v = 0; v < size(); ++v) if (parent_[v] < 0) {
-			index[v] = next;
-			result[next++].reserve(-parent_[v]);
-		}
-		for (int v = 0; v < size(); ++v) result[index[leader(v)]].push_back(v);
-		return result;
+		return union_find_detail::groups(parent_, count_, true);
 	}
 };
 
@@ -95,7 +116,7 @@ class UnionFind {
 
 
 
-#line 5 "components/fast_io.hpp"
+#include <algorithm>
 #include <array>
 #include <bit>
 #line 8 "components/fast_io.hpp"
@@ -333,7 +354,7 @@ public:
 
 #line 5 "components/fast_io_output.hpp"
 #include <limits>
-#include <utility>
+#line 7 "components/fast_io_output.hpp"
 
 namespace fast_io_detail {
 struct BulkOutput {
@@ -728,7 +749,7 @@ int main() {
 	FastOutput out;
 	int n = 0, q = 0;
 	in.read(n), in.read(q);
-	UnionFind uf(n);
+	dsu uf(n);
 	read_unsigned_records<3>(in, q, [&](unsigned type, unsigned a, unsigned b) {
 		if (type == 0) uf.merge(a, b);
 		else out.println(int(uf.same(a, b)));
