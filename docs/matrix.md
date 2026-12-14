@@ -6,6 +6,8 @@ redirect_from:
 - /lightweight/math/linear_algebra/matrix.hpp.html
 library_category: math/linear_algebra
 ---
+累乗の和を求める場合は [行列累乗和](matrix_power_sum.md) を使います。
+
 
 ```cpp
 #include "lib/math/matrix.hpp"

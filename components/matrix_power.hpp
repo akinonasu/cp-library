@@ -5,6 +5,7 @@
 #include "matrix_elimination_modular.hpp"
 #include <bit>
 #include <optional>
+#include <span>
 
 #if CP_GCC_X86
 #pragma GCC push_options
@@ -32,7 +33,7 @@ struct FrobeniusPower {
 	std::vector<std::int32_t> packed;
 	int block = 0;
 	std::uint64_t random = 0x243f6a8885a308d3ULL;
-	explicit FrobeniusPower(const std::vector<T> &a, int size) : n(size), transpose(a.size()), upper(a.size()), inverses(size) {
+	explicit FrobeniusPower(std::span<const T> a, int size) : n(size), transpose(a.size()), upper(a.size()), inverses(size) {
 		for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) transpose[std::size_t(j) * n + i] = a[std::size_t(i) * n + j].val();
 	}
 	static std::int32_t center(V x) {
@@ -233,17 +234,17 @@ struct FrobeniusPower {
 		for (std::size_t i = 0; i < p.size(); ++i) result[i] = T::raw(p[i]);
 		return result;
 	}
+	template<auto evaluate = power>
 	std::optional<std::vector<T>> run(std::uint64_t exponent) {
-		auto relation_blocks = decompose();
-		if (!relation_blocks) return std::nullopt;
-		const auto &relations = *relation_blocks;
+		auto relations = decompose();
+		if (!relations) return std::nullopt;
 		std::vector<T> b(std::size_t(n) * n), companion(b.size());
 		for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j)
 			b[std::size_t(j) * n + i] = T::raw(basis[i][j]);
 		int start = 0;
-		for (const auto &relation : relations) {
+		for (const auto &relation : *relations) {
 			const int d = int(relation.size());
-			Row p = power(relation, exponent);
+			Row p = evaluate(relation, exponent);
 			for (int j = 0; j < d; ++j) {
 				for (int i = 0; i < d; ++i) companion[std::size_t(start + i) * n + start + j] = T::raw(p[i]);
 				if (j + 1 == d) break;
