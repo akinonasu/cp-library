@@ -20,6 +20,11 @@ int main() {
 	if (!graph.solve()) return 0;
 	assert(graph(0, 2) == -2);
 	assert(graph(3, 0) == graph.infinity());
+	if (!graph.add_edge_and_update(3, 0, 1)) return 0;
+	assert(graph(3, 2) == -1);
+	bool ok = graph.add_edge_and_update(2, 3, 0);
+	assert(!ok);
+	assert(graph(2, 3) == graph.infinity());
 }
 ```
 
@@ -32,19 +37,25 @@ int main() {
 ```cpp
 #include "lib/graph/warshall_floyd.hpp"
 
-std::int64_t inf = std::numeric_limits<std::int64_t>::max();
-std::vector<std::vector<std::int64_t>> d{
-	{0, 5, inf},
-	{inf, 0, -7},
-	{inf, inf, 0}
-};
-bool ok = warshall_floyd(d);
-assert(ok && d[0][2] == -2);
+int main() {
+	std::int64_t inf = std::numeric_limits<std::int64_t>::max();
+	std::vector<std::vector<std::int64_t>> d{
+		{0, 5, inf},
+		{inf, 0, -7},
+		{inf, inf, 0}
+	};
+	bool ok = warshall_floyd(d);
+	assert(ok && d[0][2] == -2);
+}
 ```
 
-`add_edge` は既存の辺との最小値を保持します。成功した `solve()` の後に辺を追加して再計算することもできます。辺の削除や重みの増加には、新しいオブジェクトを構築してください。
+`add_edge` は指定した頂点対の値と辺重みの小さい方を保持します。複数の辺をまとめて追加したら、再度 `solve()` を呼びます。
 
-負閉路がなく有限の最短距離が `T` の範囲外または `inf` 以上なら `std::overflow_error` を送出します。
+辺を 1 本追加するたびに最短距離が必要なら、`solve()` が成功した後で `add_edge_and_update(from,to,weight)` を繰り返し使えます。負閉路ができる場合は辺を追加せずに `false` を返し、距離を変更しません。それ以外は距離を更新して `true` を返します。既存の最短距離以上の辺を渡しても `true` です。`solve()` が未実行・失敗した場合や、直近の `solve()` の後に `add_edge` を使った場合は `std::logic_error` を送出します。
+
+辺の削除や重みの増加には、新しいオブジェクトを構築してください。
+
+負閉路がなく有限の最短距離が `T` の範囲外または `inf` 以上なら `std::overflow_error` を送出します。`add_edge_and_update` では例外発生時も更新前の距離が残ります。
 
 `n < 0`、`inf <= 0`、正方行列でない入力、`weight >= inf` は `std::invalid_argument` です。頂点番号は範囲内である必要があります。
 
@@ -56,13 +67,14 @@ assert(ok && d[0][2] == -2);
 
 | 操作 | 内容・返り値 | 計算量 |
 | --- | --- | --- |
-| `WarshallFloyd<T>(n,inf)` | 辺なし、対角 0 の行列を構築。`inf` は省略可 | 時間・空間 $$O(p^2)$$ |
-| `WarshallFloyd<T>(matrix,inf)` | 正方行列から構築 | 時間・空間 $$O(p^2)$$ |
-| `size()` / `infinity()` | 頂点数 / 到達不能値 | $$O(1)$$ |
-| `add_edge(from,to,weight)` | 有向辺を追加 | $$O(1)$$ |
-| `solve()` | 全点対最短距離を計算し、負閉路がなければ `true` | 時間 $$O(p^3)$$、追加空間 $$O(p^2)$$ |
-| `operator()(i,j)` | 現在の距離を値で取得 | $$O(1)$$ |
+| `WarshallFloyd<T>(n,inf)` | 辺なし、対角 0 の行列を構築。`n` の既定値は 0 | 時間・空間 $$O(p^2)$$ |
+| `WarshallFloyd<T>(matrix,inf)` | 正方行列 `vector<vector<T>>` から構築 | 時間・空間 $$O(p^2)$$ |
+| `size()` / `infinity()` | 頂点数 `int` / 到達不能値 `T` | 時間・追加空間 $$O(1)$$ |
+| `add_edge(from,to,weight)` | 有向辺を追加。`void` | 時間・追加空間 $$O(1)$$ |
+| `solve()` | 全点対最短距離を計算し、負閉路がないかを `bool` で返す | 時間 $$O(p^3)$$、追加空間 $$O(p^2)$$ |
+| `add_edge_and_update(from,to,weight)` | 有向辺を追加して全点対最短距離を更新。成功したかを `bool` で返す | 時間 $$O(n^2)$$、追加空間 $$O(1)$$ |
+| `operator()(i,j)` | 現在の距離を `T` で取得 | 時間・追加空間 $$O(1)$$ |
 | `distances()` | 現在の行列を `vector<vector<T>>` で取得 | 時間・追加空間 $$O(n^2)$$ |
-| `warshall_floyd(matrix,inf)` | 行列を更新し、負閉路がなければ `true` | 時間 $$O(p^3)$$、追加空間 $$O(p^2)$$ |
+| `warshall_floyd(matrix,inf)` | 行列を更新し、負閉路がないかを `bool` で返す | 時間 $$O(p^3)$$、追加空間 $$O(p^2)$$ |
 
-本体は `sizeof(T) * p * p` バイトを保持します。演算時には `(p / 32)^2` バイトの補助配列を使います。型変換時は内部型の同じ要素数の作業領域が加わります。例えば 64 bit から 32 bit へ変換する場合、本体と作業領域で合計約 `12 * p * p` バイトです。行列版は呼び出し元の行列も別に保持するため、大きい入力では辺から直接 `WarshallFloyd` を構築するとメモリを抑えられます。
+本体の距離行列は `sizeof(T) * p * p` バイトです。`solve()` では `(p / 32)^2` バイトの補助配列を使います。型変換時は内部型の同じ要素数の作業領域が加わります。例えば 64 bit から 32 bit へ変換する場合、本体と作業領域で合計約 `12 * p * p` バイトです。行列版は呼び出し元の行列も別に保持するため、大きい入力では辺から直接 `WarshallFloyd` を構築するとメモリを抑えられます。

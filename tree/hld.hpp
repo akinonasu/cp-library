@@ -1,11 +1,14 @@
 #ifndef HLD_HPP
 #define HLD_HPP
 
+#include "../components/level_ancestor.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cstddef>
 #include <limits>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -13,6 +16,9 @@ class HLD {
 	int shape_ = 0, center_ = 0;
 	struct Node { int position, head, parent, offset; };
 	std::vector<Node> nodes;
+	std::vector<unsigned> asc;
+	std::vector<int> jump_parent;
+	std::optional<tree_detail::LevelAncestor> levels;
 	void check([[maybe_unused]] int v) const { assert(0 <= v && v < n && int(in.size()) == n); }
 
 	void initialize() {
@@ -21,6 +27,7 @@ class HLD {
 		heavy.assign(n, -1);
 		head.resize(n), in.resize(n), out.resize(n), order.resize(n);
 		nodes.clear();
+		asc.clear(), jump_parent.clear(), levels.reset();
 		shape_ = center_ = 0;
 	}
 	void finish(int root) {
@@ -133,10 +140,41 @@ class HLD {
 		}
 		finish(root);
 	}
+	void prepare_lca() {
+		assert(int(order.size()) == n);
+		if (shape_ || !n || !asc.empty()) return;
+		jump_parent.resize(n + 1);
+		asc.resize(n);
+		for (int v : order) {
+			unsigned bit = std::bit_floor(unsigned(in[v] ^ out[v]));
+			int p = parent[v];
+			unsigned mask = p < 0 ? 0 : asc[p];
+			asc[v] = mask | bit;
+			if (!(mask & bit)) jump_parent[out[v] & -bit] = p < 0 ? -1 : in[p];
+		}
+	}
+	void prepare_ancestor() {
+		assert(int(order.size()) == n);
+		if (shape_ || !n || levels) return;
+		tree_detail::LevelAncestor index;
+		index.build(parent, depth, order);
+		levels.emplace(std::move(index));
+	}
 	int lca(int u, int v) const {
 		check(u), check(v);
 		if (shape_ == 1) return head[u] != head[v] ? order[0] : in[u] < in[v] ? u : v;
 		if (shape_ == 2) return u == v ? u : u == order[0] || v == order[0] ? order[0] : center_;
+		if (!asc.empty()) {
+			if (u == v) return u;
+			unsigned x = in[u] + 1, y = in[v] + 1;
+			unsigned common = asc[u] & asc[v] & -std::bit_floor(x ^ y);
+			unsigned below = (common & -common) - 1;
+			auto enter = [&](unsigned pos, unsigned mask) {
+				unsigned bit = std::bit_floor(mask & below);
+				return bit ? jump_parent[(pos & -bit) | bit] : int(pos) - 1;
+			};
+			return order[std::min(enter(x, asc[u]), enter(y, asc[v]))];
+		}
 		while (nodes[u].head != nodes[v].head) {
 			if (nodes[u].position > nodes[v].position) u = nodes[u].parent;
 			else v = nodes[v].parent;
@@ -154,6 +192,12 @@ class HLD {
 	}
 	int ancestor(int v, int k) const {
 		check(v);
+		if (levels) {
+			if (k < 0 || k > depth[v]) return -1;
+			if (k >= levels->min_jump) return levels->ancestor(in[v], depth[v], k);
+			while (k--) v = parent[v];
+			return v;
+		}
 		if (shape_) {
 			if (k < 0 || k > depth[v]) return -1;
 			if (!k) return v;
@@ -185,6 +229,11 @@ class HLD {
 			int d = (u != center_) + (v != center_);
 			if (u == v || k > d) return -1;
 			return k == d ? v : center_;
+		}
+		if (!asc.empty() && levels) {
+			int w = lca(u, v), up = depth[u] - depth[w];
+			if (k <= up) return ancestor(u, k);
+			return ancestor(v, up + depth[v] - depth[w] - k);
 		}
 		int from = u, to = v, target = nodes[u].position + nodes[u].offset - k;
 		while (nodes[u].head != nodes[v].head) {

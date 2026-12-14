@@ -40,8 +40,14 @@ void check(const T &s) {
 	if (s.size() > 1) {
 		std::vector<Run> direct;
 		assert(run_enumerate_detail::lyndon(span, direct, std::numeric_limits<std::uint64_t>::max()));
-		run_enumerate_detail::sort_runs(direct, static_cast<int>(s.size()));
+		run_enumerate_detail::sort_runs(direct, static_cast<int>(s.size()), true);
 		assert(direct == expected);
+		if constexpr (std::is_integral_v<Value>) {
+			std::vector<Run> indexed;
+			assert(run_enumerate_detail::lyndon(span, indexed, 0));
+			run_enumerate_detail::sort_runs(indexed, static_cast<int>(s.size()), true);
+			assert(indexed == expected);
+		}
 	}
 }
 
@@ -101,17 +107,33 @@ int main() {
 			assert(expected.size() < text.size());
 		}
 	}
+	for (int kind = 0; kind < 3; ++kind) {
+		std::string text;
+		for (int k = 350; k > 0; --k) {
+			for (int i = 0; i < k; ++i) text += kind == 0 ? "a" : "ab";
+			text += "c";
+		}
+		if (kind == 2) for (auto &c : text) c = static_cast<char>(random());
+		auto s = std::span<const char>(text.data(), text.size());
+		std::vector<Run> expected, indexed;
+		run_enumerate_detail::divide(s, expected);
+		run_enumerate_detail::sort_runs(expected, int(s.size()));
+		assert(run_enumerate(s) == expected);
+		assert(run_enumerate_detail::lyndon(s, indexed, 0));
+		run_enumerate_detail::sort_runs(indexed, int(s.size()), true);
+		assert(indexed == expected);
+		std::vector<std::uint64_t> numbers;
+		for (unsigned char c : text) numbers.push_back(UINT64_MAX - std::uint64_t(c) * 1000000007);
+		assert(run_enumerate(numbers) == expected);
+	}
 	for (int trial = 0; trial < 30; ++trial) {
 		std::string text(128 + random() % 80, 'a');
 		for (int i = 0; i < int(text.size()); i += 1 + random() % 100) text[i] = 'b' + random() % 2;
 		check(text);
 		std::vector<Run> runs;
 		auto span = std::span<const char>(text.data(), text.size());
-		if (!run_enumerate_detail::lyndon(span, runs, 0)) {
-			runs.clear();
-			run_enumerate_detail::divide(span, runs);
-		}
-		run_enumerate_detail::sort_runs(runs, static_cast<int>(text.size()));
+		assert(run_enumerate_detail::lyndon(span, runs, 0));
+		run_enumerate_detail::sort_runs(runs, static_cast<int>(text.size()), true);
 		assert(runs == brute(text));
 	}
 }

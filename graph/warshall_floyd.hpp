@@ -11,6 +11,7 @@ class WarshallFloyd {
 	int n_ = 0, blocks_ = 0;
 	T infinity_ = std::numeric_limits<T>::max();
 	warshall_floyd_detail::Storage<T> data_;
+	bool solved_ = false;
 	static int checked_size(std::size_t n) {
 		if (n > std::size_t(std::numeric_limits<int>::max())) throw std::length_error("Warshall-Floyd size");
 		return int(n);
@@ -62,10 +63,67 @@ class WarshallFloyd {
 	void add_edge(int from, int to, T weight) {
 		assert(0 <= from && from < n_ && 0 <= to && to < n_);
 		if (weight >= infinity_) throw std::invalid_argument("Warshall-Floyd edge");
+		solved_ = false;
 		auto& value = data_[index(from, to)];
 		value = std::min(value, weight);
 	}
 	bool solve() {
+		solved_ = solve_impl();
+		return solved_;
+	}
+	bool add_edge_and_update(int from, int to, T weight) {
+		assert(0 <= from && from < n_ && 0 <= to && to < n_);
+		if (weight >= infinity_) throw std::invalid_argument("Warshall-Floyd edge");
+		if (!solved_) throw std::logic_error("Warshall-Floyd requires solve");
+		if (weight >= data_[index(from, to)]) return true;
+		const T back = data_[index(to, from)];
+		if (back != infinity_ && __int128_t(back) + weight < 0) return false;
+
+		T lo = 0, hi = 0;
+		for (int j = 0; j < n_; ++j) {
+			T y = data_[index(to, j)];
+			if (y != infinity_) lo = std::min(lo, y), hi = std::max(hi, y);
+		}
+		for (int i = 0; i < n_; ++i) {
+			T d = data_[index(i, from)], old = data_[index(i, to)];
+			if (d == infinity_) continue;
+			const __int128_t x = __int128_t(d) + weight;
+			if (old != infinity_ && old <= x) continue;
+			if (x + lo < std::numeric_limits<T>::lowest() || x >= infinity_)
+				throw std::overflow_error("Warshall-Floyd distance");
+			if (x + hi >= infinity_) {
+				for (int j = 0; j < n_; ++j) {
+					T y = data_[index(to, j)];
+					if (y != infinity_ && x + y >= infinity_ && data_[index(i, j)] == infinity_)
+						throw std::overflow_error("Warshall-Floyd distance");
+				}
+			}
+		}
+
+		const T* tail = data_.data() + index(to, 0);
+		for (int i = 0; i < n_; ++i) {
+			T d = data_[index(i, from)];
+			if (d == infinity_ || __int128_t(d) + weight >= data_[index(i, to)]) continue;
+			T x = d + weight, limit = infinity_ - std::max(x, T(0));
+			T* row = data_.data() + index(i, 0);
+			for (int b = 0; b < blocks_; ++b) {
+				std::size_t offset = std::size_t(b) * block * block;
+				for (int j = 0; j < block; ++j) {
+					T y = tail[offset + j];
+					if (y < limit) row[offset + j] = std::min(row[offset + j], T(x + y));
+				}
+			}
+		}
+		return true;
+	}
+	std::vector<std::vector<T>> distances() const {
+		std::vector<std::vector<T>> result(n_, std::vector<T>(n_));
+		for (int i = 0; i < n_; ++i) for (int j = 0; j < n_; ++j) result[i][j] = data_[index(i, j)];
+		return result;
+	}
+
+  private:
+	bool solve_impl() {
 		__int128_t maximum = 0;
 		std::size_t finite = 0;
 		bool negative = false;
@@ -92,11 +150,6 @@ class WarshallFloyd {
 		}
 		return negative ? warshall_floyd_detail::run<T, block, true>(data_.data(), blocks_, infinity_)
 			: warshall_floyd_detail::run<T, block, false>(data_.data(), blocks_, infinity_);
-	}
-	std::vector<std::vector<T>> distances() const {
-		std::vector<std::vector<T>> result(n_, std::vector<T>(n_));
-		for (int i = 0; i < n_; ++i) for (int j = 0; j < n_; ++j) result[i][j] = data_[index(i, j)];
-		return result;
 	}
 };
 

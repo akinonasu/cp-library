@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cassert>
-#include <functional>
 #include <limits>
 #include <utility>
 #include <vector>
@@ -25,15 +24,17 @@ struct Structure {
 		int n = tree.n;
 		assert(n <= std::numeric_limits<int>::max() / 2);
 		assert(int(tree.order.size()) == n);
-		nodes.assign(n, {}), order.clear();
+		nodes.clear(), order.clear();
 		nodes.reserve(std::max(0, 2 * n - 1)), order.reserve(std::max(0, 2 * n - 1));
+		nodes.resize(n);
 		parent = tree.parent;
 		edge_child.clear(), edge_child.reserve(tree.edges.size());
 		for (auto [u, v] : tree.edges) edge_child.push_back(parent[u] == v ? u : v);
 		paths = n, points = 0, root = -1, height = 0;
 		root_vertex = n ? tree.order[0] : -1;
 		for (int v = 0; v < n; ++v) nodes[v].index = v;
-		std::vector<std::pair<int, int>> heads(n), stack, heap;
+		std::vector<std::pair<int, int>> heads(n), stack;
+		std::vector<int> bucket;
 		auto join = [&](std::pair<int, int> a, std::pair<int, int> b, Kind kind) {
 			int id = int(nodes.size());
 			nodes.push_back({-1, a.second, b.second, kind == Compress ? paths++ : points++, kind});
@@ -45,31 +46,39 @@ struct Structure {
 			auto b = stack.back(); stack.pop_back();
 			auto a = stack.back(); stack.back() = join(a, b, Compress);
 		};
+		auto rake = [&](int j, int end) {
+			int first = tree.order[j];
+			if (tree.out[first] == end) return heads[first];
+			bucket.clear();
+			while (j < end) {
+				int u = tree.order[j];
+				auto x = heads[u];
+				while (x.first < int(bucket.size()) && bucket[x.first] != -1) {
+					int left = std::exchange(bucket[x.first], -1);
+					x = join({x.first, left}, x, Rake);
+				}
+				if (x.first >= int(bucket.size())) bucket.resize(x.first + 1, -1);
+				bucket[x.first] = x.second;
+				j = tree.out[u];
+			}
+			std::pair<int, int> result{-1, -1};
+			for (int h = 0; h < int(bucket.size()); ++h) if (bucket[h] != -1) {
+				std::pair<int, int> x{h, bucket[h]};
+				result = result.second == -1 ? x : join(result, x, Rake);
+			}
+			return result;
+		};
 		for (int i = n - 1; i >= 0; --i) {
 			int head = tree.order[i];
 			if (tree.head[head] != head) continue;
 			stack.clear();
 			for (int v = head; v != -1; v = tree.heavy[v]) {
-				heap.clear();
-				for (int j = tree.in[v] + 1; j < tree.out[v];) {
-					int u = tree.order[j];
-					if (u != tree.heavy[v]) heap.push_back(heads[u]);
-					j = tree.out[u];
-				}
-				using Greater = std::greater<std::pair<int, int>>;
-				std::make_heap(heap.begin(), heap.end(), Greater{});
-				while (heap.size() > 1) {
-					std::pop_heap(heap.begin(), heap.end(), Greater{});
-					auto a = heap.back(); heap.pop_back();
-					std::pop_heap(heap.begin(), heap.end(), Greater{});
-					auto b = heap.back(); heap.back() = join(a, b, Rake);
-					std::push_heap(heap.begin(), heap.end(), Greater{});
-				}
-				int h = 0;
-				if (!heap.empty()) {
-					nodes[v].left = heap[0].second;
-					nodes[heap[0].second].parent = v;
-					h = heap[0].first + 1;
+				int h = 0, child = tree.heavy[v];
+				if (child != -1 && tree.out[child] < tree.out[v]) {
+					auto [level, id] = rake(tree.out[child], tree.out[v]);
+					nodes[v].left = id;
+					nodes[id].parent = v;
+					h = level + 1;
 				}
 				order.push_back(v);
 				stack.emplace_back(h, v);

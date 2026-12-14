@@ -41,23 +41,27 @@ template <class Tree> class AuxiliaryTree {
 		nodes_[child].parent = stack_.back().child;
 		stack_.back().child = child;
 	}
-	const std::vector<Node> &construct(std::span<const int> vertices, bool sorted) {
-		keys_.clear();
-		for (int v : vertices) keys_.emplace_back(tree_->subtree(v).first, v);
-		if (!sorted) {
+	template<bool Sorted>
+	const std::vector<Node> &construct(std::span<const int> vertices) {
+		if constexpr (!Sorted) {
+			keys_.clear();
+			for (int v : vertices) keys_.emplace_back(tree_->subtree(v).first, v);
 			if (keys_.size() < 256) std::sort(keys_.begin(), keys_.end());
 			else stable_radix_sort(keys_, [](const auto &x) { return static_cast<unsigned>(x.first); });
 		}
-		else assert(std::is_sorted(keys_.begin(), keys_.end()));
 		nodes_.clear();
 		stack_.clear();
 		int previous = -1;
-		for (auto [position, v] : keys_) {
-			(void)position;
-			if (v == previous) continue;
-			previous = v;
+		for (std::size_t i = 0; i < vertices.size(); ++i) {
+			int v = Sorted ? vertices[i] : keys_[i].second;
+			int pos = Sorted ? tree_->subtree(v).first : keys_[i].first;
+			assert(previous <= pos);
+			if (pos == previous) continue;
 			if (!stack_.empty()) {
-				int w = tree_->lca(stack_.back().vertex, v);
+				int w;
+				if constexpr (Sorted && requires { tree_->parent[v]; })
+					w = pos == previous + 1 ? tree_->parent[v] : tree_->lca(stack_.back().vertex, v);
+				else w = tree_->lca(stack_.back().vertex, v);
 				while (tree_->depth[stack_.back().vertex] > tree_->depth[w]) {
 					int child = finish();
 					if (stack_.empty() || tree_->depth[stack_.back().vertex] < tree_->depth[w])
@@ -66,6 +70,7 @@ template <class Tree> class AuxiliaryTree {
 				}
 			}
 			stack_.push_back({v, -1, true});
+			previous = pos;
 		}
 		while (stack_.size() > 1) attach(finish());
 		if (!stack_.empty()) finish();
@@ -98,8 +103,8 @@ template <class Tree> class AuxiliaryTree {
 		}
 		return graph;
 	}
-	const std::vector<Node> &build(std::span<const int> vertices) { return construct(vertices, false); }
-	const std::vector<Node> &build_sorted(std::span<const int> vertices) { return construct(vertices, true); }
+	const std::vector<Node> &build(std::span<const int> vertices) { return construct<false>(vertices); }
+	const std::vector<Node> &build_sorted(std::span<const int> vertices) { return construct<true>(vertices); }
 };
 
 #endif

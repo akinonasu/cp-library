@@ -156,6 +156,7 @@ int main() {
 		AuxiliaryTree b(hld);
 		for (int root : {labels[0], static_cast<int>(rng() % n)}) {
 			lca.build(root), hld.build(root);
+			if (trial % 2) hld.prepare_lca();
 			std::vector<int> parent(n, -1), depth(n), queue{root};
 			for (int i = 0; i < n; ++i) for (int to : adj[queue[i]]) if (to != parent[queue[i]]) {
 				parent[to] = queue[i], depth[to] = depth[queue[i]] + 1;

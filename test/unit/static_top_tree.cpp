@@ -63,6 +63,18 @@ void verify_structure(const HLD& tree) {
 		}
 		max_depth = std::max(max_depth, depth[v]);
 	}
+	if (max_depth < 64) {
+		std::vector<std::uint64_t> weight(structure.nodes.size());
+		for (int v : structure.order) {
+			const auto& node = structure.nodes[v];
+			if (node.kind == static_top_tree_detail::Structure::Rake) {
+				weight[v] = weight[node.left] + weight[node.right];
+				assert(depth[v] == int(std::bit_width(weight[v] - 1)));
+			} else {
+				weight[v] = std::uint64_t(1) << depth[v];
+			}
+		}
+	}
 	assert(max_depth == structure.height);
 	assert(max_depth <= 6 * int(std::bit_width(unsigned(n))));
 	if (n) assert(structure.nodes[structure.root].parent == -1);
