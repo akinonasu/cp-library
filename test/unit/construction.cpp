@@ -1,15 +1,10 @@
 #include "construction/binary_matrix_with_k_ones.hpp"
 #include "construction/costas_array.hpp"
-#include "construction/derangement.hpp"
 #include "construction/gale_ryser.hpp"
-#include "construction/golomb_ruler.hpp"
-#include "construction/graceful_permutation.hpp"
 #include "construction/hadamard_matrix.hpp"
 #include "construction/havel_hakimi.hpp"
 #include "construction/langford_pairing.hpp"
-#include "construction/latin_square.hpp"
 #include "construction/orthogonal_latin_squares.hpp"
-#include "construction/permutation_with_k_cycles.hpp"
 #include "construction/permutation_with_k_inversions.hpp"
 #include "construction/round_robin_tournament.hpp"
 #include "construction/sidon_sequence.hpp"
@@ -144,7 +139,6 @@ static void latin(const Matrix &a, int n) {
 
 static void squares() {
 	for (int n = 0; n <= 80; ++n) {
-		latin(latin_square(n).value(), n);
 		auto pair = orthogonal_latin_squares(n);
 		assert(bool(pair) == (n % 4 != 2));
 		if (pair) {
@@ -168,22 +162,11 @@ static void squares() {
 
 static void sequences() {
 	for (int n = 0; n <= 128; ++n) {
-		auto p = derangement(n);
-		assert(bool(p) == (n != 1));
-		if (p) {
-			permutation(*p, n);
-			for (int i = 0; i < n; ++i) assert((*p)[i] != i);
-		}
-		p = graceful_permutation(n);
-		permutation(p.value(), n);
-		Vec diff;
-		for (int i = 1; i < n; ++i) diff.push_back(std::abs((*p)[i] - (*p)[i - 1]) - 1);
-		permutation(diff, std::max(0, n - 1));
 		auto prime = [](int v) {
 			for (int d = 2; d * d <= v; ++d) if (!(v % d)) return false;
 			return v > 1;
 		};
-		p = costas_array(n);
+		auto p = costas_array(n);
 		assert(bool(p) == (prime(n + 1) || prime(n + 2)));
 		if (p) {
 			permutation(*p, n);
@@ -192,25 +175,12 @@ static void sequences() {
 				for (int i = d; i < n; ++i) assert(seen.insert((*p)[i] - (*p)[i - d]).second);
 			}
 		}
-		auto s = sidon_sequence(n).value(), g = golomb_ruler(n).value();
-		assert(int(s.size()) == n && int(g.size()) == n);
+		const auto s = sidon_sequence(n).value();
+		assert(int(s.size()) == n);
 		std::set<unsigned long long> sums, distances;
 		for (int i = 0; i < n; ++i) {
 			for (int j = 0; j <= i; ++j) assert(sums.insert(s[i] + s[j]).second);
-			for (int j = 0; j < i; ++j) assert(g[i] > g[j] && distances.insert(g[i] - g[j]).second);
-		}
-		for (int k = -1; k <= n + 1; ++k) {
-			p = permutation_with_k_cycles(n, k);
-			assert(bool(p) == (k <= n && k >= (n != 0)));
-			if (!p) continue;
-			permutation(*p, n);
-			Vec seen(n);
-			int count = 0;
-			for (int i = 0; i < n; ++i) if (!seen[i]) {
-				++count;
-				for (int j = i; !seen[j]; j = (*p)[j]) seen[j] = 1;
-			}
-			assert(count == k);
+			for (int j = 0; j < i; ++j) assert(s[i] > s[j] && distances.insert(s[i] - s[j]).second);
 		}
 		if (n > 25) continue;
 		const int max_inv = n * (n - 1) / 2;

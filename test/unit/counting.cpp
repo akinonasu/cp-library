@@ -4,7 +4,6 @@
 #include "math/integer_power_table.hpp"
 #include "math/montmort_number.hpp"
 #include "math/partition_number.hpp"
-#include "math/power_sum.hpp"
 #include "math/stirling_number_first.hpp"
 #include "math/stirling_number_second.hpp"
 #include "math/subset_sum_count.hpp"
@@ -107,7 +106,7 @@ static void sums() {
 		for (int n = 0; n <= 80; ++n) {
 			assert(powers[n] == mint(n).pow(k));
 			if (n) sum += powers[n];
-			assert(power_sum(n, k) == sum);
+			assert(sum_of_exponential_times_polynomial(1, k, n + 1) - (k == 0) == sum);
 		}
 		for (int r : {0, 1, -1, 2, 57}) {
 			mint value = 0, weight = 1;
@@ -118,7 +117,7 @@ static void sums() {
 			}
 		}
 	}
-	assert(power_sum(LLONG_MAX, 1) == mint(LLONG_MAX) * (mint(LLONG_MAX) + 1) / 2);
+	assert(sum_of_exponential_times_polynomial(1, 1, LLONG_MAX % mint::mod() + 1) == mint(LLONG_MAX) * (mint(LLONG_MAX) + 1) / 2);
 	for (int r : {0, 1, -1, 3, 12}) {
 		Row values{3, 6, 11};
 		mint sum = 0;

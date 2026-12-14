@@ -36,25 +36,19 @@
 | ファイル | 内容 | 使い方 |
 | --- | --- | --- |
 | `construction/binary_matrix_with_k_ones.hpp` | 1 の個数を指定した均等な 0-1 行列の構築 | [使い方](docs/binary_matrix_with_k_ones.md) |
-| `construction/complete_mapping.hpp` | Complete Mapping の構築 | [使い方](docs/complete_mapping.md) |
 | `construction/costas_array.hpp` | Costas Array の構築 | [使い方](docs/costas_array.md) |
 | `construction/de_bruijn_sequence.hpp` | De Bruijn Sequence の構築 | [使い方](docs/de_bruijn_sequence.md) |
-| `construction/derangement.hpp` | 完全順列の構築 | [使い方](docs/derangement.md) |
 | `construction/gale_ryser.hpp` | Gale–Ryser の定理による行和・列和を指定した 0-1 行列の構築 | [使い方](docs/gale_ryser.md) |
-| `construction/golomb_ruler.hpp` | ゴロム定規の構築 | [使い方](docs/golomb_ruler.md) |
-| `construction/graceful_permutation.hpp` | Graceful Permutation の構築 | [使い方](docs/graceful_permutation.md) |
 | `construction/gray_code.hpp` | Gray Code の変換・逆変換・生成 | [使い方](docs/gray_code.md) |
 | `construction/hadamard_matrix.hpp` | Hadamard 行列の構築 | [使い方](docs/hadamard_matrix.md) |
 | `construction/havel_hakimi.hpp` | Havel–Hakimi 法による単純無向グラフの構築 | [使い方](docs/havel_hakimi.md) |
 | `construction/langford_pairing.hpp` | Langford Pairing の構築 | [使い方](docs/langford_pairing.md) |
-| `construction/latin_square.hpp` | ラテン方陣の構築 | [使い方](docs/latin_square.md) |
 | `construction/lis_lds_permutation.hpp` | LIS・LDS の長さを指定する順列の構築 | [使い方](docs/lis_lds_permutation.md) |
 | `construction/magic_square.hpp` | 魔方陣の構築 | [使い方](docs/magic_square.md) |
 | `construction/orthogonal_latin_squares.hpp` | 直交ラテン方陣の構築 | [使い方](docs/orthogonal_latin_squares.md) |
-| `construction/permutation_with_k_cycles.hpp` | サイクル数を指定した順列の構築 | [使い方](docs/permutation_with_k_cycles.md) |
 | `construction/permutation_with_k_inversions.hpp` | 転倒数を指定した順列の構築 | [使い方](docs/permutation_with_k_inversions.md) |
 | `construction/round_robin_tournament.hpp` | 総当たり戦の日程の構築 | [使い方](docs/round_robin_tournament.md) |
-| `construction/sidon_sequence.hpp` | Sidon 数列の構築 | [使い方](docs/sidon_sequence.md) |
+| `construction/sidon_sequence.hpp` | Sidon 数列・ゴロム定規の構築 | [使い方](docs/sidon_sequence.md) |
 | `construction/skolem_sequence.hpp` | Skolem Sequence の構築 | [使い方](docs/skolem_sequence.md) |
 | `construction/steiner_triple_system.hpp` | Steiner Triple System の構築 | [使い方](docs/steiner_triple_system.md) |
 | `construction/universal_cycle.hpp` | 組合せの Universal Cycle の構築 | [使い方](docs/universal_cycle.md) |
@@ -355,8 +349,7 @@
 | `math/count_distinct_subsequences.hpp` | 異なる部分列の個数 | [使い方](docs/count_distinct_subsequences.md) |
 | `math/subset_sum_count.hpp` | 部分和ごとの作り方の個数 | [使い方](docs/subset_sum_count.md) |
 | `math/single_subset_sum_count.hpp` | 指定した部分和の作り方の個数 | [使い方](docs/single_subset_sum_count.md) |
-| `math/power_sum.hpp` | 整数の冪和 | [使い方](docs/power_sum.md) |
-| `math/sum_of_exponential_times_polynomial.hpp` | 指数関数と多項式の積の総和 | [使い方](docs/sum_of_exponential_times_polynomial.md) |
+| `math/sum_of_exponential_times_polynomial.hpp` | 指数関数と多項式の積の総和・整数の冪和 | [使い方](docs/sum_of_exponential_times_polynomial.md) |
 
 ### math/floor_sum
 
@@ -411,7 +404,6 @@
 | `math/bernoulli_number.hpp` | Bernoulli 数の列挙 | [使い方](docs/bernoulli_number.md) |
 | `math/single_bernoulli.hpp` | Bernoulli 数の第 n 項 | [使い方](docs/single_bernoulli.md) |
 | `math/integer_power_table.hpp` | 整数の K 乗の列挙 | [使い方](docs/integer_power_table.md) |
-| `math/single_integer_power.hpp` | 整数の K 乗の単項計算 | [使い方](docs/single_integer_power.md) |
 | `math/montmort_number.hpp` | Montmort 数（完全順列の個数）の列挙 | [使い方](docs/montmort_number.md) |
 | `math/single_montmort.hpp` | Montmort 数の第 n 項 | [使い方](docs/single_montmort.md) |
 | `math/partition_number.hpp` | 分割数の列挙 | [使い方](docs/partition_number.md) |

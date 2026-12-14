@@ -1,5 +1,4 @@
 #include "math/single_bell.hpp"
-#include "math/single_integer_power.hpp"
 #include "math/single_montmort.hpp"
 #include "math/single_partition.hpp"
 #include "math/single_stirling_first.hpp"
@@ -19,15 +18,11 @@ static void check_numbers() {
 	for (int n = 0; n <= 256; ++n) {
 		assert(single_bell(n) == bell[n]);
 		assert(single_partition(n) == part[n]);
-		auto a = integer_power_table(n, n);
-		assert(single_integer_power(n, n) == a[n]);
 	}
 	for (int n : {1023, 1024, 1025, 65535, 65536, 99999, 100000}) {
 		assert(single_bell(n) == bell[n]);
 		assert(single_partition(n) == part[n]);
 	}
-	assert(single_integer_power(-3, 3) == -27);
-	assert(single_integer_power(-1, LLONG_MAX) == -1);
 }
 
 static void check_montmort() {

@@ -10,11 +10,14 @@ $$k$$ 次以下の多項式 $$f$$ について、答えを 998244353 を法と�
 - `sum_of_exponential_times_polynomial(mint r, int k, long long n)` は $$f(i)=i^k$$ の場合です。$$0^0=1$$ とします。
 - `sum_of_exponential_times_polynomial_limit(mint r, std::vector<mint> values)` と `sum_of_exponential_times_polynomial_limit(mint r, int k)` は、同じ多項式の母関数 $$\displaystyle\sum_{i=0}^{\infty}f(i)x^i$$ を有理関数として $$x=r$$ で評価します。$$r\ne 1$$ が必要です。
 
+整数の冪和 $$\displaystyle\sum_{i=1}^{n}i^k$$ では、$$k=0$$ なら `mint(n)`、$$k>0$$ なら `sum_of_exponential_times_polynomial(1, k, n % mint::mod() + 1)` を使えます。上の指数範囲では法と同じ長さの区間の和は 0 なので、先に剰余を取ると `n == LLONG_MAX` でも加算があふれません。時間計算量と追加空間は $$O(k)$$ です。
+
 ```cpp
 #include "lib/math/sum_of_exponential_times_polynomial.hpp"
 #include <cassert>
 
 int main() {
+	assert(sum_of_exponential_times_polynomial(1, 2, 6) == 55);
 	assert(sum_of_exponential_times_polynomial(2, 2, 3) == 18);
 	std::vector<mint> values{1, 3};
 	assert(sum_of_exponential_times_polynomial(2, values, 3) == 27);
