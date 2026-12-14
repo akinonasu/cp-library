@@ -354,6 +354,7 @@
 | `math/fixed_size_subset_sum.hpp` | 個数を指定して選ぶ部分和の集合 | [使い方](docs/fixed_size_subset_sum.md) |
 | `math/count_distinct_subsequences.hpp` | 異なる部分列の個数 | [使い方](docs/count_distinct_subsequences.md) |
 | `math/subset_sum_count.hpp` | 部分和ごとの作り方の個数 | [使い方](docs/subset_sum_count.md) |
+| `math/single_subset_sum_count.hpp` | 指定した部分和の作り方の個数 | [使い方](docs/single_subset_sum_count.md) |
 | `math/power_sum.hpp` | 整数の冪和 | [使い方](docs/power_sum.md) |
 | `math/sum_of_exponential_times_polynomial.hpp` | 指数関数と多項式の積の総和 | [使い方](docs/sum_of_exponential_times_polynomial.md) |
 
@@ -406,13 +407,19 @@
 | ファイル | 内容 | 使い方 |
 | --- | --- | --- |
 | `math/bell_number.hpp` | Bell 数の列挙 | [使い方](docs/bell_number.md) |
+| `math/single_bell.hpp` | Bell 数の第 n 項 | [使い方](docs/single_bell.md) |
 | `math/bernoulli_number.hpp` | Bernoulli 数の列挙 | [使い方](docs/bernoulli_number.md) |
 | `math/single_bernoulli.hpp` | Bernoulli 数の第 n 項 | [使い方](docs/single_bernoulli.md) |
 | `math/integer_power_table.hpp` | 整数の K 乗の列挙 | [使い方](docs/integer_power_table.md) |
+| `math/single_integer_power.hpp` | 整数の K 乗の単項計算 | [使い方](docs/single_integer_power.md) |
 | `math/montmort_number.hpp` | Montmort 数（完全順列の個数）の列挙 | [使い方](docs/montmort_number.md) |
+| `math/single_montmort.hpp` | Montmort 数の第 n 項 | [使い方](docs/single_montmort.md) |
 | `math/partition_number.hpp` | 分割数の列挙 | [使い方](docs/partition_number.md) |
+| `math/single_partition.hpp` | 分割数の第 n 項 | [使い方](docs/single_partition.md) |
 | `math/stirling_number_first.hpp` | 第1種 Stirling 数の列挙（固定 N・固定 K） | [使い方](docs/stirling_number_first.md) |
+| `math/single_stirling_first.hpp` | 第1種 Stirling 数の単項計算 | [使い方](docs/single_stirling_first.md) |
 | `math/stirling_number_second.hpp` | 第2種 Stirling 数の列挙（固定 N・固定 K） | [使い方](docs/stirling_number_second.md) |
+| `math/single_stirling_second.hpp` | 第2種 Stirling 数の単項計算 | [使い方](docs/single_stirling_second.md) |
 
 ### math/util
 

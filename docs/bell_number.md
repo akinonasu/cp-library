@@ -8,6 +8,8 @@ library_category: math/special_numbers
 
 法は 998244353 です。上限 $$n$$ は 0 以上 $$2^{22}$$ 未満とします。
 
+1 項だけ求める場合は [single_bell](single_bell.md) も使えます。
+
 ```cpp
 #include "lib/math/bell_number.hpp"
 #include <cassert>

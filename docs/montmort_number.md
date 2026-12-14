@@ -9,6 +9,8 @@ library_category: math/special_numbers
 - `montmort_number<T = mint>(int n)` は `std::vector<T>` を返します。既定は 998244353 を法とする `mint` です。整数からの構築、加算、乗算、符号反転が必要です。固定幅整数では中間値を含めて型に収まる範囲で使ってください。
 - `montmort_number(int n, int mod)` は正の整数 `mod` で割った余りを `std::vector<int>` で返します。合成数にも対応し、法 1 ならすべて 0 です。
 
+1 項だけ求める場合は [single_montmort](single_montmort.md) も使えます。
+
 ```cpp
 #include "lib/math/montmort_number.hpp"
 #include <cassert>

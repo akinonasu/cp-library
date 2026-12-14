@@ -10,6 +10,8 @@ library_category: math/combinatorics
 
 法は 998244353 です。上限 $$S$$ は 0 以上 $$2^{22}$$ 未満とします。
 
+1 項だけ求める場合は [single_subset_sum_count](single_subset_sum_count.md) も使えます。
+
 ```cpp
 #include "lib/math/subset_sum_count.hpp"
 #include <cassert>

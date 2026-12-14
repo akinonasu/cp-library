@@ -13,6 +13,8 @@ library_category: math/special_numbers
 
 法は 998244353 です。上限 $$n$$ は 0 以上 $$2^{22}$$ 未満とします。
 
+1 項だけ求める場合は [single_stirling_first](single_stirling_first.md) も使えます。
+
 ```cpp
 #include "lib/math/stirling_number_first.hpp"
 #include <cassert>
