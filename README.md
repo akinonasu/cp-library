@@ -200,6 +200,7 @@
 | ファイル | 内容 | 使い方 |
 | --- | --- | --- |
 | `fps/fps.hpp` | 形式的冪級数 | [使い方](docs/fps.md) |
+| `fps/convolution_io.hpp` | 畳み込みの一括入出力 | [使い方](docs/convolution_io.md) |
 | `fps/fps_light.hpp` | 軽量 FPS（64 KiB 制限向け） | [使い方](docs/fps_light.md) |
 | `fps/fps_light_algorithms.hpp` | 軽量 FPS の Taylor shift・線形漸化式・多点評価・補間 | [使い方](docs/fps_light_algorithms.md) |
 | `fps/polynomial_gcd.hpp` | 多項式 GCD・拡張 GCD・多項式の逆元 | [使い方](docs/polynomial_gcd.md) |

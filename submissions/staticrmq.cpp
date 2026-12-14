@@ -129,12 +129,17 @@ template <class T = int, bool FastBoundaries = false> class StaticRangeMin {
 	std::vector<T> values_;
 	std::vector<std::uint32_t, DefaultInitAllocator<std::uint32_t>> masks_;
 	SparseTable<T, minimum> blocks_;
-	struct Boundaries { std::vector<T> prefix, suffix; };
+	int block_shift_ = 0;
+	static constexpr bool fast = FastBoundaries && std::is_integral_v<T> && !std::is_same_v<T, bool>;
+	struct Boundaries {
+		using Buffer = std::conditional_t<fast, std::vector<T, DefaultInitAllocator<T>>, std::vector<T>>;
+		Buffer prefix, suffix;
+	};
 	struct Empty {};
 	[[no_unique_address]] std::conditional_t<FastBoundaries, Boundaries, Empty> boundaries_;
-	T within(int l, int r) const {
-		auto mask = masks_[r - 1] & (~std::uint32_t(0) << (l & 31));
-		return values_[(l & ~31) + std::countr_zero(mask)];
+	T within(int first, int l, int r) const {
+		auto mask = masks_[r - 1] & (~std::uint32_t(0) << (l - first));
+		return values_[first + std::countr_zero(mask)];
 	}
 
   public:
@@ -144,31 +149,39 @@ template <class T = int, bool FastBoundaries = false> class StaticRangeMin {
 		assert(values.size() <= std::size_t(std::numeric_limits<int>::max()));
 		values_ = std::move(values);
 		int n = size();
+		const int width = int(std::bit_ceil(unsigned(std::bit_width(unsigned(n)))));
+		block_shift_ = std::countr_zero(unsigned(width));
 		masks_.resize(n);
+		if constexpr (fast) {
+			boundaries_.prefix.resize(n);
+			boundaries_.suffix.resize(n);
+		} else if constexpr (FastBoundaries) {
+			boundaries_.prefix = values_;
+			boundaries_.suffix = values_;
+		}
 		for (int first = 0; first < n;) {
-			int last = first + std::min(32, n - first);
+			int last = first + std::min(width, n - first);
 			std::uint32_t mask = 0;
 			for (int i = first; i < last; ++i) {
 				while (mask && !(values_[first + std::bit_width(mask) - 1] < values_[i]))
 					mask &= ~(std::uint32_t(1) << (std::bit_width(mask) - 1));
 				mask |= std::uint32_t(1) << (i - first);
 				masks_[i] = mask;
+				if constexpr (fast)
+					boundaries_.prefix[i] = values_[first + std::countr_zero(mask)];
+			}
+			if constexpr (FastBoundaries) {
+				if constexpr (fast) boundaries_.suffix[last - 1] = values_[last - 1];
+				else for (int i = first + 1; i < last; ++i) boundaries_.prefix[i] = minimum(boundaries_.prefix[i - 1], values_[i]);
+				for (int i = last - 1; i > first; --i) boundaries_.suffix[i - 1] = minimum(values_[i - 1], boundaries_.suffix[i]);
 			}
 			first = last;
 		}
-		if constexpr (FastBoundaries) {
-			boundaries_.prefix = values_, boundaries_.suffix = values_;
-			for (int first = 0; first < n;) {
-				int last = first + std::min(32, n - first);
-				for (int i = first + 1; i < last; ++i) boundaries_.prefix[i] = minimum(boundaries_.prefix[i - 1], values_[i]);
-				for (int i = last - 1; i > first; --i) boundaries_.suffix[i - 1] = minimum(values_[i - 1], boundaries_.suffix[i]);
-				first = last;
-			}
-		}
-		blocks_.build(n ? (n - 1) / 32 + 1 : 0, [&](int i) {
-			int last = i * 32 + std::min(32, n - i * 32);
+		blocks_.build(n ? ((n - 1) >> block_shift_) + 1 : 0, [&](int i) {
+			int first = i << block_shift_;
+			int last = first + std::min(width, n - first);
 			if constexpr (FastBoundaries) return T(boundaries_.prefix[last - 1]);
-			else return within(i * 32, last);
+			else return within(first, first, last);
 		});
 	}
 	int size() const { return static_cast<int>(values_.size()); }
@@ -179,11 +192,14 @@ template <class T = int, bool FastBoundaries = false> class StaticRangeMin {
 	}
 	T prod(int l, int r) const {
 		assert(0 <= l && l < r && r <= size());
-		int a = l / 32, b = (r - 1) / 32;
-		if (a == b) return within(l, r);
+		int a = l >> block_shift_, b = (r - 1) >> block_shift_;
+		if (a == b) return within(a << block_shift_, l, r);
 		T value = [&] {
 			if constexpr (FastBoundaries) return minimum(boundaries_.suffix[l], boundaries_.prefix[r - 1]);
-			else return minimum(within(l, (a + 1) * 32), within(b * 32, r));
+			else {
+				int right = b << block_shift_;
+				return minimum(within(a << block_shift_, l, (a + 1) << block_shift_), within(right, right, r));
+			}
 		}();
 		if (a + 1 < b) value = minimum(value, blocks_.prod_unchecked(a + 1, b));
 		return value;
@@ -195,13 +211,35 @@ template <class T = int, bool FastBoundaries = false> class StaticRangeMin {
 			for (auto [l, r] : ranges) result.emplace_back(prod(l, r));
 		} else {
 			std::array<int, 32> left, right;
+			const int shift = block_shift_, offset_mask = (1 << shift) - 1;
 			for (std::size_t first = 0; first < ranges.size(); first += 32) {
 				int count = int(std::min<std::size_t>(32, ranges.size() - first));
+				auto [sample_l, sample_r] = ranges[first];
+				assert(0 <= sample_l && sample_l < sample_r && sample_r <= size());
+				bool wide = std::is_integral_v<T> && sample_r - sample_l >= 256;
+				if (wide) {
+					int a = sample_l >> shift, b = (sample_r - 1) >> shift;
+					T middle = blocks_.prod_unchecked(a + 1, b);
+					wide = !(blocks_[a] < middle) && !(blocks_[b] < middle);
+				}
+				for (int i = 1; i < count && wide; ++i) wide = ranges[first + i].second - ranges[first + i].first >= 256;
+				if (wide) {
+					for (int i = 0; i < count; ++i) {
+						auto [l, r] = ranges[first + i];
+						assert(0 <= l && l < r && r <= size());
+						int a = l >> shift, b = (r - 1) >> shift;
+						T value = blocks_.prod_unchecked(a + 1, b);
+						if (blocks_[a] < value) value = minimum(value, within(a << shift, l, (a + 1) << shift));
+						if (blocks_[b] < value) value = minimum(value, within(b << shift, b << shift, r));
+						result.emplace_back(std::move(value));
+					}
+					continue;
+				}
 				for (int i = 0; i < count; ++i) {
 					auto [l, r] = ranges[first + i];
 					assert(0 <= l && l < r && r <= size());
-					int a = l & ~31, b = (r - 1) & ~31;
-					auto mask = masks_[a == b ? r - 1 : a + 31] & (~std::uint32_t(0) << (l & 31));
+					int a = l & ~offset_mask, b = (r - 1) & ~offset_mask;
+					auto mask = masks_[a == b ? r - 1 : a + offset_mask] & (~std::uint32_t(0) << (l - a));
 					left[i] = a + std::countr_zero(mask);
 					right[i] = a == b ? left[i] : b + std::countr_zero(masks_[r - 1]);
 #if defined(__GNUC__) || defined(__clang__)
@@ -214,7 +252,7 @@ template <class T = int, bool FastBoundaries = false> class StaticRangeMin {
 				for (int i = 0; i < count; ++i) {
 					auto [l, r] = ranges[first + i];
 					T value = minimum(values_[left[i]], values_[right[i]]);
-					int a = l / 32 + 1, b = (r - 1) / 32;
+					int a = (l >> shift) + 1, b = (r - 1) >> shift;
 					if (a < b) value = minimum(value, blocks_.prod_unchecked(a, b));
 					result.emplace_back(std::move(value));
 				}
@@ -230,6 +268,34 @@ template <class T = int, bool FastBoundaries = false> class StaticRangeMin {
 #line 1 "components/fast_io_bulk.hpp"
 
 
+
+#line 1 "components/compiler_features.hpp"
+
+
+
+#if defined(__x86_64__) || defined(__i386__)
+#define CP_X86 1
+#else
+#define CP_X86 0
+#endif
+#if CP_X86 && defined(__GNUC__) && !defined(__clang__)
+#define CP_GCC_X86 1
+#else
+#define CP_GCC_X86 0
+#endif
+#if CP_X86 && (defined(__GNUC__) || defined(__clang__))
+#define CP_GNU_X86 1
+#else
+#define CP_GNU_X86 0
+#endif
+#if CP_GCC_X86 && defined(__linux__) && defined(__x86_64__)
+#define CP_GCC_LINUX64 1
+#else
+#define CP_GCC_LINUX64 0
+#endif
+
+
+#line 5 "components/fast_io_bulk.hpp"
 
 #line 1 "components/fast_io_output.hpp"
 
@@ -423,10 +489,9 @@ public:
 	}
 	void write(char c) { *reserve(1) = c; ++length; }
 	void write(__uint128_t value) {
-		char digits[40];
-		char *end = digits + sizeof(digits), *begin = end;
-		do { *--begin = char('0' + value % 10); value /= 10; } while (value);
-		write(std::string_view(begin, end - begin));
+		if (value <= UINT64_MAX) return write(std::uint64_t(value));
+		write(value / 10000);
+		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
 		__uint128_t magnitude = __uint128_t(value);
@@ -539,9 +604,9 @@ void write_unsigned_records(FastOutput &output, std::size_t count, Read read) {
 }
 
 
-#line 8 "components/fast_io_bulk.hpp"
+#line 10 "components/fast_io_bulk.hpp"
 
-#if defined(__linux__) && defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+#if CP_GCC_LINUX64
 #include <immintrin.h>
 #pragma GCC push_options
 _Pragma("GCC target(\"avx2\")")
@@ -560,24 +625,41 @@ struct BulkInput {
 		return unsigned(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_max_epu8(bytes, _mm256_set1_epi8(' ')), _mm256_set1_epi8(' '))));
 	}
 
-	[[gnu::always_inline]] static __m256i two(const char *&p, __m256i &invalid) {
+	template <bool Signed = false>
+	[[gnu::always_inline]] static __m256i two(const char *&p, __m256i &invalid, unsigned *signs = nullptr) {
 		const auto bytes = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(p));
 		const unsigned sep = separators(bytes), a = std::countr_zero(sep), b = std::countr_zero(sep & (sep - 1));
-		if (a < 1 || a > 10 || b <= a + 1 || b - a - 1 > 10) [[unlikely]] {
+		unsigned n0 = 0, n1 = 0;
+		if constexpr (Signed) {
+			if (a < 1 || a > 11 || b <= a + 1 || b - a - 1 > 11) [[unlikely]] {
+				invalid = _mm256_set1_epi32(-1);
+				p += std::min(b + 1, 32u);
+				*signs = 0;
+				return _mm256_setzero_si256();
+			}
+			n0 = p[0] == '-', n1 = p[a + 1] == '-';
+			*signs = n0 | (n1 << 1);
+		}
+		if (a < n0 + 1 || a - n0 > 10 || b <= a + n1 + 1 || b - a - n1 - 1 > 10) [[unlikely]] {
 			invalid = _mm256_set1_epi32(-1);
 			p += std::min(b + 1, 32u);
 			return _mm256_setzero_si256();
 		}
-		const auto window = _mm256_inserti128_si256(bytes, _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + a + 1)), 1);
-		const auto control = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[b - a - 1].data())),
-			_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[a].data())));
+		auto window = bytes;
+		if constexpr (Signed) window = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i *>(p + a + 1 + n1)), _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + n0)));
+		else window = _mm256_inserti128_si256(bytes, _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + a + 1)), 1);
+		const auto control = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[b - a - n1 - 1].data())),
+			_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[a - n0].data())));
 		const auto digits = _mm256_shuffle_epi8(_mm256_sub_epi8(window, _mm256_set1_epi8('0')), control);
 		invalid = _mm256_or_si256(invalid, _mm256_subs_epu8(digits, _mm256_set1_epi8(9)));
 		p += b + 1;
 		return _mm256_madd_epi16(_mm256_maddubs_epi16(digits, _mm256_set1_epi16(0x010a)), _mm256_set1_epi32(0x00010064));
 	}
 
+	template <bool Signed = false>
 	static std::uint32_t one(const char *&p, bool &bad) {
+		bool negative = false;
+		if constexpr (Signed) negative = *p == '-', p += negative;
 		const auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p));
 		const auto spaces = _mm_cmpeq_epi8(_mm_max_epu8(bytes, _mm_set1_epi8(' ')), _mm_set1_epi8(' '));
 		const unsigned n = std::countr_zero(unsigned(_mm_movemask_epi8(spaces)) | 0x10000u);
@@ -593,9 +675,10 @@ struct BulkInput {
 		const auto groups = _mm_madd_epi16(_mm_maddubs_epi16(digits, _mm_set1_epi16(0x010a)), _mm_set1_epi32(0x00010064));
 		const auto halves = _mm_madd_epi16(_mm_packus_epi32(groups, groups), _mm_set1_epi32(0x00012710));
 		const std::uint64_t value = std::uint64_t(unsigned(_mm_cvtsi128_si32(halves))) * 100000000 + unsigned(_mm_extract_epi32(halves, 1));
-		bad |= value > 0xffffffffULL;
+		if constexpr (Signed) bad |= value > 2147483647ULL + negative;
+		else bad |= value > 0xffffffffULL;
 		p += n + 1;
-		return std::uint32_t(value);
+		return negative ? 0u - std::uint32_t(value) : std::uint32_t(value);
 	}
 
 	static const char *after_separator(const char *p) {
@@ -603,6 +686,7 @@ struct BulkInput {
 		return mask ? p + std::countr_zero(mask) + 1 : nullptr;
 	}
 
+	template <bool Signed = false>
 	static std::size_t lockstep(const char *(&streams)[4], const char *const (&end)[4], unsigned *const (&out)[4], __m256i &invalid) {
 		const char *p[4] = {streams[0], streams[1], streams[2], streams[3]};
 		std::size_t done = 0;
@@ -612,16 +696,27 @@ struct BulkInput {
 			const auto steps = std::min(left / 33, std::ptrdiff_t((kCapacity - done) / 2));
 			if (steps <= 0) break;
 			for (auto j = steps; j; --j, done += 2) {
-				const auto g0 = two(p[0], invalid), g1 = two(p[1], invalid), g2 = two(p[2], invalid), g3 = two(p[3], invalid);
+				unsigned signs0 = 0, signs1 = 0, signs2 = 0, signs3 = 0;
+				const auto g0 = two<Signed>(p[0], invalid, &signs0), g1 = two<Signed>(p[1], invalid, &signs1), g2 = two<Signed>(p[2], invalid, &signs2), g3 = two<Signed>(p[3], invalid, &signs3);
 				const auto k = _mm256_set1_epi32(0x00012710);
 				const auto h01 = _mm256_castsi256_ps(_mm256_madd_epi16(_mm256_packus_epi32(g0, g1), k));
 				const auto h23 = _mm256_castsi256_ps(_mm256_madd_epi16(_mm256_packus_epi32(g2, g3), k));
 				const auto high = _mm256_castps_si256(_mm256_shuffle_ps(h01, h23, 0x88));
 				const auto low = _mm256_castps_si256(_mm256_shuffle_ps(h01, h23, 0xdd));
-				const auto overflow = _mm256_or_si256(_mm256_cmpgt_epi32(high, _mm256_set1_epi32(42)),
-					_mm256_and_si256(_mm256_cmpeq_epi32(high, _mm256_set1_epi32(42)), _mm256_cmpgt_epi32(low, _mm256_set1_epi32(94967295))));
+				auto max_high = _mm256_set1_epi32(42), max_low = _mm256_set1_epi32(94967295);
+				auto signs = _mm256_setzero_si256();
+				if constexpr (Signed) {
+					signs = _mm256_setr_epi32(signs0 & 1, signs1 & 1, signs2 & 1, signs3 & 1, signs0 >> 1, signs1 >> 1, signs2 >> 1, signs3 >> 1);
+					max_high = _mm256_set1_epi32(21), max_low = _mm256_add_epi32(_mm256_set1_epi32(47483647), signs);
+				}
+				const auto overflow = _mm256_or_si256(_mm256_cmpgt_epi32(high, max_high),
+					_mm256_and_si256(_mm256_cmpeq_epi32(high, max_high), _mm256_cmpgt_epi32(low, max_low)));
 				invalid = _mm256_or_si256(invalid, overflow);
-				const auto value = _mm256_add_epi32(_mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)), low);
+				auto value = _mm256_add_epi32(_mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)), low);
+				if constexpr (Signed) {
+					const auto mask = _mm256_sub_epi32(_mm256_setzero_si256(), signs);
+					value = _mm256_sub_epi32(_mm256_xor_si256(value, mask), mask);
+				}
 				const auto q = _mm256_permutevar8x32_epi32(value, _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7));
 				const auto q01 = _mm256_castsi256_si128(q), q23 = _mm256_extracti128_si256(q, 1);
 				_mm_storel_epi64(reinterpret_cast<__m128i *>(out[0] + done), q01);
@@ -634,7 +729,7 @@ struct BulkInput {
 		return done;
 	}
 
-	template <class Emit>
+	template <bool Signed = false, class Emit>
 	static std::size_t chunk_blocks(const char *&p, const char *limit, std::size_t count, unsigned *const (&out)[4], Emit &&emit) {
 		const auto bytes = std::min({kChunk, 2 * (count - 32), std::size_t(limit - p) - 64}) & ~std::size_t(3);
 		const std::size_t stream = bytes / 4;
@@ -643,12 +738,12 @@ struct BulkInput {
 		if (!p1 || !p2 || !p3 || !last) return 0;
 		const char *s[4] = {p, p1, p2, p3}, *const end[4] = {p1, p2, p3, last};
 		auto invalid = _mm256_setzero_si256();
-		const auto done = lockstep(s, end, out, invalid);
+		const auto done = lockstep<Signed>(s, end, out, invalid);
 		bool bad = !_mm256_testz_si256(invalid, invalid);
 		std::size_t n[4];
 		for (int k = 0; k < 4; ++k) {
 			n[k] = done;
-			while (s[k] < end[k] && n[k] < kCapacity) out[k][n[k]++] = one(s[k], bad);
+			while (s[k] < end[k] && n[k] < kCapacity) out[k][n[k]++] = one<Signed>(s[k], bad);
 			bad |= s[k] != end[k];
 		}
 		const auto parsed = n[0] + n[1] + n[2] + n[3];
@@ -669,7 +764,7 @@ struct BulkInput {
 		});
 	}
 
-	template <class Emit>
+	template <bool Signed = false, class Emit>
 	static void read_blocks(FastInput &in, std::size_t count, Emit emit) {
 		std::unique_ptr<unsigned[]> scratch;
 		std::size_t done = 0;
@@ -680,7 +775,7 @@ struct BulkInput {
 			while (chunks && count - done >= 1024 && in.end - p >= 1088) {
 				if (!scratch) scratch = std::make_unique_for_overwrite<unsigned[]>(4 * kCapacity);
 				unsigned *const out[4] = {scratch.get(), scratch.get() + kCapacity, scratch.get() + 2 * kCapacity, scratch.get() + 3 * kCapacity};
-				const auto parsed = chunk_blocks(p, in.end, count - done, out, emit);
+				const auto parsed = chunk_blocks<Signed>(p, in.end, count - done, out, emit);
 				if (!parsed) {
 					chunks = false;
 					break;
@@ -689,7 +784,7 @@ struct BulkInput {
 			}
 			unsigned tail[64];
 			std::size_t used = 0;
-			while (done + 2 <= count && in.end - p >= 32) {
+			while (!Signed && done + 2 <= count && in.end - p >= 32) {
 				const char *next = p;
 				auto invalid = _mm256_setzero_si256();
 				const auto groups = two(next, invalid);
@@ -710,9 +805,9 @@ struct BulkInput {
 			if (used) emit(tail, used);
 			in.current = p;
 			if (done < count) {
-				unsigned value = 0;
+				std::conditional_t<Signed, std::int32_t, unsigned> value = 0;
 				in.read(value);
-				emit(&value, 1);
+				emit(reinterpret_cast<unsigned *>(&value), 1);
 				++done;
 			}
 		}
@@ -732,15 +827,15 @@ struct BulkInput {
 
 
 namespace fast_io_detail {
-template <class Emit, std::size_t... I>
-void emit_record(Emit &emit, const std::uint32_t *values, std::index_sequence<I...>) {
+template <class Emit, class T, std::size_t... I>
+void emit_record(Emit &emit, const T *values, std::index_sequence<I...>) {
 	emit(values[I]...);
 }
 }
 
 template <class Emit>
 void read_unsigned_blocks(FastInput &input, std::size_t count, Emit emit) {
-#if defined(__linux__) && defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+#if CP_GCC_LINUX64
 	if (__builtin_cpu_supports("avx2")) {
 		fast_io_detail::BulkInput::read_blocks(input, count, emit);
 		return;
@@ -770,6 +865,46 @@ void read_unsigned_records(FastInput &input, std::size_t count, Emit emit) {
 	std::size_t used = 0;
 	constexpr auto indices = std::make_index_sequence<Fields>();
 	read_unsigned_blocks(input, count * Fields, [&](const std::uint32_t *values, std::size_t n) {
+		std::size_t i = 0;
+		if (used) {
+			while (used < Fields && i < n) pending[used++] = values[i++];
+			if (used == Fields) {
+				fast_io_detail::emit_record(emit, pending.data(), indices);
+				used = 0;
+			}
+		}
+		for (; i < n && n - i >= Fields; i += Fields) fast_io_detail::emit_record(emit, values + i, indices);
+		while (i < n) pending[used++] = values[i++];
+	});
+}
+
+template <class Emit>
+void read_signed_blocks(FastInput &input, std::size_t count, Emit emit) {
+#if CP_GCC_LINUX64
+	if (__builtin_cpu_supports("avx2")) {
+		fast_io_detail::BulkInput::read_blocks<true>(input, count, [&](const unsigned *values, std::size_t n) {
+			emit(reinterpret_cast<const std::int32_t *>(values), n);
+		});
+		return;
+	}
+#endif
+	std::int32_t values[64];
+	while (count) {
+		const auto n = std::min<std::size_t>(count, 64);
+		for (std::size_t i = 0; i < n; ++i) input.read(values[i]);
+		emit(values, n);
+		count -= n;
+	}
+}
+
+template <std::size_t Fields, class Emit>
+void read_signed_records(FastInput &input, std::size_t count, Emit emit) {
+	static_assert(Fields > 0);
+	if (count > std::numeric_limits<std::size_t>::max() / Fields) throw std::length_error("input size");
+	std::array<std::int32_t, Fields> pending;
+	std::size_t used = 0;
+	constexpr auto indices = std::make_index_sequence<Fields>();
+	read_signed_blocks(input, count * Fields, [&](const std::int32_t *values, std::size_t n) {
 		std::size_t i = 0;
 		if (used) {
 			while (used < Fields && i < n) pending[used++] = values[i++];

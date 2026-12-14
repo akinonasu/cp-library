@@ -4,15 +4,106 @@
 
 
 
+#line 1 "components/radix_sort.hpp"
+
+
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+template <int Bits, class T, class Key>
+void stable_radix_sort(std::vector<T> &values, Key &&key) {
+	static_assert(1 <= Bits && Bits <= 16);
+	constexpr unsigned buckets = 1U << Bits, mask = buckets - 1;
+	using K = std::remove_cvref_t<decltype(key(std::declval<const T &>()))>;
+	static_assert(std::is_integral_v<K> && std::is_unsigned_v<K> && sizeof(K) <= sizeof(std::uint64_t));
+	if (values.size() < 2) return;
+	if (values.size() < 256) {
+		std::stable_sort(values.begin(), values.end(), [&](const T &a, const T &b) { return key(a) < key(b); });
+		return;
+	}
+	std::uint64_t first = key(values.front()), previous = first, varying = 0;
+	bool sorted = true;
+	for (std::size_t i = 1; i < values.size(); ++i) {
+		std::uint64_t current = key(values[i]);
+		varying |= first ^ current;
+		sorted &= previous <= current;
+		previous = current;
+	}
+	if (sorted) return;
+	std::vector<T> scratch(values.size());
+	if constexpr (Bits == 11 && sizeof(K) <= 4) {
+		if (values.size() <= UINT32_MAX && (varying & mask) && ((varying >> 11) & mask) && (varying >> 22)) {
+			std::array<std::array<std::uint32_t, buckets>, 3> counts{};
+			for (const auto &value : values) {
+				std::uint32_t k = key(value);
+				++counts[0][k & mask];
+				++counts[1][(k >> 11) & mask];
+				++counts[2][k >> 22];
+			}
+			for (int pass = 0; pass < 3; ++pass) {
+				auto &count = counts[pass];
+				std::uint32_t sum = 0;
+				for (auto &x : count) {
+					auto n = x;
+					x = sum, sum += n;
+				}
+				for (auto &&value : values) scratch[count[(std::uint32_t(key(value)) >> (11 * pass)) & mask]++] = std::move(value);
+				values.swap(scratch);
+			}
+			return;
+		}
+	}
+	using Counts = std::conditional_t<(Bits <= 11), std::array<std::size_t, buckets>, std::vector<std::size_t>>;
+	Counts count = [] {
+		if constexpr (Bits <= 11) return Counts{};
+		else return Counts(buckets);
+	}();
+	for (int shift = 0; shift < 64; shift += Bits) {
+		if (!((varying >> shift) & mask)) continue;
+		std::fill(count.begin(), count.end(), 0);
+		for (const auto &value : values) ++count[(static_cast<std::uint64_t>(key(value)) >> shift) & mask];
+		std::size_t sum = 0;
+		for (auto &x : count) {
+			auto n = x;
+			x = sum, sum += n;
+		}
+		for (auto &&value : values) scratch[count[(static_cast<std::uint64_t>(key(value)) >> shift) & mask]++] = std::move(value);
+		values.swap(scratch);
+	}
+}
+
+template <class T, class Key>
+void stable_radix_sort(std::vector<T> &values, Key key) {
+	stable_radix_sort<8>(values, std::move(key));
+}
+
+namespace radix_sort_detail {
+template <int Bits = 8, class T, class Key>
+void sort_by_key(std::vector<T> &values, Key key) {
+	using K = std::remove_cvref_t<decltype(key(std::declval<const T &>()))>;
+	if constexpr (std::is_integral_v<K> && !std::is_same_v<K, bool> && sizeof(K) <= 8 && std::is_default_constructible_v<T>) {
+		using U = std::make_unsigned_t<K>;
+		constexpr U sign = std::is_signed_v<K> ? U(1) << (sizeof(K) * 8 - 1) : U(0);
+		stable_radix_sort<Bits>(values, [&](const T &value) { return U(U(key(value)) ^ sign); });
+	} else std::sort(values.begin(), values.end(), [&](const T &a, const T &b) { return key(a) < key(b); });
+}
+}
+
+
 #line 1 "components/sequence_compare.hpp"
 
 
 
 #include <bit>
-#include <cstddef>
-#include <cstdint>
+#line 7 "components/sequence_compare.hpp"
 #include <cstring>
-#include <type_traits>
+#line 9 "components/sequence_compare.hpp"
 #if defined(__x86_64__)
 #include <immintrin.h>
 #endif
@@ -108,14 +199,11 @@ inline int suffix(const T *first_end, const T *second_end, int limit) {
 
 
 
-#include <algorithm>
-#include <array>
 #line 8 "components/suffix_array.hpp"
 #include <cassert>
 #include <limits>
 #include <numeric>
 #include <string_view>
-#include <vector>
 #line 14 "components/suffix_array.hpp"
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 #include <immintrin.h>
@@ -317,13 +405,17 @@ std::vector<int> induced_sort(const Sequence &s, int upper) {
 	return sa;
 }
 
-inline std::vector<int> bytes(std::string_view s) {
+template <bool Signed, class Sequence>
+std::vector<int> byte_sequence(const Sequence &s) {
 	assert(s.size() <= std::size_t(std::numeric_limits<int>::max()));
 	if (s.empty()) return {};
 	std::array<int, 256> codes{};
 	for (unsigned char c : s) codes[c] = 1;
 	int alphabet = 0;
-	for (int &code : codes) if (code) code = ++alphabet;
+	for (int i = 0; i < 256; ++i) {
+		int &code = codes[i ^ (Signed ? 128 : 0)];
+		if (code) code = ++alphabet;
+	}
 	int n = static_cast<int>(s.size());
 	if (alphabet == 1) {
 		std::vector<int> sa(n);
@@ -339,6 +431,8 @@ inline std::vector<int> bytes(std::string_view s) {
 	};
 	return alphabet < 256 ? build.template operator()<unsigned char>() : build.template operator()<std::uint16_t>();
 }
+
+inline std::vector<int> bytes(std::string_view s) { return byte_sequence<false>(s); }
 }
 
 #if defined(__GNUC__) && !defined(__clang__)
@@ -469,9 +563,9 @@ inline std::optional<Match> search(std::string_view first, std::string_view seco
 #endif
 
 
-#line 11 "string/longest_common_substring.hpp"
+#line 12 "string/longest_common_substring.hpp"
 #include <span>
-#line 15 "string/longest_common_substring.hpp"
+#line 16 "string/longest_common_substring.hpp"
 
 struct LongestCommonSubstringResult {
 	int s_pos = 0, t_pos = 0, length = 0;
@@ -530,7 +624,7 @@ LongestCommonSubstringResult longest_common_substring(std::span<S, FirstExtent> 
 	std::vector<int> order(n + m), joined(n + m + 1);
 	std::iota(order.begin(), order.end(), 0);
 	auto symbol = [&](int p) -> Symbol { return p < n ? s[p] : t[p - n]; };
-	std::sort(order.begin(), order.end(), [&](int p, int q) { return symbol(p) < symbol(q); });
+	radix_sort_detail::sort_by_key<11>(order, symbol);
 	int code = 1;
 	for (int i = 0; i < n + m; ++i) {
 		if (i && symbol(order[i - 1]) != symbol(order[i])) ++code;
@@ -755,10 +849,9 @@ public:
 	}
 	void write(char c) { *reserve(1) = c; ++length; }
 	void write(__uint128_t value) {
-		char digits[40];
-		char *end = digits + sizeof(digits), *begin = end;
-		do { *--begin = char('0' + value % 10); value /= 10; } while (value);
-		write(std::string_view(begin, end - begin));
+		if (value <= UINT64_MAX) return write(std::uint64_t(value));
+		write(value / 10000);
+		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
 		__uint128_t magnitude = __uint128_t(value);

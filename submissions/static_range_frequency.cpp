@@ -425,6 +425,20 @@ class FenwickSum {
 		return result;
 	}
 	T prod(int l, int r) const { return prod_as<T>(l, r); }
+	int lower_bound(T target) const
+		requires requires(const T &a, const T &b) { bool(a < b); bool(a <= b); }
+	{
+		if (target <= T{}) return 0;
+		unsigned p = 0;
+		for (unsigned step = std::bit_floor(unsigned(data.size())); step; step >>= 1) {
+			unsigned next = p + step;
+			if (next <= data.size() && data[next - 1] < target) {
+				target -= data[next - 1];
+				p = next;
+			}
+		}
+		return int(p);
+	}
 };
 
 
@@ -789,10 +803,9 @@ public:
 	}
 	void write(char c) { *reserve(1) = c; ++length; }
 	void write(__uint128_t value) {
-		char digits[40];
-		char *end = digits + sizeof(digits), *begin = end;
-		do { *--begin = char('0' + value % 10); value /= 10; } while (value);
-		write(std::string_view(begin, end - begin));
+		if (value <= UINT64_MAX) return write(std::uint64_t(value));
+		write(value / 10000);
+		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
 		__uint128_t magnitude = __uint128_t(value);

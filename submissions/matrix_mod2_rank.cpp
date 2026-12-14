@@ -287,6 +287,42 @@ inline std::vector<Word> multiply(const std::vector<Word>& a, const std::vector<
 }
 
 
+#line 1 "components/matrix_series.hpp"
+
+
+
+#line 6 "components/matrix_series.hpp"
+
+namespace matrix_detail {
+template <class M>
+M binary_sum(const M &a, std::uint64_t k) {
+	if (!k) return M(a.rows());
+	M sum = M::identity(a.rows());
+	if (k == 1) return sum;
+	sum += a;
+	if (k == 2) return sum;
+	M power = a * a;
+	auto bit = std::bit_floor(k) >> 1;
+	if (k & bit) {
+		sum += power;
+		if (bit == 1) return sum;
+		power *= a;
+	}
+	for (bit >>= 1; bit > 1; bit >>= 1) {
+		sum += power * sum;
+		power *= power;
+		if (k & bit) {
+			sum += power;
+			power *= a;
+		}
+	}
+	if (k & 1) sum += power * (sum + power);
+	else sum += power * sum;
+	return sum;
+}
+}
+
+
 #line 1 "data_structure/dynamic_bitset.hpp"
 
 
@@ -821,10 +857,10 @@ class [[nodiscard, gnu::warn_unused]] DynamicBitset {
 };
 
 
-#line 6 "math/matrix_mod2.hpp"
+#line 8 "math/matrix_mod2.hpp"
 #include <cstring>
 #include <initializer_list>
-#line 9 "math/matrix_mod2.hpp"
+#line 11 "math/matrix_mod2.hpp"
 
 struct LinearSolutionMod2 {
 	DynamicBitset particular;
@@ -1084,15 +1120,17 @@ class MatrixMod2 {
 	DynamicBitset operator*(const Range& values) const { return *this * DynamicBitset(values); }
 	MatrixMod2 pow(std::uint64_t exponent) const {
 		assert(h_ == w_);
-		MatrixMod2 result = identity(h_);
-		if (!exponent) return result;
-		MatrixMod2 base = *this;
-		while (exponent) {
-			if (exponent & 1) result *= base;
-			exponent >>= 1;
-			if (exponent) base *= base;
+		if (!exponent) return identity(h_);
+		MatrixMod2 result = *this;
+		for (auto bit = std::bit_floor(exponent) >> 1; bit; bit >>= 1) {
+			result *= result;
+			if (exponent & bit) result *= *this;
 		}
 		return result;
+	}
+	MatrixMod2 pow_sum(std::uint64_t k) const {
+		assert(h_ == w_);
+		return matrix_detail::binary_sum(*this, k);
 	}
 	bool trace() const {
 		assert(h_ == w_);
@@ -1339,10 +1377,9 @@ public:
 	}
 	void write(char c) { *reserve(1) = c; ++length; }
 	void write(__uint128_t value) {
-		char digits[40];
-		char *end = digits + sizeof(digits), *begin = end;
-		do { *--begin = char('0' + value % 10); value /= 10; } while (value);
-		write(std::string_view(begin, end - begin));
+		if (value <= UINT64_MAX) return write(std::uint64_t(value));
+		write(value / 10000);
+		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
 		__uint128_t magnitude = __uint128_t(value);

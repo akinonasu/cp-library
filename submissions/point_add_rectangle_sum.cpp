@@ -330,6 +330,20 @@ class FenwickSum {
 		return result;
 	}
 	T prod(int l, int r) const { return prod_as<T>(l, r); }
+	int lower_bound(T target) const
+		requires requires(const T &a, const T &b) { bool(a < b); bool(a <= b); }
+	{
+		if (target <= T{}) return 0;
+		unsigned p = 0;
+		for (unsigned step = std::bit_floor(unsigned(data.size())); step; step >>= 1) {
+			unsigned next = p + step;
+			if (next <= data.size() && data[next - 1] < target) {
+				target -= data[next - 1];
+				p = next;
+			}
+		}
+		return int(p);
+	}
 };
 
 
@@ -355,10 +369,27 @@ class WeightedWaveletMatrix {
 	std::vector<QuadBitVector> bits;
 	std::vector<std::array<int, 4>> middle;
 	std::vector<FenwickSum<Count>> counts;
+	FenwickSum<Count> last_bucket_counts;
 	std::vector<FenwickSum<Sum>> sums;
 	bool sum_ready = false;
-	int levels = 0;
+	int levels = 0, ordered = 0;
 	void check([[maybe_unused]] int l, [[maybe_unused]] int r) const { assert(0 <= l && l <= r && r <= size()); }
+	[[gnu::noinline]] int order() const {
+		return std::is_sorted(index.original.begin(), index.original.end()) ? 1
+			: std::is_sorted(index.original.rbegin(), index.original.rend()) ? -1 : 0;
+	}
+	std::pair<int, int> ordered_interval(int l, int r, std::uint32_t low, std::uint32_t high) const {
+		auto position = [&](std::uint32_t x) {
+			if (index.values.size() == std::size_t(size())) return ordered > 0 ? int(x) : size() - int(x);
+			if (!x) return ordered > 0 ? 0 : size();
+			if (x == index.values.size()) return ordered > 0 ? size() : 0;
+			if (ordered > 0) return int(std::lower_bound(index.original.begin(), index.original.end(), x) - index.original.begin());
+			return size() - int(std::lower_bound(index.original.rbegin(), index.original.rend(), x) - index.original.rbegin());
+		};
+		int first = position(low), last = position(high);
+		if (ordered < 0) std::swap(first, last);
+		return {std::clamp(first, l, r), std::clamp(last, l, r)};
+	}
 	template <bool WithSum>
 	Node row(int d, int l, int r) const {
 		if constexpr (WithSum) return {counts[d].prod(l, r), sums[d].prod(l, r)};
@@ -424,6 +455,10 @@ class WeightedWaveletMatrix {
 		if (!x || l == r) return {};
 		if constexpr (WithSum) assert(sum_ready);
 		if (x >= index.values.size()) return row<WithSum>(0, l, r);
+		if (ordered) [[unlikely]] {
+			auto [a, b] = ordered_interval(l, r, 0, x);
+			return row<WithSum>(0, a, b);
+		}
 		Node answer{};
 		for (int d = first; d < levels && l < r; ++d) {
 			int digit = (x >> (2 * (levels - 1 - d))) & 3, high = digit >> 1, low = digit & 1;
@@ -440,6 +475,11 @@ class WeightedWaveletMatrix {
 	template <bool WithSum = false>
 	Node between(int l, int r, std::uint32_t low, std::uint32_t high) const {
 		if (low == high || l == r) return {};
+		if constexpr (WithSum) assert(sum_ready);
+		if (ordered) [[unlikely]] {
+			auto [a, b] = ordered_interval(l, r, low, high);
+			return row<WithSum>(0, a, b);
+		}
 		if (!low || high == index.values.size()) return less_than<WithSum>(l, r, high) - less_than<WithSum>(l, r, low);
 		int common = levels - (std::bit_width(low ^ high) + 1) / 2;
 		for (int d = 0; d < common; ++d) {
@@ -455,6 +495,13 @@ class WeightedWaveletMatrix {
 		assert(0 <= k && k <= total.count);
 		if (!k) return 0;
 		if (k == total.count) return total.sum;
+		if (ordered) [[unlikely]] {
+			bool forward = Largest ? ordered < 0 : ordered > 0;
+			Count before = counts[0].prefix(l);
+			int p = counts[0].lower_bound(forward ? before + k : before + (total.count - k) + 1);
+			auto rest = forward ? row<true>(0, l, p) : row<true>(0, p + 1, r);
+			return rest.sum + Sum(access(p)) * (k - rest.count);
+		}
 		Sum answer = 0;
 		auto [x, leaf] = walk<true>(l, r, total, [&](Node zero, Node all) {
 			Node preferred = Largest ? all - zero : zero;
@@ -477,6 +524,14 @@ class WeightedWaveletMatrix {
 		if constexpr (Lower) {
 			if (total.sum < target) return -1;
 		} else if (total.sum <= target) return total.count;
+		if (ordered) [[unlikely]] {
+			bool forward = Largest ? ordered < 0 : ordered > 0;
+			Sum boundary = forward ? sums[0].prefix(l) + target + !Lower : sums[0].prefix(r) - target + Lower;
+			int p = sums[0].lower_bound(boundary);
+			auto rest = forward ? row<true>(0, l, p) : row<true>(0, p + 1, r);
+			Sum remaining = target - rest.sum, value = Sum(access(p));
+			return rest.count + Count(remaining / value) + (Lower && remaining % value != 0);
+		}
 		Count answer = 0;
 		auto [x, leaf] = walk<true>(l, r, total, [&](Node zero, Node all) {
 			Node preferred = Largest ? all - zero : zero;
@@ -500,7 +555,8 @@ class WeightedWaveletMatrix {
 		assert(a.size() == w.size() && a.size() <= std::size_t(std::numeric_limits<int>::max()));
 		index.build(a);
 		weights = w;
-		levels = index.values.size() <= 1 ? 0 : (std::bit_width(unsigned(index.values.size() - 1)) + 1) / 2;
+		ordered = order();
+		levels = ordered || index.values.size() <= 1 ? 0 : (std::bit_width(unsigned(index.values.size() - 1)) + 1) / 2;
 		bits.clear();
 		bits.reserve(levels);
 		middle.resize(levels);
@@ -537,6 +593,10 @@ class WeightedWaveletMatrix {
 			for (int j = 0; j < 3; ++j) counts[3 * d + 1 + j].build(zero[j]);
 			current.swap(next), root.swap(next_weights);
 		}
+		if (levels) {
+			next_weights.assign(root.begin() + middle.back()[3], root.end());
+			last_bucket_counts.build(next_weights);
+		} else last_bucket_counts = {};
 		if constexpr (supports_sum) {
 			if (with_sum) prepare_sum();
 		} else assert(!with_sum);
@@ -569,6 +629,7 @@ class WeightedWaveletMatrix {
 			if (!(digit & 1)) add(3 * d + 2 + (digit >> 1), rank, change);
 			p = middle[d][digit] + rank;
 		}
+		if (levels && (x & 3) == 3) last_bucket_counts.add(p - middle.back()[3], delta);
 	}
 	void set_weight(int p, Count value) { assert(value >= 0); add_weight(p, value - weight(p)); }
 	void move_weight(int from, int to, Count amount) {
@@ -598,13 +659,40 @@ class WeightedWaveletMatrix {
 			}
 			from = middle[d][a] + p, to = middle[d][b] + q;
 		}
+		if (levels) {
+			bool from_last = (x & 3) == 3, to_last = (y & 3) == 3;
+			int offset = middle.back()[3];
+			if (from_last && to_last) last_bucket_counts.add_pair(from - offset, minus.count, to - offset, plus.count);
+			else if (from_last) last_bucket_counts.add(from - offset, minus.count);
+			else if (to_last) last_bucket_counts.add(to - offset, plus.count);
+		}
 	}
 	Count count(int l, int r) const { check(l, r); return counts[0].prod(l, r); }
 	Count count(int l, int r, const T &x) const {
 		check(l, r);
+		if (l == r) return 0;
 		auto c = index.code(x);
 		if (c == index.values.size() || !wavelet_detail::equivalent(index.values[c], x)) return 0;
-		return between(l, r, c, c + 1).count;
+		if (ordered) [[unlikely]] {
+			auto [a, b] = ordered_interval(l, r, c, c + 1);
+			return counts[0].prod(a, b);
+		}
+		const int last = levels - 1;
+		for (int d = 0; d < last && l < r; ++d) {
+			int digit = (c >> (2 * (last - d))) & 3;
+			l = middle[d][digit] + bits[d].rank(l, digit);
+			r = middle[d][digit] + bits[d].rank(r, digit);
+		}
+		if (l == r) return 0;
+		int digit = c & 3;
+		const auto &last_bits = bits[last];
+		int base = 3 * last + 1;
+		if (digit == 1)
+			return counts[base].prod(last_bits.below(l, 2), last_bits.below(r, 2)) -
+				counts[base + 1].prod(last_bits.rank(l, 0), last_bits.rank(r, 0));
+		int a = last_bits.rank(l, digit), b = last_bits.rank(r, digit);
+		if (digit == 3) return last_bucket_counts.prod(a, b);
+		return counts[base + 1 + (digit >> 1)].prod(a, b);
 	}
 	Count rank(const T &x, int r) const { return count(0, r, x); }
 	Count range_freq(int l, int r, const T &upper) const { check(l, r); return less_than(l, r, index.code(upper)).count; }
@@ -622,6 +710,10 @@ class WeightedWaveletMatrix {
 		check(l, r);
 		Node total{counts[0].prod(l, r), Sum(0)};
 		assert(0 <= k && k < total.count);
+		if (ordered) [[unlikely]] {
+			Count before = counts[0].prefix(l);
+			return access(counts[0].lower_bound(ordered > 0 ? before + k + 1 : before + (total.count - k)));
+		}
 		auto [x, leaf] = walk<false, false>(l, r, total, [&](Node zero, Node) {
 			bool one = k >= zero.count;
 			if (one) k -= zero.count;
@@ -835,10 +927,9 @@ public:
 	}
 	void write(char c) { *reserve(1) = c; ++length; }
 	void write(__uint128_t value) {
-		char digits[40];
-		char *end = digits + sizeof(digits), *begin = end;
-		do { *--begin = char('0' + value % 10); value /= 10; } while (value);
-		write(std::string_view(begin, end - begin));
+		if (value <= UINT64_MAX) return write(std::uint64_t(value));
+		write(value / 10000);
+		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
 		__uint128_t magnitude = __uint128_t(value);

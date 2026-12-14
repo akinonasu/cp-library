@@ -8,20 +8,110 @@
 
 
 
-#line 1 "components/suffix_array.hpp"
+#line 1 "components/radix_sort.hpp"
 
 
 
 #include <algorithm>
 #include <array>
-#include <bit>
+#include <cstddef>
 #include <cstdint>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+template <int Bits, class T, class Key>
+void stable_radix_sort(std::vector<T> &values, Key &&key) {
+	static_assert(1 <= Bits && Bits <= 16);
+	constexpr unsigned buckets = 1U << Bits, mask = buckets - 1;
+	using K = std::remove_cvref_t<decltype(key(std::declval<const T &>()))>;
+	static_assert(std::is_integral_v<K> && std::is_unsigned_v<K> && sizeof(K) <= sizeof(std::uint64_t));
+	if (values.size() < 2) return;
+	if (values.size() < 256) {
+		std::stable_sort(values.begin(), values.end(), [&](const T &a, const T &b) { return key(a) < key(b); });
+		return;
+	}
+	std::uint64_t first = key(values.front()), previous = first, varying = 0;
+	bool sorted = true;
+	for (std::size_t i = 1; i < values.size(); ++i) {
+		std::uint64_t current = key(values[i]);
+		varying |= first ^ current;
+		sorted &= previous <= current;
+		previous = current;
+	}
+	if (sorted) return;
+	std::vector<T> scratch(values.size());
+	if constexpr (Bits == 11 && sizeof(K) <= 4) {
+		if (values.size() <= UINT32_MAX && (varying & mask) && ((varying >> 11) & mask) && (varying >> 22)) {
+			std::array<std::array<std::uint32_t, buckets>, 3> counts{};
+			for (const auto &value : values) {
+				std::uint32_t k = key(value);
+				++counts[0][k & mask];
+				++counts[1][(k >> 11) & mask];
+				++counts[2][k >> 22];
+			}
+			for (int pass = 0; pass < 3; ++pass) {
+				auto &count = counts[pass];
+				std::uint32_t sum = 0;
+				for (auto &x : count) {
+					auto n = x;
+					x = sum, sum += n;
+				}
+				for (auto &&value : values) scratch[count[(std::uint32_t(key(value)) >> (11 * pass)) & mask]++] = std::move(value);
+				values.swap(scratch);
+			}
+			return;
+		}
+	}
+	using Counts = std::conditional_t<(Bits <= 11), std::array<std::size_t, buckets>, std::vector<std::size_t>>;
+	Counts count = [] {
+		if constexpr (Bits <= 11) return Counts{};
+		else return Counts(buckets);
+	}();
+	for (int shift = 0; shift < 64; shift += Bits) {
+		if (!((varying >> shift) & mask)) continue;
+		std::fill(count.begin(), count.end(), 0);
+		for (const auto &value : values) ++count[(static_cast<std::uint64_t>(key(value)) >> shift) & mask];
+		std::size_t sum = 0;
+		for (auto &x : count) {
+			auto n = x;
+			x = sum, sum += n;
+		}
+		for (auto &&value : values) scratch[count[(static_cast<std::uint64_t>(key(value)) >> shift) & mask]++] = std::move(value);
+		values.swap(scratch);
+	}
+}
+
+template <class T, class Key>
+void stable_radix_sort(std::vector<T> &values, Key key) {
+	stable_radix_sort<8>(values, std::move(key));
+}
+
+namespace radix_sort_detail {
+template <int Bits = 8, class T, class Key>
+void sort_by_key(std::vector<T> &values, Key key) {
+	using K = std::remove_cvref_t<decltype(key(std::declval<const T &>()))>;
+	if constexpr (std::is_integral_v<K> && !std::is_same_v<K, bool> && sizeof(K) <= 8 && std::is_default_constructible_v<T>) {
+		using U = std::make_unsigned_t<K>;
+		constexpr U sign = std::is_signed_v<K> ? U(1) << (sizeof(K) * 8 - 1) : U(0);
+		stable_radix_sort<Bits>(values, [&](const T &value) { return U(U(key(value)) ^ sign); });
+	} else std::sort(values.begin(), values.end(), [&](const T &a, const T &b) { return key(a) < key(b); });
+}
+}
+
+
+#line 1 "components/suffix_array.hpp"
+
+
+
+#line 6 "components/suffix_array.hpp"
+#include <bit>
+#line 8 "components/suffix_array.hpp"
 #include <cassert>
 #include <limits>
 #include <numeric>
 #include <string_view>
-#include <vector>
-#include <type_traits>
+#line 14 "components/suffix_array.hpp"
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 #include <immintrin.h>
 #endif
@@ -222,13 +312,17 @@ std::vector<int> induced_sort(const Sequence &s, int upper) {
 	return sa;
 }
 
-inline std::vector<int> bytes(std::string_view s) {
+template <bool Signed, class Sequence>
+std::vector<int> byte_sequence(const Sequence &s) {
 	assert(s.size() <= std::size_t(std::numeric_limits<int>::max()));
 	if (s.empty()) return {};
 	std::array<int, 256> codes{};
 	for (unsigned char c : s) codes[c] = 1;
 	int alphabet = 0;
-	for (int &code : codes) if (code) code = ++alphabet;
+	for (int i = 0; i < 256; ++i) {
+		int &code = codes[i ^ (Signed ? 128 : 0)];
+		if (code) code = ++alphabet;
+	}
 	int n = static_cast<int>(s.size());
 	if (alphabet == 1) {
 		std::vector<int> sa(n);
@@ -244,6 +338,8 @@ inline std::vector<int> bytes(std::string_view s) {
 	};
 	return alphabet < 256 ? build.template operator()<unsigned char>() : build.template operator()<std::uint16_t>();
 }
+
+inline std::vector<int> bytes(std::string_view s) { return byte_sequence<false>(s); }
 }
 
 #if defined(__GNUC__) && !defined(__clang__)
@@ -251,9 +347,9 @@ inline std::vector<int> bytes(std::string_view s) {
 #endif
 
 
-#line 5 "string/suffix_array.hpp"
+#line 6 "string/suffix_array.hpp"
 #include <span>
-#line 7 "string/suffix_array.hpp"
+#line 8 "string/suffix_array.hpp"
 
 inline std::vector<int> suffix_array(std::string_view s) { return suffix_array_detail::bytes(s); }
 
@@ -261,9 +357,13 @@ namespace suffix_array_detail {
 template <class Sequence>
 std::vector<int> ordered(const Sequence &s) {
 	assert(s.size() <= std::size_t(std::numeric_limits<int>::max()));
+	using T = typename Sequence::value_type;
+	if constexpr (std::is_integral_v<T> && sizeof(T) == 1) {
+		if (s.size() > 256) return byte_sequence<std::is_signed_v<T>>(s);
+	}
 	std::vector<int> order(s.size()), ranks(s.size());
 	std::iota(order.begin(), order.end(), 0);
-	std::sort(order.begin(), order.end(), [&](int a, int b) { return s[a] < s[b]; });
+	radix_sort_detail::sort_by_key<11>(order, [&](int i) -> decltype(auto) { return s[i]; });
 	int rank = 0;
 	for (std::size_t i = 0; i < order.size(); ++i) {
 		if (i && s[order[i - 1]] < s[order[i]]) ++rank;
@@ -280,19 +380,16 @@ std::vector<int> suffix_array(const std::vector<T, Allocator> &s) { return suffi
 template <class T, std::size_t Extent>
 std::vector<int> suffix_array(std::span<T, Extent> s) { return suffix_array_detail::ordered(s); }
 
-inline std::vector<int> suffix_array(const std::vector<int> &s, int upper) {
-	assert(upper >= 0 && s.size() <= std::size_t(std::numeric_limits<int>::max()));
-	for ([[maybe_unused]] int x : s) assert(0 <= x && x <= upper);
-	if (upper > std::numeric_limits<int>::max() - 2) return suffix_array(s);
-	return suffix_array_detail::induced_sort(s, upper);
-}
-
 template <class T, std::size_t Extent> requires std::is_same_v<std::remove_const_t<T>, int>
 std::vector<int> suffix_array(std::span<T, Extent> s, int upper) {
 	assert(upper >= 0 && s.size() <= std::size_t(std::numeric_limits<int>::max()));
 	for ([[maybe_unused]] int x : s) assert(0 <= x && x <= upper);
-	if (upper > std::numeric_limits<int>::max() - 2) return suffix_array(s);
+	if (upper > std::numeric_limits<int>::max() - 2 || std::size_t(upper) > s.size()) return suffix_array(s);
 	return suffix_array_detail::induced_sort(s, upper);
+}
+
+inline std::vector<int> suffix_array(const std::vector<int> &s, int upper) {
+	return suffix_array(std::span<const int>(s), upper);
 }
 
 template <class Allocator>
@@ -305,8 +402,6 @@ std::vector<int> suffix_array(const std::vector<int, Allocator> &s, int upper) {
 
 
 
-#line 5 "components/sequence_compare.hpp"
-#include <cstddef>
 #line 7 "components/sequence_compare.hpp"
 #include <cstring>
 #line 9 "components/sequence_compare.hpp"
@@ -450,8 +545,6 @@ struct DefaultInitAllocator : std::allocator<T> {
 
 
 
-#line 12 "data_structure/sparse_table.hpp"
-#include <utility>
 #line 14 "data_structure/sparse_table.hpp"
 
 template <class S, auto op, auto e = nullptr>
@@ -539,12 +632,17 @@ template <class T = int, bool FastBoundaries = false> class StaticRangeMin {
 	std::vector<T> values_;
 	std::vector<std::uint32_t, DefaultInitAllocator<std::uint32_t>> masks_;
 	SparseTable<T, minimum> blocks_;
-	struct Boundaries { std::vector<T> prefix, suffix; };
+	int block_shift_ = 0;
+	static constexpr bool fast = FastBoundaries && std::is_integral_v<T> && !std::is_same_v<T, bool>;
+	struct Boundaries {
+		using Buffer = std::conditional_t<fast, std::vector<T, DefaultInitAllocator<T>>, std::vector<T>>;
+		Buffer prefix, suffix;
+	};
 	struct Empty {};
 	[[no_unique_address]] std::conditional_t<FastBoundaries, Boundaries, Empty> boundaries_;
-	T within(int l, int r) const {
-		auto mask = masks_[r - 1] & (~std::uint32_t(0) << (l & 31));
-		return values_[(l & ~31) + std::countr_zero(mask)];
+	T within(int first, int l, int r) const {
+		auto mask = masks_[r - 1] & (~std::uint32_t(0) << (l - first));
+		return values_[first + std::countr_zero(mask)];
 	}
 
   public:
@@ -554,31 +652,39 @@ template <class T = int, bool FastBoundaries = false> class StaticRangeMin {
 		assert(values.size() <= std::size_t(std::numeric_limits<int>::max()));
 		values_ = std::move(values);
 		int n = size();
+		const int width = int(std::bit_ceil(unsigned(std::bit_width(unsigned(n)))));
+		block_shift_ = std::countr_zero(unsigned(width));
 		masks_.resize(n);
+		if constexpr (fast) {
+			boundaries_.prefix.resize(n);
+			boundaries_.suffix.resize(n);
+		} else if constexpr (FastBoundaries) {
+			boundaries_.prefix = values_;
+			boundaries_.suffix = values_;
+		}
 		for (int first = 0; first < n;) {
-			int last = first + std::min(32, n - first);
+			int last = first + std::min(width, n - first);
 			std::uint32_t mask = 0;
 			for (int i = first; i < last; ++i) {
 				while (mask && !(values_[first + std::bit_width(mask) - 1] < values_[i]))
 					mask &= ~(std::uint32_t(1) << (std::bit_width(mask) - 1));
 				mask |= std::uint32_t(1) << (i - first);
 				masks_[i] = mask;
+				if constexpr (fast)
+					boundaries_.prefix[i] = values_[first + std::countr_zero(mask)];
+			}
+			if constexpr (FastBoundaries) {
+				if constexpr (fast) boundaries_.suffix[last - 1] = values_[last - 1];
+				else for (int i = first + 1; i < last; ++i) boundaries_.prefix[i] = minimum(boundaries_.prefix[i - 1], values_[i]);
+				for (int i = last - 1; i > first; --i) boundaries_.suffix[i - 1] = minimum(values_[i - 1], boundaries_.suffix[i]);
 			}
 			first = last;
 		}
-		if constexpr (FastBoundaries) {
-			boundaries_.prefix = values_, boundaries_.suffix = values_;
-			for (int first = 0; first < n;) {
-				int last = first + std::min(32, n - first);
-				for (int i = first + 1; i < last; ++i) boundaries_.prefix[i] = minimum(boundaries_.prefix[i - 1], values_[i]);
-				for (int i = last - 1; i > first; --i) boundaries_.suffix[i - 1] = minimum(values_[i - 1], boundaries_.suffix[i]);
-				first = last;
-			}
-		}
-		blocks_.build(n ? (n - 1) / 32 + 1 : 0, [&](int i) {
-			int last = i * 32 + std::min(32, n - i * 32);
+		blocks_.build(n ? ((n - 1) >> block_shift_) + 1 : 0, [&](int i) {
+			int first = i << block_shift_;
+			int last = first + std::min(width, n - first);
 			if constexpr (FastBoundaries) return T(boundaries_.prefix[last - 1]);
-			else return within(i * 32, last);
+			else return within(first, first, last);
 		});
 	}
 	int size() const { return static_cast<int>(values_.size()); }
@@ -589,11 +695,14 @@ template <class T = int, bool FastBoundaries = false> class StaticRangeMin {
 	}
 	T prod(int l, int r) const {
 		assert(0 <= l && l < r && r <= size());
-		int a = l / 32, b = (r - 1) / 32;
-		if (a == b) return within(l, r);
+		int a = l >> block_shift_, b = (r - 1) >> block_shift_;
+		if (a == b) return within(a << block_shift_, l, r);
 		T value = [&] {
 			if constexpr (FastBoundaries) return minimum(boundaries_.suffix[l], boundaries_.prefix[r - 1]);
-			else return minimum(within(l, (a + 1) * 32), within(b * 32, r));
+			else {
+				int right = b << block_shift_;
+				return minimum(within(a << block_shift_, l, (a + 1) << block_shift_), within(right, right, r));
+			}
 		}();
 		if (a + 1 < b) value = minimum(value, blocks_.prod_unchecked(a + 1, b));
 		return value;
@@ -605,13 +714,35 @@ template <class T = int, bool FastBoundaries = false> class StaticRangeMin {
 			for (auto [l, r] : ranges) result.emplace_back(prod(l, r));
 		} else {
 			std::array<int, 32> left, right;
+			const int shift = block_shift_, offset_mask = (1 << shift) - 1;
 			for (std::size_t first = 0; first < ranges.size(); first += 32) {
 				int count = int(std::min<std::size_t>(32, ranges.size() - first));
+				auto [sample_l, sample_r] = ranges[first];
+				assert(0 <= sample_l && sample_l < sample_r && sample_r <= size());
+				bool wide = std::is_integral_v<T> && sample_r - sample_l >= 256;
+				if (wide) {
+					int a = sample_l >> shift, b = (sample_r - 1) >> shift;
+					T middle = blocks_.prod_unchecked(a + 1, b);
+					wide = !(blocks_[a] < middle) && !(blocks_[b] < middle);
+				}
+				for (int i = 1; i < count && wide; ++i) wide = ranges[first + i].second - ranges[first + i].first >= 256;
+				if (wide) {
+					for (int i = 0; i < count; ++i) {
+						auto [l, r] = ranges[first + i];
+						assert(0 <= l && l < r && r <= size());
+						int a = l >> shift, b = (r - 1) >> shift;
+						T value = blocks_.prod_unchecked(a + 1, b);
+						if (blocks_[a] < value) value = minimum(value, within(a << shift, l, (a + 1) << shift));
+						if (blocks_[b] < value) value = minimum(value, within(b << shift, b << shift, r));
+						result.emplace_back(std::move(value));
+					}
+					continue;
+				}
 				for (int i = 0; i < count; ++i) {
 					auto [l, r] = ranges[first + i];
 					assert(0 <= l && l < r && r <= size());
-					int a = l & ~31, b = (r - 1) & ~31;
-					auto mask = masks_[a == b ? r - 1 : a + 31] & (~std::uint32_t(0) << (l & 31));
+					int a = l & ~offset_mask, b = (r - 1) & ~offset_mask;
+					auto mask = masks_[a == b ? r - 1 : a + offset_mask] & (~std::uint32_t(0) << (l - a));
 					left[i] = a + std::countr_zero(mask);
 					right[i] = a == b ? left[i] : b + std::countr_zero(masks_[r - 1]);
 #if defined(__GNUC__) || defined(__clang__)
@@ -624,7 +755,7 @@ template <class T = int, bool FastBoundaries = false> class StaticRangeMin {
 				for (int i = 0; i < count; ++i) {
 					auto [l, r] = ranges[first + i];
 					T value = minimum(values_[left[i]], values_[right[i]]);
-					int a = l / 32 + 1, b = (r - 1) / 32;
+					int a = (l >> shift) + 1, b = (r - 1) >> shift;
 					if (a < b) value = minimum(value, blocks_.prod_unchecked(a, b));
 					result.emplace_back(std::move(value));
 				}
@@ -665,7 +796,7 @@ class BasicSuffixTree {
 	mutable std::array<int, bytes ? 256 : 0> root_children_{};
 	mutable bool lcp_ready_ = false, tree_ready_ = false;
 	mutable std::uint64_t distinct_ = 0;
-	mutable std::optional<StaticRangeMin<std::pair<int, int>>> index_;
+	mutable std::optional<StaticRangeMin<std::uint64_t>> index_;
 	void check([[maybe_unused]] int v) const { prepare_tree(); assert(0 <= v && v < static_cast<int>(nodes_.size())); }
 	int range_end(int v) const { int r = nodes_[v].right; return r < 0 ? nodes_[-r - 1].right : r; }
 	void prepare_lcp() const {
@@ -740,8 +871,8 @@ class BasicSuffixTree {
 	void prepare_index() const {
 		prepare_tree();
 		if (index_) return;
-		std::vector<std::pair<int, int>> values(size());
-		for (int i = 0; i < size(); ++i) values[i] = {lcp_[i], branches_[i]};
+		std::vector<std::uint64_t> values(size());
+		for (int i = 0; i < size(); ++i) values[i] = (std::uint64_t(lcp_[i]) << 32) | std::uint32_t(branches_[i]);
 		index_.emplace(std::move(values));
 	}
 	int child(int v, Key c) const {
@@ -892,7 +1023,7 @@ class BasicSuffixTree {
 		int a = rank_[p], b = rank_[q];
 		if (a > b) std::swap(a, b);
 		prepare_index();
-		return index_->prod(a, b).first;
+		return static_cast<int>(index_->prod(a, b) >> 32);
 	}
 	int lca(int u, int v) const {
 		check(u); check(v);
@@ -902,7 +1033,7 @@ class BasicSuffixTree {
 		int a = nodes_[u].left, b = nodes_[v].left;
 		if (a > b) std::swap(a, b);
 		prepare_index();
-		return index_->prod(a, b).second;
+		return static_cast<int>(index_->prod(a, b) & 0xffffffffu);
 	}
 	int suffix_link(int v) const {
 		check(v);
@@ -1101,10 +1232,9 @@ public:
 	}
 	void write(char c) { *reserve(1) = c; ++length; }
 	void write(__uint128_t value) {
-		char digits[40];
-		char *end = digits + sizeof(digits), *begin = end;
-		do { *--begin = char('0' + value % 10); value /= 10; } while (value);
-		write(std::string_view(begin, end - begin));
+		if (value <= UINT64_MAX) return write(std::uint64_t(value));
+		write(value / 10000);
+		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
 		__uint128_t magnitude = __uint128_t(value);

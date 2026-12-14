@@ -69,9 +69,7 @@ struct [[gnu::warn_unused]] Mint {
 		v = reduce((unsigned long long)r * 932051910);
 	}
 	[[nodiscard, gnu::always_inline]] static Mint raw(unsigned x) {
-		Mint a;
-		a.v = reduce((unsigned long long)x * 932051910);
-		return a;
+		return word(reduce((unsigned long long)x * 932051910));
 	}
 	[[nodiscard, gnu::always_inline]] static Mint word(unsigned x) {
 		Mint a;
@@ -105,8 +103,8 @@ struct [[gnu::warn_unused]] Mint {
 		return *this;
 	}
 	Mint &operator/=(Mint b) { return *this *= b.inv(); }
-	Mint &operator++() { return *this += Mint(1); }
-	Mint &operator--() { return *this -= Mint(1); }
+	Mint &operator++() { return *this += 1; }
+	Mint &operator--() { return *this -= 1; }
 	Mint operator++(int) {
 		Mint a = *this;
 		++*this;
@@ -138,11 +136,12 @@ struct [[gnu::warn_unused]] Mint {
 	template <class I, std::enable_if_t<mint_integral<I>, int> = 0>
 	[[nodiscard]] friend bool operator!=(I a, Mint b) { return Mint(a) != b; }
 	[[nodiscard]] Mint pow(long long n) const {
-		assert(n >= 0);
-		if (!n) return Mint(1);
+		if (!n) return 1;
+		unsigned long long k = n;
 		Mint r(1), a = *this;
-		for (; n > 1; n >>= 1, a *= a)
-			if (n & 1) r *= a;
+		if (n < 0) a = inv(), k = -k;
+		for (; k > 1; k >>= 1, a *= a)
+			if (k & 1) r *= a;
 		return r * a;
 	}
 	[[nodiscard, gnu::noinline]] Mint inv() const {
@@ -546,25 +545,25 @@ __uint128_t inner_product_avx512(const mint* a, const mint* b, int size) {
 	const auto order = _mm512_setr_epi32(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
 	const auto zero = _mm512_setzero_si512();
 	const auto one = _mm512_set1_epi64(1);
-	auto total = zero, carry = zero;
-	int i = 0;
-	for (; i <= size - 16; i += 16) {
-		auto x = _mm512_loadu_si512(a + i);
+	if (size < 16) return inner_product_scalar<Reverse>(a, b, size);
+	auto products = [&](int i, __m512i x) __attribute__((target("avx512f"))) {
 		auto y = _mm512_loadu_si512(b + (Reverse ? -i - 15 : i));
 		if constexpr (Reverse) y = _mm512_permutexvar_epi32(order, y);
 		auto even = _mm512_mul_epu32(x, y);
 		auto odd = _mm512_mul_epu32(_mm512_srli_epi64(x, 32), _mm512_srli_epi64(y, 32));
-		auto next = _mm512_add_epi64(total, _mm512_add_epi64(even, odd));
+		return _mm512_add_epi64(even, odd);
+	};
+	const int first = (size - 1) % 16 + 1;
+	auto total = products(0, _mm512_maskz_loadu_epi32(__mmask16((1u << first) - 1), a));
+	auto carry = zero;
+	for (int i = first; i < size; i += 16) {
+		auto next = _mm512_add_epi64(total, products(i, _mm512_loadu_si512(a + i)));
 		carry = _mm512_mask_add_epi64(carry, _mm512_cmplt_epu64_mask(next, total), carry, one);
 		total = next;
 	}
-	alignas(64) std::uint64_t low[8], high[8];
-	_mm512_store_si512(low, total);
-	_mm512_store_si512(high, carry);
-	__uint128_t sum = 0;
-	if (i < size) sum = inner_product_scalar<Reverse>(a + i, b + (Reverse ? -i : i), size - i);
-	for (int j = 0; j < 8; ++j) sum += (__uint128_t(high[j]) << 64) + low[j];
-	return sum;
+	const auto lo = _mm512_and_si512(total, _mm512_set1_epi64(0xffffffff));
+	const auto hi = _mm512_or_si512(_mm512_srli_epi64(total, 32), _mm512_slli_epi64(carry, 32));
+	return (__uint128_t(_mm512_reduce_add_epi64(hi)) << 32) + _mm512_reduce_add_epi64(lo);
 }
 #endif
 #endif
@@ -574,14 +573,14 @@ template<bool Reverse = false> mint inner_product(const mint* a, const mint* b, 
 	__uint128_t sum;
 #if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
 #if CP_LIBRARY_AVX512
-	if (size >= 64 && inner_product_has_avx512()) sum = inner_product_avx512<Reverse>(a, b, size);
+	if (size >= 16 && inner_product_has_avx512()) sum = inner_product_avx512<Reverse>(a, b, size);
 	else
 #endif
 	if (size >= 64 && inner_product_has_avx2()) sum = inner_product_avx2<Reverse>(a, b, size);
 	else
 #endif
 		sum = inner_product_scalar<Reverse>(a, b, size);
-	return mint::word(mint::reduce(std::uint64_t(sum % mint::mod())));
+	return mint::word((std::uint64_t(sum >> 32) + mint::reduce(unsigned(sum))) % mint::mod());
 }
 }
 
@@ -597,7 +596,9 @@ namespace binomial_prefix_detail {
 template<class Mint, class Table> class Online {
 	Table table_;
 	int max_n_ = 0, block_ = 1;
+	std::uint64_t reciprocal_ = 0;
 	std::vector<Mint> scaled_factorial_, data_;
+	int block_index(int i) const { return int((__uint128_t(i) * reciprocal_) >> 63); }
 	void check([[maybe_unused]] int n) const { assert(0 <= n && n <= max_n_); }
 	static std::size_t offset(int row) { return std::size_t(row) * (std::size_t(row) + 1) / 2; }
 	template<bool Reverse> static Mint dot(const Mint* a, const Mint* b, int size) {
@@ -620,6 +621,7 @@ template<class Mint, class Table> class Online {
 		table_.build(max_n);
 		max_n_ = max_n;
 		block_ = block_size ? block_size : std::max(1, int(std::sqrt(double(max_n) + 1)));
+		reciprocal_ = (std::uint64_t(1) << 63) / block_ + 1;
 		if (max_n < 2) { scaled_factorial_.clear(); data_.clear(); return; }
 		scaled_factorial_.resize(std::size_t(max_n) + 1);
 		Mint inverse_power = table_.power2[max_n].inv() * table_.half;
@@ -655,8 +657,8 @@ template<class Mint, class Table> class Online {
 		if (m != 1) {
 			if (m == (n + 1) / 2) value = table_.center(n);
 			else {
-				int row = std::min(int((std::int64_t(n) + block_ / 2) / block_), max_n_ / block_);
-				int column = std::min(int((std::int64_t(m - 1) + block_ / 2) / block_), row);
+				int row = block_index(n + std::min(block_ / 2, max_n_ - n));
+				int column = std::min(block_index(m - 1 + block_ / 2), row);
 				int start = row * block_, anchor = column * block_;
 				int center = (n + 1) / 2;
 				auto distance = std::int64_t(std::abs(n - start)) + std::abs(m - 1 - anchor);
@@ -664,20 +666,25 @@ template<class Mint, class Table> class Online {
 					value = m - 1 <= center - m ? Mint(1) + range(n, 1, m) : table_.center(n) - range(n, m, center);
 				} else {
 					value = data_[offset(row) + column];
-					if (start < n) value -= table_.inverse_factorial[anchor] * dot<false>(scaled_factorial_.data() + start, table_.inverse_factorial.data() + start - anchor, n - start);
-					else if (n < start) {
-						int first = std::max(n, anchor);
-						value += table_.inverse_factorial[anchor] * dot<false>(scaled_factorial_.data() + first, table_.inverse_factorial.data() + first - anchor, start - first);
-					}
-					value *= table_.power2[n];
-					if (anchor < m - 1) value += range(n, anchor + 1, m);
-					else if (m - 1 < anchor) value -= range(n, m, std::min(anchor, n) + 1);
+					int first = std::min(n, start);
+					Mint vertical = table_.inverse_factorial[anchor] * dot<false>(scaled_factorial_.data() + first, table_.inverse_factorial.data() + first - anchor, std::abs(n - start));
+					value = (start < n ? value - vertical : value + vertical) * table_.power2[n];
+					Mint horizontal = range(n, std::min(m, anchor + 1), std::max(m, anchor + 1));
+					value = anchor < m ? value + horizontal : value - horizontal;
 				}
 			}
 		}
 		return reflect ? table_.power2[n] - value : value;
 	}
-	Mint prod(int n, std::int64_t l, std::int64_t r) const { assert(l <= r); return query(n, r) - query(n, l); }
+	Mint prod(int n, std::int64_t l, std::int64_t r) const {
+		check(n);
+		assert(l <= r);
+		l = std::max<std::int64_t>(l, 0);
+		r = std::min<std::int64_t>(r, n + 1);
+		if (l >= r) return Mint(0);
+		if (l > 0 && r <= n && r - l <= std::min(block_, (n + 1) / 2)) return range(n, int(l), int(r));
+		return query(n, r) - query(n, l);
+	}
 };
 }
 
@@ -887,10 +894,9 @@ public:
 	}
 	void write(char c) { *reserve(1) = c; ++length; }
 	void write(__uint128_t value) {
-		char digits[40];
-		char *end = digits + sizeof(digits), *begin = end;
-		do { *--begin = char('0' + value % 10); value /= 10; } while (value);
-		write(std::string_view(begin, end - begin));
+		if (value <= UINT64_MAX) return write(std::uint64_t(value));
+		write(value / 10000);
+		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
 		__uint128_t magnitude = __uint128_t(value);

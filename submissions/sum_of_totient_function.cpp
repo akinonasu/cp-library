@@ -252,10 +252,8 @@ inline std::uint64_t cube(std::uint64_t n) {
 			double h = 1 - a * x * x * x;
 			x += x * h * (1.0 / 3 + h * (2.0 / 9 + h * (14.0 / 81)));
 		}
-		std::uint64_t r = std::min(std::uint64_t(1 / x), std::uint64_t(2642245));
-		while (r * r * r > n) --r;
-		while (r < 2642245 && (r + 1) * (r + 1) * (r + 1) <= n) ++r;
-		return r;
+		std::uint64_t r = std::min(std::uint64_t(a * x * x + 0.5), std::uint64_t(2642245));
+		return r - (r * r * r > n);
 	} else {
 		std::uint64_t r = std::cbrt(double(n));
 		while (__uint128_t(r) * r * r > n) --r;
@@ -344,10 +342,9 @@ inline std::uint64_t kth_root(std::uint64_t n, std::uint64_t k) {
 	if (k == 1 || n <= 1) return n;
 	if (k >= unsigned(std::bit_width(n))) return 1;
 	if (k == 2) {
-		std::uint64_t r = std::sqrt(double(n));
-		if (__uint128_t(r) * r > n) --r;
-		if (__uint128_t(r + 1) * (r + 1) <= n) ++r;
-		return r;
+		std::uint64_t r = std::min(std::uint64_t(std::sqrt(double(n))), std::uint64_t(UINT32_MAX - 1));
+		std::uint64_t next = r + 1;
+		return r - (r * r > n) + (next * next <= n);
 	}
 	if (k >= 16) {
 		if (k > 40) return 2;
@@ -559,9 +556,7 @@ struct [[gnu::warn_unused]] Mint {
 		v = reduce((unsigned long long)r * 932051910);
 	}
 	[[nodiscard, gnu::always_inline]] static Mint raw(unsigned x) {
-		Mint a;
-		a.v = reduce((unsigned long long)x * 932051910);
-		return a;
+		return word(reduce((unsigned long long)x * 932051910));
 	}
 	[[nodiscard, gnu::always_inline]] static Mint word(unsigned x) {
 		Mint a;
@@ -595,8 +590,8 @@ struct [[gnu::warn_unused]] Mint {
 		return *this;
 	}
 	Mint &operator/=(Mint b) { return *this *= b.inv(); }
-	Mint &operator++() { return *this += Mint(1); }
-	Mint &operator--() { return *this -= Mint(1); }
+	Mint &operator++() { return *this += 1; }
+	Mint &operator--() { return *this -= 1; }
 	Mint operator++(int) {
 		Mint a = *this;
 		++*this;
@@ -628,11 +623,12 @@ struct [[gnu::warn_unused]] Mint {
 	template <class I, std::enable_if_t<mint_integral<I>, int> = 0>
 	[[nodiscard]] friend bool operator!=(I a, Mint b) { return Mint(a) != b; }
 	[[nodiscard]] Mint pow(long long n) const {
-		assert(n >= 0);
-		if (!n) return Mint(1);
+		if (!n) return 1;
+		unsigned long long k = n;
 		Mint r(1), a = *this;
-		for (; n > 1; n >>= 1, a *= a)
-			if (n & 1) r *= a;
+		if (n < 0) a = inv(), k = -k;
+		for (; k > 1; k >>= 1, a *= a)
+			if (k & 1) r *= a;
 		return r * a;
 	}
 	[[nodiscard, gnu::noinline]] Mint inv() const {
@@ -852,10 +848,9 @@ public:
 	}
 	void write(char c) { *reserve(1) = c; ++length; }
 	void write(__uint128_t value) {
-		char digits[40];
-		char *end = digits + sizeof(digits), *begin = end;
-		do { *--begin = char('0' + value % 10); value /= 10; } while (value);
-		write(std::string_view(begin, end - begin));
+		if (value <= UINT64_MAX) return write(std::uint64_t(value));
+		write(value / 10000);
+		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
 		__uint128_t magnitude = __uint128_t(value);

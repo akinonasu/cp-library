@@ -169,9 +169,10 @@ class RangeChminChmaxAddSum {
 	void check(int l, int r) const { assert(0 <= l && l <= r && r <= n); (void)l; (void)r; }
 public:
 	RangeChminChmaxAddSum() = default;
-	explicit RangeChminChmaxAddSum(int n, T x = 0) : n(n), tree(n > 0 ? 2 * std::size_t(n) - 1 : 0) {
+	explicit RangeChminChmaxAddSum(int n, T x = 0) : n(n), tree(n > 0 ? 2 * std::size_t(n) - 1 : 0, Node{}) {
 		assert(n >= 0);
-		if (n) build(tree.data(), 0, n, [x](int) { return x; });
+		// A uniform node initializes both children in push() before descending.
+		if (n) fill(tree[0], x, n);
 	}
 	explicit RangeChminChmaxAddSum(const std::vector<T> &a) : n(int(a.size())), tree(n ? 2 * std::size_t(n) - 1 : 0) {
 		if (n) build(tree.data(), 0, n, [&](int i) { return a[i]; });
@@ -389,10 +390,9 @@ public:
 	}
 	void write(char c) { *reserve(1) = c; ++length; }
 	void write(__uint128_t value) {
-		char digits[40];
-		char *end = digits + sizeof(digits), *begin = end;
-		do { *--begin = char('0' + value % 10); value /= 10; } while (value);
-		write(std::string_view(begin, end - begin));
+		if (value <= UINT64_MAX) return write(std::uint64_t(value));
+		write(value / 10000);
+		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
 		__uint128_t magnitude = __uint128_t(value);

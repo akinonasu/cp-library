@@ -1,8 +1,24 @@
 # Library Checker 提出用コード
 
-138 問題の提出用コードです。各 `.cpp` の全体を C++23 として提出してください。ライブラリの依存コードは展開済みです。
+146 問題の提出用コードです。各 `.cpp` の全体を C++23 として提出してください。ライブラリの依存コードは展開済みです。
 
 同じ問題に複数の検証実装がある場合は、代表実装を 1 つ掲載しています。
+
+## 自動更新
+
+`main` への push 時に GitHub Actions が [生成元一覧](sources.tsv) の検証コードを `oj-bundle` で展開し、変更のある提出用コードだけを構文検査してコミットします。提出用コードを直接編集すると上書きされます。問題を追加する場合は、一覧に提出ファイル名と検証コードのパスをタブ区切りで登録し、下の表にも追加してください。
+
+リポジトリのルートで次のコマンドを使えます。最後のコマンドはファイルを書き換えず、差分があれば終了コード 1 を返します。
+
+```sh
+python -m pip install -r test/requirements.txt
+python tools/update_submissions.py
+python tools/update_submissions.py --check
+```
+
+## 計測記録
+
+以下の時間は各計測時点の記録です。コードの自動更新時には再計測しません。
 
 追加更新の29問は [26b4866](https://github.com/qandori/cp-library/commit/26b4866) を 2026-10-24 19:43〜2026-10-24 20:01（日本時間）に再計測し、ローカル欄を更新しました。固定例・各生成器seed 0 の249入力、1回ウォームアップ後の5実行、CPU 3・GCC 14.2.0・`-O2 -march=native`です。[追加比較と変更内容](performance.md#追加高速化)に変更前・参照との時間を掲載しています。
 
@@ -114,7 +130,7 @@ Prefix Sum of Binomial Coefficient は 2026-10-25 に追加しました。この
 | [Range Affine Range Sum (Large Array)](https://judge.yosupo.jp/problem/range_affine_range_sum_large_array) | [range_affine_range_sum_large_array.cpp](https://github.com/qandori/cp-library/blob/main/submissions/range_affine_range_sum_large_array.cpp) | [compressed_lazy_segtree_large.test.cpp](../test/compressed_lazy_segtree_large.test.cpp) | 80.8 ms | [77 ms](https://judge.yosupo.jp/submission/405491) |
 | [Range Chmin Chmax Add Range Sum](https://judge.yosupo.jp/problem/range_chmin_chmax_add_range_sum) | [range_chmin_chmax_add_range_sum.cpp](https://github.com/qandori/cp-library/blob/main/submissions/range_chmin_chmax_add_range_sum.cpp) | [range_chmin_chmax_add_sum.test.cpp](../test/range_chmin_chmax_add_sum.test.cpp) | 251.9 ms | [225 ms](https://judge.yosupo.jp/submission/204482) |
 | [Range Kth Smallest](https://judge.yosupo.jp/problem/range_kth_smallest) | [range_kth_smallest.cpp](https://github.com/qandori/cp-library/blob/main/submissions/range_kth_smallest.cpp) | [offline_range_kth_smallest.test.cpp](../test/offline_range_kth_smallest.test.cpp) | 15.6 ms | [20 ms](https://judge.yosupo.jp/submission/403008) |
-| [Range Reverse Range Sum](https://judge.yosupo.jp/problem/range_reverse_range_sum) | [range_reverse_range_sum.cpp](https://github.com/qandori/cp-library/blob/main/submissions/range_reverse_range_sum.cpp) | [lazy_reversible_treap_reverse.test.cpp](../test/lazy_reversible_treap_reverse.test.cpp) | 293.3 ms | [156 ms](https://judge.yosupo.jp/submission/402523) |
+| [Range Reverse Range Sum](https://judge.yosupo.jp/problem/range_reverse_range_sum) | [range_reverse_range_sum.cpp](https://github.com/qandori/cp-library/blob/main/submissions/range_reverse_range_sum.cpp) | [lazy_reversible_sequence_reverse.test.cpp](../test/lazy_reversible_sequence_reverse.test.cpp) | 293.3 ms | [156 ms](https://judge.yosupo.jp/submission/402523) |
 | [Rational Approximation](https://judge.yosupo.jp/problem/rational_approximation) | [rational_approximation.cpp](https://github.com/qandori/cp-library/blob/main/submissions/rational_approximation.cpp) | [fraction.test.cpp](../test/fraction.test.cpp) | 26.1 ms | [31 ms](https://judge.yosupo.jp/submission/412924) |
 | [Rectangle Sum](https://judge.yosupo.jp/problem/rectangle_sum) | [rectangle_sum.cpp](https://github.com/qandori/cp-library/blob/main/submissions/rectangle_sum.cpp) | [offline_rectangle_sum.test.cpp](../test/offline_rectangle_sum.test.cpp) | 95.8 ms | [84 ms](https://judge.yosupo.jp/submission/393934) |
 | [Rooted Tree Isomorphism Classification](https://judge.yosupo.jp/problem/rooted_tree_isomorphism_classification) | [rooted_tree_isomorphism_classification.cpp](https://github.com/qandori/cp-library/blob/main/submissions/rooted_tree_isomorphism_classification.cpp) | [rooted_tree_hash.test.cpp](../test/rooted_tree_hash.test.cpp) | 33.5 ms | [26 ms](https://judge.yosupo.jp/submission/106481) |
@@ -154,15 +170,15 @@ Prefix Sum of Binomial Coefficient は 2026-10-25 に追加しました。この
 | [Vertex Add Subtree Sum](https://judge.yosupo.jp/problem/vertex_add_subtree_sum) | [vertex_add_subtree_sum.cpp](https://github.com/qandori/cp-library/blob/main/submissions/vertex_add_subtree_sum.cpp) | [hld_subtree_sum.test.cpp](../test/hld_subtree_sum.test.cpp) | 63.0 ms | [34 ms](https://judge.yosupo.jp/submission/403571) |
 | [Vertex Set Path Composite](https://judge.yosupo.jp/problem/vertex_set_path_composite) | [vertex_set_path_composite.cpp](https://github.com/qandori/cp-library/blob/main/submissions/vertex_set_path_composite.cpp) | [hld_path_composite.test.cpp](../test/hld_path_composite.test.cpp) | 103.4 ms | [116 ms](https://judge.yosupo.jp/submission/319096) |
 | [Z Algorithm](https://judge.yosupo.jp/problem/zalgorithm) | [zalgorithm.cpp](https://github.com/qandori/cp-library/blob/main/submissions/zalgorithm.cpp) | [z_algorithm.test.cpp](../test/z_algorithm.test.cpp) | 5.4 ms | [6 ms](https://judge.yosupo.jp/submission/391971) |
+| [Incremental Minimum Spanning Forest](https://judge.yosupo.jp/problem/incremental_minimum_spanning_forest) | [incremental_msf.cpp](https://github.com/qandori/cp-library/blob/main/submissions/incremental_msf.cpp) | [incremental_msf.test.cpp](../test/incremental_msf.test.cpp) | — | — |
+| [Matrix Det Mod 2](https://judge.yosupo.jp/problem/matrix_det_mod_2) | [matrix_mod2_det.cpp](https://github.com/qandori/cp-library/blob/main/submissions/matrix_mod2_det.cpp) | [matrix_mod2_det.test.cpp](../test/matrix_mod2_det.test.cpp) | — | — |
+| [Inverse Matrix Mod 2](https://judge.yosupo.jp/problem/inverse_matrix_mod_2) | [matrix_mod2_inverse.cpp](https://github.com/qandori/cp-library/blob/main/submissions/matrix_mod2_inverse.cpp) | [matrix_mod2_inverse.test.cpp](../test/matrix_mod2_inverse.test.cpp) | — | — |
+| [Matrix Product Mod 2](https://judge.yosupo.jp/problem/matrix_product_mod_2) | [matrix_mod2_product.cpp](https://github.com/qandori/cp-library/blob/main/submissions/matrix_mod2_product.cpp) | [matrix_mod2_product.test.cpp](../test/matrix_mod2_product.test.cpp) | — | — |
+| [Matrix Rank Mod 2](https://judge.yosupo.jp/problem/matrix_rank_mod_2) | [matrix_mod2_rank.cpp](https://github.com/qandori/cp-library/blob/main/submissions/matrix_mod2_rank.cpp) | [matrix_mod2_rank.test.cpp](../test/matrix_mod2_rank.test.cpp) | — | — |
+| [System Of Linear Equations Mod 2](https://judge.yosupo.jp/problem/system_of_linear_equations_mod_2) | [matrix_mod2_solve.cpp](https://github.com/qandori/cp-library/blob/main/submissions/matrix_mod2_solve.cpp) | [matrix_mod2_solve.test.cpp](../test/matrix_mod2_solve.test.cpp) | — | — |
+| [Static Rectangle Add Rectangle Sum](https://judge.yosupo.jp/problem/static_rectangle_add_rectangle_sum) | [static_rectangle_add_rectangle_sum.cpp](https://github.com/qandori/cp-library/blob/main/submissions/static_rectangle_add_rectangle_sum.cpp) | [static_rectangle_add_rectangle_sum.test.cpp](../test/static_rectangle_add_rectangle_sum.test.cpp) | — | — |
+| [Wildcard Pattern Matching](https://judge.yosupo.jp/problem/wildcard_pattern_matching) | [wildcard_pattern_matching.cpp](https://github.com/qandori/cp-library/blob/main/submissions/wildcard_pattern_matching.cpp) | [wildcard_pattern_matching.test.cpp](../test/wildcard_pattern_matching.test.cpp) | — | — |
 
-更新時は、表の元の検証コードを通常の `oj-bundle` で展開します。
+## AtCoder の解説
 
-```sh
-oj-bundle -I . test/union_find.test.cpp > submissions/unionfind.cpp
-```
-
-## AtCoder
-
-| 問題 | 提出用コード | 説明・ライブラリ利用部分 |
-| --- | --- | --- |
-| [ABC012 D](https://atcoder.jp/contests/abc012/tasks/abc012_4) | [abc012_4.cpp](abc012_4.cpp) | [説明](abc012_4.md) |
+[ABC012 D の解説とライブラリ利用例](abc012_4.md)

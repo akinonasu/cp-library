@@ -192,10 +192,9 @@ public:
 	}
 	void write(char c) { *reserve(1) = c; ++length; }
 	void write(__uint128_t value) {
-		char digits[40];
-		char *end = digits + sizeof(digits), *begin = end;
-		do { *--begin = char('0' + value % 10); value /= 10; } while (value);
-		write(std::string_view(begin, end - begin));
+		if (value <= UINT64_MAX) return write(std::uint64_t(value));
+		write(value / 10000);
+		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
 		__uint128_t magnitude = __uint128_t(value);
@@ -258,16 +257,14 @@ inline unsigned argmin(std::uint64_t word, unsigned key) {
 	if ((word >> key) & 1) return key;
 	unsigned shift = key & 32;
 	word = std::rotl(word, shift);
-	shift = key & 16;
-	word = ((word & 0x0000ffff0000ffffULL) << shift) | ((word & 0xffff0000ffff0000ULL) >> shift);
-	shift = key & 8;
-	word = ((word & 0x00ff00ff00ff00ffULL) << shift) | ((word & 0xff00ff00ff00ff00ULL) >> shift);
-	shift = key & 4;
-	word = ((word & 0x0f0f0f0f0f0f0f0fULL) << shift) | ((word & 0xf0f0f0f0f0f0f0f0ULL) >> shift);
-	shift = key & 2;
-	word = ((word & 0x3333333333333333ULL) << shift) | ((word & 0xccccccccccccccccULL) >> shift);
-	shift = key & 1;
-	word = ((word & 0x5555555555555555ULL) << shift) | ((word & 0xaaaaaaaaaaaaaaaaULL) >> shift);
+	auto exchange = [&](unsigned shift, std::uint64_t mask) {
+		word = ((word & mask) << shift) | ((word & ~mask) >> shift);
+	};
+	exchange(key & 16, 0x0000ffff0000ffffULL);
+	exchange(key & 8, 0x00ff00ff00ff00ffULL);
+	exchange(key & 4, 0x0f0f0f0f0f0f0f0fULL);
+	exchange(key & 2, 0x3333333333333333ULL);
+	exchange(key & 1, 0x5555555555555555ULL);
 	return std::countr_zero(word) ^ key;
 }
 }

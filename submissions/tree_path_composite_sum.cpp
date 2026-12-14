@@ -8,6 +8,7 @@
 
 
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <limits>
@@ -18,23 +19,36 @@
 #include <vector>
 
 namespace undirected_csr_detail {
-template <class Arc>
-void build(int n, std::span<const std::pair<int, int>> edges, std::vector<int>& start, std::unique_ptr<Arc[]>& adj) {
+template <bool Oriented = false, class Buffer>
+int build(int n, std::span<const std::pair<int, int>> edges, std::vector<int>& start, Buffer& adj) {
+	using Arc = std::remove_reference_t<decltype(adj[0])>;
 	assert(0 <= n && n < std::numeric_limits<int>::max());
 	assert(edges.size() <= std::size_t(std::numeric_limits<int>::max() / 2));
 	start.assign(std::size_t(n) + 1, 0);
 	for (auto [u, v] : edges) {
 		assert(0 <= u && u < n && 0 <= v && v < n);
-		++start[u + 1], ++start[v + 1];
+		++start[u], ++start[v];
 	}
-	for (int v = 0; v < n; ++v) start[v + 1] += start[v];
-	adj.reset(new Arc[2 * edges.size()]);
-	std::vector<int> cursor(start.begin(), start.end() - 1);
-	for (int i = 0; i < static_cast<int>(edges.size()); ++i) {
+	int maximum = 0, end = 0;
+	for (int v = 0; v < n; ++v) {
+		if constexpr (Oriented) maximum = std::max(maximum, start[v]);
+		end += start[v];
+		start[v] = end;
+	}
+	start[n] = end;
+	if constexpr (std::is_same_v<Buffer, std::vector<Arc>>) adj.resize(end);
+	else adj.reset(new Arc[end]);
+	for (int i = static_cast<int>(edges.size()); i-- > 0;) {
 		auto [u, v] = edges[i];
-		if constexpr (std::is_same_v<Arc, int>) adj[cursor[u]++] = v, adj[cursor[v]++] = u;
-		else adj[cursor[u]++] = {v, i}, adj[cursor[v]++] = {u, i};
+		if constexpr (std::is_same_v<Arc, int>) {
+			adj[--start[v]] = u;
+			adj[--start[u]] = v;
+		} else {
+			adj[--start[v]] = {u, Oriented ? 2 * i + 1 : i};
+			adj[--start[u]] = {v, Oriented ? 2 * i : i};
+		}
 	}
+	return maximum;
 }
 }
 
@@ -66,8 +80,6 @@ struct UndirectedVertexCSR {
 };
 
 
-#line 5 "tree/rerooting.hpp"
-#include <algorithm>
 #line 11 "tree/rerooting.hpp"
 
 template<class T, class E = T>
@@ -122,52 +134,57 @@ class Rerooting {
 			built_ = true;
 			return values_;
 		}
-		UndirectedCSR graph(n_, edges_);
-		for (int v = 0; v < n_; ++v)
-			for (int i = graph.start[v]; i < graph.start[v + 1]; ++i) {
-				int id = graph.adj[i].id;
-				graph.adj[i].id = 2 * id + (edges_[id].second == v);
-			}
-		std::vector<int> parent(n_, -2), parent_edge(n_, -1), order;
+		std::vector<int> start;
+		std::unique_ptr<UndirectedCSR::Arc[]> adj;
+		int maximum = undirected_csr_detail::build<true>(n_, edges_, start, adj);
+		auto adjacent = [&](int v) {
+			return std::span<const UndirectedCSR::Arc>(adj.get() + start[v], start[v + 1] - start[v]);
+		};
+		std::vector<int> parent_edge(n_, -2), order;
 		order.reserve(n_);
 		auto visit = [&](int s) {
-			if (parent[s] != -2) return;
-			parent[s] = -1;
+			if (parent_edge[s] != -2) return;
+			parent_edge[s] = -1;
 			order.push_back(s);
 			for (std::size_t i = order.size() - 1; i < order.size(); ++i) {
 				int v = order[i];
-				for (auto [to, id] : graph[v]) {
+				for (auto [to, id] : adjacent(v)) {
 					if (id == parent_edge[v]) continue;
-					assert(parent[to] == -2);
-					if (parent[to] != -2) continue;
-					parent[to] = v, parent_edge[to] = id ^ 1;
+					assert(parent_edge[to] == -2);
+					if (parent_edge[to] != -2) continue;
+					parent_edge[to] = id ^ 1;
 					order.push_back(to);
 				}
 			}
 		};
 		visit(root);
-		for (int v = 0; v < n_; ++v) visit(v);
+		if (order.size() != std::size_t(n_)) for (int v = 0; v < n_; ++v) visit(v);
 		for (auto it = order.rbegin(); it != order.rend(); ++it) {
 			int v = *it, id = parent_edge[v];
 			if (id == -1) continue;
 			E value = unit;
-			for (auto arc : graph[v])
-				if (arc.id != id) value = merge(value, messages_[arc.id ^ 1]);
-			messages_[id] = add_edge(add_vertex(value, v), v, parent[v], id >> 1);
+			int parent = -1;
+			for (auto arc : adjacent(v)) {
+				if (arc.id == id) parent = arc.to;
+				else value = merge(value, messages_[arc.id ^ 1]);
+			}
+			messages_[id] = add_edge(add_vertex(value, v), v, parent, id >> 1);
 		}
 		if constexpr (std::is_default_constructible_v<T>) values_.resize(n_);
 		else values_.assign(n_, unit);
-		int maximum = 0;
-		for (int v = 0; v < n_; ++v) maximum = std::max(maximum, graph.start[v + 1] - graph.start[v]);
 		std::vector<E> prefix(maximum, unit);
 		for (int v : order) {
-			auto arcs = graph[v];
+			auto arcs = adjacent(v);
 			int degree = static_cast<int>(arcs.size());
 			if (degree == 0) {
 				values_[v] = add_vertex(unit, v);
 				continue;
 			}
 			auto incoming = [&](int i) -> const E& { return messages_[arcs[i].id ^ 1]; };
+			if (degree == 1 && parent_edge[v] >= 0) {
+				values_[v] = add_vertex(incoming(0), v);
+				continue;
+			}
 			if (degree > 1) prefix[1] = incoming(0);
 			for (int i = 1; i + 1 < degree; ++i) prefix[i + 1] = merge(prefix[i], incoming(i));
 			values_[v] = add_vertex(degree == 1 ? incoming(0) : merge(prefix[degree - 1], incoming(degree - 1)), v);
@@ -191,6 +208,7 @@ class RerootingDP {
 	int n_;
 	std::vector<std::pair<int, int>> edges_, indices_;
 	std::vector<UndirectedCSR::Arc> arcs_;
+	int maximum_ = 0;
 	std::vector<int> start_, order_, parent_arc_, component_, in_, out_, child_start_, children_;
 	std::vector<E> messages_;
 	std::vector<V> values_, branches_;
@@ -201,18 +219,6 @@ class RerootingDP {
 		return put_edge(value, idx);
 	}
 
-	void build_graph() {
-		start_.assign(std::size_t(n_) + 1, 0);
-		for (auto [u, v] : edges_) ++start_[u + 1], ++start_[v + 1];
-		for (int v = 0; v < n_; ++v) start_[v + 1] += start_[v];
-		arcs_.resize(2 * edges_.size());
-		std::vector<int> cursor = start_;
-		for (int id = 0; id < edge_count(); ++id) {
-			auto [u, v] = edges_[id];
-			arcs_[cursor[u]++] = {v, 2 * id};
-			arcs_[cursor[v]++] = {u, 2 * id + 1};
-		}
-	}
 	void build_order(int root) {
 		parent_arc_.assign(n_, -2);
 		component_.resize(n_);
@@ -289,7 +295,7 @@ class RerootingDP {
 			built_ = true;
 			return {};
 		}
-		build_graph();
+		maximum_ = undirected_csr_detail::build<true>(n_, edges_, start_, arcs_);
 		build_order(root);
 		E unit = e();
 		if constexpr (std::is_default_constructible_v<E>) messages_.resize(arcs_.size());
@@ -320,9 +326,7 @@ class RerootingDP {
 		assert(built_);
 		if (rerooted_) return values_;
 		E unit = e();
-		int maximum = 0;
-		for (int v = 0; v < n_; ++v) maximum = std::max(maximum, start_[v + 1] - start_[v]);
-		std::vector<E> prefix(maximum, unit);
+		std::vector<E> prefix(maximum_, unit);
 		for (int v : order_) {
 			int start = start_[v], degree = start_[v + 1] - start;
 			if (degree == 0) continue;
@@ -552,10 +556,9 @@ public:
 	}
 	void write(char c) { *reserve(1) = c; ++length; }
 	void write(__uint128_t value) {
-		char digits[40];
-		char *end = digits + sizeof(digits), *begin = end;
-		do { *--begin = char('0' + value % 10); value /= 10; } while (value);
-		write(std::string_view(begin, end - begin));
+		if (value <= UINT64_MAX) return write(std::uint64_t(value));
+		write(value / 10000);
+		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
 		__uint128_t magnitude = __uint128_t(value);
@@ -600,12 +603,38 @@ public:
 #line 1 "math/mint.hpp"
 
 
-#line 4 "math/mint.hpp"
+#line 1 "components/compiler_features.hpp"
+
+
+
+#if defined(__x86_64__) || defined(__i386__)
+#define CP_X86 1
+#else
+#define CP_X86 0
+#endif
+#if CP_X86 && defined(__GNUC__) && !defined(__clang__)
+#define CP_GCC_X86 1
+#else
+#define CP_GCC_X86 0
+#endif
+#if CP_X86 && (defined(__GNUC__) || defined(__clang__))
+#define CP_GNU_X86 1
+#else
+#define CP_GNU_X86 0
+#endif
+#if CP_GCC_X86 && defined(__linux__) && defined(__x86_64__)
+#define CP_GCC_LINUX64 1
+#else
+#define CP_GCC_LINUX64 0
+#endif
+
+
+#line 5 "math/mint.hpp"
 #include <istream>
 #include <ostream>
-#line 7 "math/mint.hpp"
+#line 8 "math/mint.hpp"
 
-#if defined(__GNUC__) && !defined(__clang__) && (defined(__x86_64__) || defined(__i386__))
+#if CP_GCC_X86
 #pragma GCC push_options
 #pragma GCC optimize("O3")
 #endif
@@ -632,9 +661,7 @@ struct [[gnu::warn_unused]] Mint {
 		v = reduce((unsigned long long)r * 932051910);
 	}
 	[[nodiscard, gnu::always_inline]] static Mint raw(unsigned x) {
-		Mint a;
-		a.v = reduce((unsigned long long)x * 932051910);
-		return a;
+		return word(reduce((unsigned long long)x * 932051910));
 	}
 	[[nodiscard, gnu::always_inline]] static Mint word(unsigned x) {
 		Mint a;
@@ -668,8 +695,8 @@ struct [[gnu::warn_unused]] Mint {
 		return *this;
 	}
 	Mint &operator/=(Mint b) { return *this *= b.inv(); }
-	Mint &operator++() { return *this += Mint(1); }
-	Mint &operator--() { return *this -= Mint(1); }
+	Mint &operator++() { return *this += 1; }
+	Mint &operator--() { return *this -= 1; }
 	Mint operator++(int) {
 		Mint a = *this;
 		++*this;
@@ -701,11 +728,12 @@ struct [[gnu::warn_unused]] Mint {
 	template <class I, std::enable_if_t<mint_integral<I>, int> = 0>
 	[[nodiscard]] friend bool operator!=(I a, Mint b) { return Mint(a) != b; }
 	[[nodiscard]] Mint pow(long long n) const {
-		assert(n >= 0);
-		if (!n) return Mint(1);
+		if (!n) return 1;
+		unsigned long long k = n;
 		Mint r(1), a = *this;
-		for (; n > 1; n >>= 1, a *= a)
-			if (n & 1) r *= a;
+		if (n < 0) a = inv(), k = -k;
+		for (; k > 1; k >>= 1, a *= a)
+			if (k & 1) r *= a;
 		return r * a;
 	}
 	[[nodiscard, gnu::noinline]] Mint inv() const {
@@ -732,7 +760,7 @@ struct [[gnu::warn_unused]] Mint {
 using mint = mint_detail::Mint;
 using fps_mint = mint;
 
-#if defined(__GNUC__) && !defined(__clang__) && (defined(__x86_64__) || defined(__i386__))
+#if CP_GCC_X86
 #pragma GCC pop_options
 #endif
 
