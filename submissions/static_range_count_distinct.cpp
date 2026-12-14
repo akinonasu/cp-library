@@ -364,75 +364,119 @@ public:
 };
 
 
-#line 1 "components/incremental_prefix_count.hpp"
+#line 1 "components/fenwick_bitset.hpp"
 
 
 
-#include <array>
-#line 10 "components/incremental_prefix_count.hpp"
-#if defined(__x86_64__) || defined(__i386__)
-#include <immintrin.h>
-#endif
+#line 1 "components/fenwick_sum.hpp"
 
-class IncrementalPrefixCount {
-	std::vector<std::vector<std::array<std::uint32_t, 16>>> levels;
-	int n = 0, total = 0;
-	[[maybe_unused]] bool vectorized = false;
-	static void add_scalar(std::uint32_t *values, int first) {
-		for (int i = first; i < 16; ++i) ++values[i];
-	}
-#if defined(__x86_64__) || defined(__i386__)
-	__attribute__((target("avx2"), always_inline)) static void add_avx2(std::uint32_t *values, int first) {
-		if (first == 16) return;
-		int i = first & ~7;
-		auto active = _mm256_cmpgt_epi32(_mm256_setr_epi32(i, i + 1, i + 2, i + 3, i + 4, i + 5, i + 6, i + 7), _mm256_set1_epi32(first - 1));
-		auto p = reinterpret_cast<__m256i *>(values + i);
-		_mm256_storeu_si256(p, _mm256_sub_epi32(_mm256_loadu_si256(p), active));
-		if (!i) {
-			p = reinterpret_cast<__m256i *>(values + 8);
-			_mm256_storeu_si256(p, _mm256_add_epi32(_mm256_loadu_si256(p), _mm256_set1_epi32(1)));
-		}
-	}
-	__attribute__((target("avx2"))) void increment_avx2(std::size_t p) {
-		add_avx2(levels[0][p >> 4].data(), p & 15);
-		for (unsigned level = 1; level < levels.size(); ++level)
-			add_avx2(levels[level][p >> (4 * (level + 1))].data(), ((p >> (4 * level)) & 15) + 1);
-	}
-#endif
+
+
+#line 9 "components/fenwick_sum.hpp"
+
+template <class T>
+class FenwickSum {
+	std::vector<T> data;
+
   public:
-	explicit IncrementalPrefixCount(int size = 0) : n(size) {
-		assert(size >= 0);
-		for (std::size_t width = std::size_t(size); width > 1 || levels.empty();) {
-			width = (width + 15) >> 4;
-			levels.emplace_back(width);
+	FenwickSum() = default;
+	explicit FenwickSum(int n) { assert(n >= 0); data.resize(n); }
+	explicit FenwickSum(const std::vector<T> &a) { build(a); }
+	void build(const std::vector<T> &a) {
+		assert(a.size() <= static_cast<unsigned>(std::numeric_limits<int>::max()));
+		data = a;
+		constexpr unsigned step = sizeof(T) <= 8 ? 2 : 1;
+		for (unsigned i = step; i <= data.size(); i += step) {
+			if constexpr (step == 2) data[i - 1] += data[i - 2];
+			unsigned p = i + (i & -i);
+			if (p <= data.size()) data[p - 1] += data[i - 1];
 		}
-#if defined(__x86_64__) || defined(__i386__)
-		vectorized = __builtin_cpu_supports("avx2");
-#endif
 	}
-	int size() const { return n; }
-	void increment(int p) {
-		assert(0 <= p && p < n && total < std::numeric_limits<int>::max());
-		++total;
-#if defined(__x86_64__) || defined(__i386__)
-		if (vectorized) { increment_avx2(unsigned(p)); return; }
-#endif
-		std::size_t index = unsigned(p);
-		add_scalar(levels[0][index >> 4].data(), index & 15);
-		for (unsigned level = 1; level < levels.size(); ++level)
-			add_scalar(levels[level][index >> (4 * (level + 1))].data(), ((index >> (4 * level)) & 15) + 1);
+	int size() const { return static_cast<int>(data.size()); }
+	void add(int p, const T &x) {
+		assert(0 <= p && p < size());
+		for (unsigned i = unsigned(p) + 1; i <= data.size(); i += i & -i) data[i - 1] += x;
 	}
-	int prefix(int r) const {
-		assert(0 <= r && r <= n);
-		if (!r) return 0;
-		std::size_t p = unsigned(r - 1);
-		std::uint32_t result = levels[0][p >> 4][p & 15];
-		for (unsigned level = 1; level < levels.size(); ++level) result += levels[level][p >> (4 * (level + 1))][(p >> (4 * level)) & 15];
-		return int(result);
+	void add_pair(int p, const T &x, int q, const T &y) {
+		assert(0 <= p && p < size() && 0 <= q && q < size());
+		unsigned shared = unsigned(p) | ((1u << std::bit_width(unsigned(p ^ q))) - 1);
+		unsigned end = shared < data.size() ? shared : unsigned(data.size());
+		for (unsigned i = p; i < end; i |= i + 1) data[i] += x;
+		for (unsigned i = q; i < end; i |= i + 1) data[i] += y;
+		if (shared >= data.size()) return;
+		T both = x;
+		both += y;
+		if constexpr (std::is_integral_v<T>) if (both == 0) return;
+		for (unsigned i = shared; i < data.size(); i |= i + 1) data[i] += both;
+	}
+	T prefix(int r) const {
+		assert(0 <= r && r <= size());
+		T result{};
+		for (; r; r &= r - 1) result += data[r - 1];
+		return result;
+	}
+	template <class Accum>
+	Accum prod_as(int l, int r) const {
+		assert(0 <= l && l <= r && r <= size());
+		Accum result{};
+		if (l == r) return result;
+		unsigned shared = unsigned(l) & (std::numeric_limits<unsigned>::max() << std::bit_width(unsigned(l ^ r)));
+		for (; unsigned(l) != shared; l &= l - 1) result -= data[l - 1];
+		for (; unsigned(r) != shared; r &= r - 1) result += data[r - 1];
+		return result;
+	}
+	T prod(int l, int r) const { return prod_as<T>(l, r); }
+	int lower_bound(T target) const
+		requires requires(const T &a, const T &b) { bool(a < b); bool(a <= b); }
+	{
+		if (target <= T{}) return 0;
+		unsigned p = 0;
+		for (unsigned step = std::bit_floor(unsigned(data.size())); step; step >>= 1) {
+			unsigned next = p + step;
+			if (next <= data.size() && data[next - 1] < target) {
+				target -= data[next - 1];
+				p = next;
+			}
+		}
+		return int(p);
 	}
 };
 
 
+#line 9 "components/fenwick_bitset.hpp"
+
+class FenwickBitset {
+	std::vector<std::uint64_t> words;
+	FenwickSum<int> counts;
+	int n = 0;
+  public:
+	explicit FenwickBitset(int size = 0) : counts(size > 0 ? (std::size_t(size) + 63) / 64 : 0), n(size) {
+		assert(size >= 0);
+		words.resize((std::size_t(size) + 63) / 64 + 1);
+	}
+	int size() const { return n; }
+	bool contains(int p) const {
+		assert(0 <= p && p < n);
+		return (words[p >> 6] >> (p & 63)) & 1;
+	}
+	void set(int p, bool value) {
+		assert(0 <= p && p < n);
+		std::uint64_t mask = std::uint64_t(1) << (p & 63);
+		if (bool(words[p >> 6] & mask) == value) return;
+		words[p >> 6] ^= mask;
+		counts.add(p >> 6, value ? 1 : -1);
+	}
+	int count(int l, int r) const {
+		assert(0 <= l && l <= r && r <= n);
+		return counts.prod(l >> 6, r >> 6)
+			+ std::popcount(words[r >> 6] & ((std::uint64_t(1) << (r & 63)) - 1))
+			- std::popcount(words[l >> 6] & ((std::uint64_t(1) << (l & 63)) - 1));
+	}
+};
+
+
+#line 6 "data_structure/offline_range_count_distinct.hpp"
+#include <array>
 #line 11 "data_structure/offline_range_count_distinct.hpp"
 
 template <class T, class Hash = std::hash<T>, class Equal = std::equal_to<T>>
@@ -456,24 +500,24 @@ class OfflineRangeCountDistinct {
 	std::vector<int> solve() const {
 		std::vector<int> result(queries.size());
 		if (queries.empty()) return result;
-		std::vector<int> ends(std::size_t(size()) + 2), order(queries.size());
-		for (auto query : queries) ++ends[std::size_t(query[1]) + 1];
+		std::vector<int> ends(std::size_t(size()) + 2);
+		for (auto query : queries) ++ends[query[1]];
 		for (std::size_t i = 1; i < ends.size(); ++i) ends[i] += ends[i - 1];
-		auto cursor = ends;
-		for (int i = 0; i < int(queries.size()); ++i) order[cursor[queries[i][1]]++] = i;
+		std::vector<std::array<int, 2>> order(queries.size());
+		for (int i = 0; i < int(queries.size()); ++i) order[--ends[queries[i][1]]] = {i, queries[i][0]};
 		FlatHashMap<T, int, Hash, Equal> last;
 		last.reserve(values.size());
-		IncrementalPrefixCount positions(size());
+		FenwickBitset positions(size());
 		for (std::size_t r = 0; r <= values.size(); ++r) {
 			if (r) {
+				if (r + 16 < values.size()) last.prefetch(values[r + 16]);
 				int &previous = last[values[r - 1]];
-				positions.increment(previous);
+				if (previous) positions.set(previous - 1, true);
 				previous = r;
 			}
 			for (int i = ends[r]; i < ends[r + 1]; ++i) {
-				int id = order[i];
-				int l = queries[id][0];
-				result[id] = std::size_t(l) == r ? 0 : positions.prefix(l + 1) - l;
+				auto [id, l] = order[i];
+				result[id] = int(last.size()) - l + positions.count(0, l);
 			}
 		}
 		return result;
@@ -1153,5 +1197,6 @@ int main() {
 	OfflineRangeCountDistinct queries(a);
 	queries.reserve(q);
 	read_unsigned_records<2>(input, q, [&](std::uint32_t l, std::uint32_t r) { queries.add_query(l, r); });
-	for (int answer : queries.solve()) output.println(answer);
+	const auto answers = queries.solve();
+	write_unsigned_records<1>(output, answers.size(), [&](std::size_t i) { return std::array{answers[i]}; });
 }

@@ -320,8 +320,9 @@ class IncrementalPrefixCount {
 
 
 #line 7 "data_structure/mo_order.hpp"
+#include <bit>
 #include <cmath>
-#line 12 "data_structure/mo_order.hpp"
+#line 13 "data_structure/mo_order.hpp"
 
 inline std::vector<int> mo_order(const std::vector<std::pair<int, int>>& ranges, int block_size = 0) {
 	assert(ranges.size() <= std::size_t(std::numeric_limits<int>::max()) && block_size >= 0);
@@ -333,20 +334,26 @@ inline std::vector<int> mo_order(const std::vector<std::pair<int, int>>& ranges,
 		min_r = std::min(min_r, r), max_r = std::max(max_r, r);
 	}
 	if (!block_size) block_size = std::max(1, int(std::sqrt((double(max_l) - min_l + 1) * (double(max_r) - min_r + 1) / ranges.size())));
-	std::vector<std::pair<std::uint64_t, int>> keys;
-	keys.reserve(ranges.size());
-	for (int i = 0; i < int(ranges.size()); ++i) {
-		auto [l, r] = ranges[i];
-		std::uint32_t block = (l - min_l) / block_size;
-		std::uint32_t right = block & 1 ? ~std::uint32_t(r) : std::uint32_t(r);
-		keys.emplace_back((std::uint64_t(block) << 32) | right, i);
-	}
-	if (keys.size() < 2048) std::sort(keys.begin(), keys.end());
-	else stable_radix_sort(keys, [](const auto &x) { return x.first; });
-	std::vector<int> order;
-	order.reserve(keys.size());
-	for (auto [key, i] : keys) { (void)key; order.push_back(i); }
-	return order;
+	const int width = std::bit_width(unsigned(max_r - min_r));
+	const auto build = [&]<class Key>() {
+		std::vector<std::pair<Key, int>> keys;
+		keys.reserve(ranges.size());
+		for (int i = 0; i < int(ranges.size()); ++i) {
+			auto [l, r] = ranges[i];
+			Key block = (l - min_l) / block_size;
+			unsigned right = block & 1 ? max_r - r : r - min_r;
+			keys.emplace_back((block << width) | right, i);
+		}
+		if (keys.size() < 2048) std::sort(keys.begin(), keys.end());
+		else stable_radix_sort<11>(keys, [](const auto &x) { return x.first; });
+		std::vector<int> order;
+		order.reserve(keys.size());
+		for (auto [key, i] : keys) { (void)key; order.push_back(i); }
+		return order;
+	};
+	if (width + std::bit_width(unsigned((max_l - min_l) / block_size)) <= 32)
+		return build.template operator()<std::uint32_t>();
+	return build.template operator()<std::uint64_t>();
 }
 
 
@@ -424,17 +431,17 @@ std::vector<std::int64_t> static_range_inversion_counts(const Range &values,
 	for (int i = 0; i < n; ++i) rank[ordered[i]] = i;
 	auto queries = mo_order(ranges);
 	struct Event {
-		std::size_t next;
+		std::uint32_t next;
 		int left, right, query, kind;
 	};
-	constexpr std::size_t none = std::numeric_limits<std::size_t>::max();
-	std::vector<std::size_t> heads(n, none);
+	constexpr auto none = std::numeric_limits<std::uint32_t>::max();
+	std::vector<std::uint32_t> heads(n, none);
 	std::vector<Event> events;
 	events.reserve(std::size_t(q) * 2);
 	auto add = [&](int sweep, int l, int r, int sign, bool length, int query) {
 		if (sweep >= 0) {
 			events.push_back({heads[sweep], l, r, query, sign * (1 + int(length))});
-			heads[sweep] = events.size() - 1;
+			heads[sweep] = std::uint32_t(events.size() - 1);
 		}
 	};
 	int left = 0, right = 0;
@@ -454,8 +461,9 @@ std::vector<std::int64_t> static_range_inversion_counts(const Range &values,
 			for (std::size_t i = heads[sweep]; i != none; i = events[i].next) {
 				const auto &event = events[i];
 				std::int64_t sum = 0;
-				for (int p = event.left; p < event.right; ++p)
-					sum += int(event.kind == 2 || event.kind == -2) * (sweep - p + 1) - count(rank[p]);
+				if (event.kind == 2 || event.kind == -2)
+					sum = (2 * std::int64_t(sweep) + 3 - event.left - event.right) * (event.right - event.left) / 2;
+				for (int p = event.left; p < event.right; ++p) sum -= count(rank[p]);
 				delta[event.query] += event.kind > 0 ? sum : -sum;
 			}
 		}
@@ -467,7 +475,8 @@ std::vector<std::int64_t> static_range_inversion_counts(const Range &values,
 		} else {
 			while ((std::uint64_t(1) << (2 * shift + 2)) <= std::uint64_t(n)) ++shift;
 		}
-		std::vector<int> direct(n), middle(((n - 1) >> shift) + 1);
+		std::vector<std::uint16_t> direct(n);
+		std::vector<int> middle(((n - 1) >> shift) + 1);
 		std::vector<int> top(ThreeLevels ? ((n - 1) >> (2 * shift)) + 1 : 0);
 		auto count = [&](int key) {
 			int value = direct[key] + middle[key >> shift];
@@ -542,8 +551,6 @@ std::vector<std::int64_t> static_range_inversion_counts(const Range &values,
 
 
 
-#line 6 "components/fast_io.hpp"
-#include <bit>
 #line 8 "components/fast_io.hpp"
 #include <charconv>
 #line 11 "components/fast_io.hpp"

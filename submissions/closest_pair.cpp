@@ -636,7 +636,9 @@ inline std::optional<std::pair<std::uint64_t, std::uint64_t>> packed(std::vector
 
 
 
-#line 9 "components/packed_convex_hull.hpp"
+#line 8 "components/packed_convex_hull.hpp"
+#include <limits>
+#line 12 "components/packed_convex_hull.hpp"
 
 namespace packed_convex_hull_detail {
 struct Entry {
@@ -676,36 +678,50 @@ std::vector<Value> build(std::vector<Value> order, bool keep_collinear) {
 	hull.pop_back();
 	return hull;
 }
-inline std::pair<std::uint64_t, std::uint64_t> diameter(const std::vector<std::uint64_t> &hull) {
-	std::size_t n = hull.size();
-	std::uint64_t a = hull[0], b = a, best = 0;
-	auto distance = [](std::uint64_t p, std::uint64_t q) {
-		std::int64_t x = std::int64_t(p >> 32) - std::int64_t(q >> 32);
-		std::int64_t y = std::int64_t(std::uint32_t(p)) - std::uint32_t(q);
-		return std::uint64_t(x * x + y * y);
+inline std::uint64_t distance_squared(std::uint64_t p, std::uint64_t q) {
+	std::int64_t x = std::int64_t(p >> 32) - std::int64_t(q >> 32);
+	std::int64_t y = std::int64_t(std::uint32_t(p)) - std::uint32_t(q);
+	return std::uint64_t(x * x + y * y);
+}
+template <class Pair, class P, class Greater>
+std::optional<Pair> diameter(const std::vector<P> &polygon, Greater greater) {
+	using Index = decltype(Pair::first);
+	assert(polygon.size() <= std::size_t(std::numeric_limits<Index>::max()));
+	Index n = Index(polygon.size());
+	if (!n) return std::nullopt;
+	if (n == 1) return Pair{0, 0, 0};
+	Pair result{0, 1, distance_squared(polygon[0], polygon[1])};
+	auto update = [&](Index a, Index b) {
+		auto d = distance_squared(polygon[a], polygon[b]);
+		if (d > result.squared_distance) result = {a, b, d};
 	};
-	for (std::size_t i = 0, j = n > 1; i < n; ++i) {
-		std::size_t next = i + 1 == n ? 0 : i + 1;
-		while (true) {
-			std::size_t after = j + 1 == n ? 0 : j + 1;
-			if (cross(hull[i], hull[next], hull[after]) <= cross(hull[i], hull[next], hull[j])) break;
+	for (Index i = 0, j = 1; i < n; ++i) {
+		Index next = i + 1 == n ? 0 : i + 1;
+		auto area = cross(polygon[i], polygon[next], polygon[j]);
+		for (;;) {
+			Index after = j + 1 == n ? 0 : j + 1;
+			auto candidate = cross(polygon[i], polygon[next], polygon[after]);
+			if (!greater(candidate, area)) break;
+			area = std::move(candidate);
 			j = after;
 		}
-		for (auto p : {hull[i], hull[next]}) {
-			auto d = distance(p, hull[j]);
-			if (d > best) a = p, b = hull[j], best = d;
-		}
+		update(i, j);
+		update(next, j);
 	}
-	return {a, b};
+	return result;
+}
+inline std::pair<std::uint64_t, std::uint64_t> diameter(const std::vector<std::uint64_t> &hull) {
+	struct Pair { std::size_t first, second; std::uint64_t squared_distance; };
+	auto result = diameter<Pair>(hull, [](std::int64_t a, std::int64_t b) { return a > b; });
+	return {hull[result->first], hull[result->second]};
 }
 
 }
 
 
-#line 9 "geometry/convex.hpp"
-#include <limits>
+#line 10 "geometry/convex.hpp"
 #include <numeric>
-#line 13 "geometry/convex.hpp"
+#line 14 "geometry/convex.hpp"
 
 namespace geometry {
 template <class T>
@@ -836,22 +852,9 @@ Location convex_contains(const std::vector<Point<T>> &polygon, Point<T> p, Real 
 
 template <class T>
 std::optional<PointPair<T>> convex_diameter(const std::vector<Point<T>> &polygon, Real eps = epsilon) {
-	assert(polygon.size() <= std::size_t(std::numeric_limits<int>::max()));
-	int n = int(polygon.size());
-	if (!n) return std::nullopt;
-	if (n == 1) return PointPair<T>{0, 0, 0};
-	PointPair<T> result{0, 1, distance_squared(polygon[0], polygon[1])};
-	auto update = [&](int a, int b) {
-		auto d = distance_squared(polygon[a], polygon[b]);
-		if (d > result.squared_distance) result = {a, b, d};
-	};
-	for (int i = 0, j = 1; i < n; ++i) {
-		int next = (i + 1) % n;
-		while (sign(cross(polygon[i], polygon[next], polygon[(j + 1) % n]) - cross(polygon[i], polygon[next], polygon[j]), eps) > 0) j = (j + 1) % n;
-		update(i, j);
-		update(next, j);
-	}
-	return result;
+	return packed_convex_hull_detail::diameter<PointPair<T>>(polygon, [eps](const auto &a, const auto &b) {
+		return sign(a - b, eps) > 0;
+	});
 }
 
 template <class T>
