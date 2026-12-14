@@ -30,13 +30,13 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T> {
 	using Sparse = fps_detail::ScalarSparseSeries;
 	using Kind = Sparse::Kind;
 	using Size = std::size_t;
-	using base::base;
+	using base::base, base::begin, base::end, base::size, base::empty, base::resize;
 	FormalPowerSeries() = default;
 	FormalPowerSeries(base a) : base(std::move(a)) {}
 	F &operator=(base a) { base::operator=(std::move(a)); return *this; }
 	F &operator=(std::initializer_list<T> a) { base::operator=(a); return *this; }
 	static F multiply(const F &a, const F &b) {
-		if constexpr (std::is_same_v<T, mint>) return fps_light_detail::multiply(a, b);
+		if constexpr (is_native) return fps_light_detail::multiply(a, b);
 		else {
 			auto x = a.native();
 			return from_native(&a == &b ? Native::multiply(x, x) : Native::multiply(x, b.native()));
@@ -44,54 +44,54 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T> {
 	}
 	F operator-() const { F r = *this; for (T &x : r) x = -x; return r; }
 	F &operator+=(const F &g) {
-		if (this->size() < g.size()) this->resize(g.size());
+		if (size() < g.size()) resize(g.size());
 		for (Size i = 0; i < g.size(); ++i) (*this)[i] += g[i];
 		return *this;
 	}
 	F &operator-=(const F &g) {
-		if (this->size() < g.size()) this->resize(g.size());
+		if (size() < g.size()) resize(g.size());
 		for (Size i = 0; i < g.size(); ++i) (*this)[i] -= g[i];
 		return *this;
 	}
-	F &operator+=(T x) { if (this->empty()) this->resize(1); (*this)[0] += x; return *this; }
+	F &operator+=(T x) { if (empty()) resize(1); (*this)[0] += x; return *this; }
 	F &operator-=(T x) { return *this += -x; }
 	F &operator*=(const F &g) { return *this = multiply(*this, g); }
 	F &operator/=(const F &g) { return *this = div_series(g); }
 	F &operator%=(const F &g) { return *this = divmod(g).second; }
 	F &operator*=(T x) { for (T &v : *this) v *= x; return *this; }
 	F &operator/=(T x) { return *this *= x.inv(); }
-	friend F operator+(F a, const F &b) { return a += b; }
-	friend F operator-(F a, const F &b) { return a -= b; }
+	friend F operator+(F a, const F &b) { a += b; return a; }
+	friend F operator-(F a, const F &b) { a -= b; return a; }
 	friend F operator*(const F &a, const F &b) { return multiply(a, b); }
 	friend F operator/(const F &a, const F &b) { return a.div_series(b); }
 	friend F operator%(const F &a, const F &b) { return a.divmod(b).second; }
-	friend F operator+(F a, T b) { return a += b; }
-	friend F operator-(F a, T b) { return a -= b; }
-	friend F operator*(F a, T b) { return a *= b; }
-	friend F operator/(F a, T b) { return a /= b; }
-	friend F operator+(T a, F b) { return b += a; }
+	friend F operator+(F a, T b) { a += b; return a; }
+	friend F operator-(F a, T b) { a -= b; return a; }
+	friend F operator*(F a, T b) { a *= b; return a; }
+	friend F operator/(F a, T b) { a /= b; return a; }
+	friend F operator+(T a, F b) { b += a; return b; }
 	friend F operator-(T a, const F &b) { return -b + a; }
-	friend F operator*(T a, F b) { return b *= a; }
+	friend F operator*(T a, F b) { b *= a; return b; }
 	F &operator<<=(int d) {
 		assert(d >= 0);
-		auto edge = std::shift_right(this->begin(), this->end(), d);
-		std::fill(this->begin(), edge, T(0));
+		auto edge = std::shift_right(begin(), end(), d);
+		std::fill(begin(), edge, T(0));
 		return *this;
 	}
 	F &operator>>=(int d) {
 		assert(d >= 0);
-		auto edge = std::shift_left(this->begin(), this->end(), d);
-		std::fill(edge, this->end(), T(0));
+		auto edge = std::shift_left(begin(), end(), d);
+		std::fill(edge, end(), T(0));
 		return *this;
 	}
-	friend F operator<<(F a, int d) { return a <<= d; }
-	friend F operator>>(F a, int d) { return a >>= d; }
+	friend F operator<<(F a, int d) { a <<= d; return a; }
+	friend F operator>>(F a, int d) { a >>= d; return a; }
 
 	F pre(int n) const {
 		assert(n >= 0);
-		return F(this->begin(), this->begin() + std::min(Size(n), this->size()));
+		return F(begin(), begin() + std::min(Size(n), size()));
 	}
-	void shrink() { while (!this->empty() && this->back() == T(0)) this->pop_back(); }
+	void shrink() { while (!empty() && this->back() == T(0)) this->pop_back(); }
 	void trim() { shrink(); }
 	[[nodiscard]] T eval(T x) const {
 		T res = 0;
@@ -99,32 +99,32 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T> {
 		return res;
 	}
 	F diff() const {
-		F res(this->size());
-		for (Size i = 1; i < this->size(); ++i) res[i - 1] = (*this)[i] * T(i);
+		F res(size());
+		for (Size i = 1; i < size(); ++i) res[i - 1] = (*this)[i] * T(i);
 		return res;
 	}
 	F integral() const {
-		assert(this->size() < T::mod());
-		F res(this->size());
-		const auto &inv = inverses(static_cast<int>(this->size()));
-		for (Size i = 1; i < this->size(); ++i) res[i] = (*this)[i - 1] * inv[i];
+		assert(size() < T::mod());
+		F res(size());
+		const auto &inv = inverses(int(size()));
+		for (Size i = 1; i < size(); ++i) res[i] = (*this)[i - 1] * inv[i];
 		return res;
 	}
 	void onemul(int d, T c) {
 		assert(d >= 0);
 		if (!d) { *this *= T(1) + c; return; }
-		for (Size i = this->size(); i > Size(d); --i) (*this)[i - 1] += (*this)[i - 1 - d] * c;
+		for (Size i = size(); i > Size(d); --i) (*this)[i - 1] += (*this)[i - 1 - d] * c;
 	}
 	void onediv(int d, T c) {
 		assert(d >= 0);
 		if (!d) { *this /= T(1) + c; return; }
-		for (Size i = d; i < this->size(); ++i) (*this)[i] -= (*this)[i - d] * c;
+		for (Size i = d; i < size(); ++i) (*this)[i] -= (*this)[i - d] * c;
 	}
 	F inv(int deg = -1) const {
 		const int n = precision(deg);
 		if (!n) return {};
-		assert(!this->empty() && (*this)[0] != T(0));
-		if constexpr (!std::is_same_v<T, mint>) return from_native(native().inv(n));
+		assert(!empty() && (*this)[0] != T(0));
+		if constexpr (!is_native) return from_native(native().inv(n));
 		else {
 			if (auto r = sparse<Kind::inverse>(0, n, 32, 12, T(0)); !r.empty()) return r;
 			const int work = newton_precision(n), initial = 32;
@@ -140,7 +140,7 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T> {
 		const int n = precision(deg);
 		if (!n) return {};
 		assert(!g.empty() && g[0] != T(0));
-		if constexpr (!std::is_same_v<T, mint>) return from_native(native().div_series(g.native(), n));
+		if constexpr (!is_native) return from_native(native().div_series(g.native(), n));
 		else {
 			if (n <= 32) {
 				F res(n);
@@ -176,8 +176,8 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T> {
 	F log(int deg = -1) const {
 		const int n = precision(deg);
 		if (!n) return {};
-		assert(!this->empty() && (*this)[0] == T(1));
-		if constexpr (!std::is_same_v<T, mint>) return from_native(native().log(n));
+		assert(!empty() && (*this)[0] == T(1));
+		if constexpr (!is_native) return from_native(native().log(n));
 		else {
 			if (n >= 256) if (auto r = sparse<Kind::logarithm>(0, n, 12, 0, T(0)); !r.empty()) return r;
 			F res = pre(n).diff().div_series(*this, n - 1);
@@ -188,8 +188,8 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T> {
 	F exp(int deg = -1) const {
 		const int n = precision(deg);
 		if (!n) return {};
-		assert(this->empty() || (*this)[0] == T(0));
-		if constexpr (!std::is_same_v<T, mint>) return from_native(native().exp(n));
+		assert(empty() || (*this)[0] == T(0));
+		if constexpr (!is_native) return from_native(native().exp(n));
 		else {
 			if (auto r = sparse<Kind::exponential>(0, n, 64, 24, T(1)); !r.empty()) return r;
 			const int work = newton_precision(n), initial = 32;
@@ -203,7 +203,7 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T> {
 				transform(freq);
 				if (k > initial) inverse_update(freq.pre(k), recip, reciprocal, k);
 				F error(k);
-				for (int i = 1; i < k && Size(i) < this->size(); ++i) error[i - 1] = (*this)[i] * T(i);
+				for (int i = 1; i < k && Size(i) < size(); ++i) error[i - 1] = (*this)[i] * T(i);
 				inverse_product(error, freq);
 				const T last = -error.back();
 				for (int i = k - 1; i; --i) error[i] = res[i] * T(i) - error[i - 1];
@@ -227,9 +227,9 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T> {
 	F sqrt(int deg = -1) const {
 		const int n = precision(deg);
 		if (!n) return {};
-		if constexpr (!std::is_same_v<T, mint>) return from_native(native().sqrt(n));
+		if constexpr (!is_native) return from_native(native().sqrt(n));
 		else {
-			int first = 0, last = static_cast<int>(std::min(this->size(), Size(n)));
+			int first = 0, last = int(std::min(size(), Size(n)));
 			while (first < last && (*this)[first] == T(0)) ++first;
 			if (first == last) return F(n);
 			if (first & 1) return {};
@@ -240,7 +240,7 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T> {
 				F r = sparse<Kind::power>(first, target, 4, 0, *constant, T(2).inv());
 				if (!r.empty()) { r.insert(r.begin(), shift, T(0)); return r; }
 			}
-			F f(this->begin() + first, this->begin() + last);
+			F f(begin() + first, begin() + last);
 			const T half = T(2).inv();
 			F res = f.template sparse<Kind::power>(0, initial, 32, 0, *constant, half);
 			if (initial == target) {
@@ -286,9 +286,9 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T> {
 		int first = 0;
 		while (first < n && (*this)[first] == T(0)) ++first;
 		if (first == n || first > (n - 1) / k) return F(n);
-		const int shift = static_cast<int>(first * k), len = n - shift;
+		const int shift = int(first * k), len = n - shift;
 		const T scale = (*this)[first].pow(k);
-		if constexpr (std::is_same_v<T, mint>) {
+		if constexpr (is_native) {
 			F r = sparse<Kind::power>(first, len, 12, 0, scale, T(k));
 			if (!r.empty()) { r.insert(r.begin(), shift, T(0)); return r; }
 		}
@@ -296,7 +296,7 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T> {
 			F square = multiply(*this, *this).pre(n);
 			return k == 2 ? square : multiply(square, k == 3 ? *this : square).pre(n);
 		}
-		F f(this->begin() + first, this->end());
+		F f(begin() + first, end());
 		f.resize(len);
 		f /= f[0];
 		F res = (f.log(len) * T(k)).exp(len) * scale;
@@ -309,7 +309,7 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T> {
 		assert(!b.empty());
 		if (a.size() < b.size()) return {{}, std::move(a)};
 		assert(a.size() <= (Size(1) << 22));
-		const int qn = static_cast<int>(a.size() - b.size() + 1), m = static_cast<int>(b.size());
+		const int qn = int(a.size() - b.size() + 1), m = int(b.size());
 		if (m <= 32 || Size(m) * qn <= 2048) {
 			F q(qn);
 			const T recip = b.back().inv();
@@ -331,6 +331,7 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T> {
 	}
 
   private:
+	static constexpr bool is_native = std::is_same_v<T, mint>;
 	template <bool Weighted = false>
 	static T dot(const F &a, const F &b, int i, int last = -1) {
 		T sum = 0;
@@ -342,7 +343,7 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T> {
 		}
 		return sum;
 	}
-	T coefficient(int i) const { return Size(i) < this->size() ? (*this)[i] : T(0); }
+	T coefficient(int i) const { return Size(i) < size() ? (*this)[i] : T(0); }
 	static void inverse_product(F &a, const F &freq) {
 		transform(a); pointwise(a, freq); transform(a, true);
 	}
@@ -354,10 +355,8 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T> {
 
 	template <Kind kind>
 	F sparse(int first, int n, int limit, int budget, T initial, T exponent = T(0)) const {
-		auto terms = Sparse::collect(this->data() + first, int(this->size()) - first, n, limit);
-		int stride = 0;
-		for (auto [j, x] : terms) stride = std::gcd(stride, j);
-		if (int(terms.size()) > limit || (budget && n > 256 && terms.size() > Size(budget * stride))) return {};
+		auto terms = Sparse::collect(this->data() + first, int(size()) - first, n, limit);
+		if (int(terms.size()) > limit || (budget && n > 256 && terms.size() > Size(budget) * Sparse::stride(terms))) return {};
 		if constexpr (kind == Kind::inverse || kind == Kind::power) {
 			T recip = (*this)[first].inv();
 			for (auto &[j, x] : terms) x *= recip;
@@ -371,8 +370,8 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T> {
 	}
 	using Native = FormalPowerSeries<mint>;
 	Native native() const {
-		Native res(this->size());
-		for (Size i = 0; i < this->size(); ++i) res[i] = mint::raw((*this)[i].val());
+		Native res(size());
+		for (Size i = 0; i < size(); ++i) res[i] = mint::raw((*this)[i].val());
 		return res;
 	}
 	static F from_native(const Native &a) {
@@ -381,7 +380,7 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T> {
 		return res;
 	}
 	static void inverse_step(const F &f, F &res, int n, F *freq = nullptr) {
-		const int k = static_cast<int>(res.size()), length = k * 2;
+		const int k = int(res.size()), length = k * 2;
 		assert(k > 0 && std::has_single_bit(unsigned(k)) && k < n && n <= length);
 		F error = f.pre(n), recip = res;
 		error.resize(length), recip.resize(length);
@@ -391,7 +390,7 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T> {
 		inverse_update(std::move(error), recip, res, n);
 	}
 	static void inverse_update(F error, const F &recip, F &res, int n) {
-		const int k = static_cast<int>(res.size());
+		const int k = int(res.size());
 		pointwise(error, recip);
 		transform(error, true);
 		zero(error, 0, k);
@@ -400,18 +399,18 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T> {
 		for (int i = k; i < n; ++i) res[i] = -error[i];
 	}
 	int precision(int deg) const {
-		assert(this->size() <= Size(std::numeric_limits<int>::max()));
-		int n = deg < 0 ? static_cast<int>(this->size()) : deg;
+		assert(size() <= Size(std::numeric_limits<int>::max()));
+		int n = deg < 0 ? int(size()) : deg;
 		assert(0 <= n && n <= (1 << 22));
 		return n;
 	}
 	static const mint *inverse_table(int n) {
-		if constexpr (std::is_same_v<T, mint>) return inverses(n).data();
+		if constexpr (is_native) return inverses(n).data();
 		else return nullptr;
 	}
 	static const std::vector<T> &inverses(int n) {
 		static std::vector<T> inv{T(0), T(1)};
-		for (int i = static_cast<int>(inv.size()); i < n; ++i) inv.push_back(T::raw(T::mod() - T::mod() / i) * inv[T::mod() % i]);
+		for (int i = int(inv.size()); i < n; ++i) inv.push_back(T::raw(T::mod() - T::mod() / i) * inv[T::mod() % i]);
 		return inv;
 	}
 	static std::optional<T> scalar_sqrt(T a) {

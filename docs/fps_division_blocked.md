@@ -17,7 +17,6 @@ Montgomery 表現では、係数 $$c$$ を $$c\,2^{32}$$ と法 $$p=998244353$$ 
 | `remainder_size(n,m)` | 剰余に必要な係数数 | $$O(1)$$ |
 | `divide(arena,f,g,q,r)` | 通常表現での多項式除算 | $$O(N\log N)$$ |
 | `division_detail::append_words(out,values,n,factor)` | factor 倍した n 係数を追加 | 予約済み: $$O(n)$$、再確保時: 既存要素数＋n に比例 |
-| `division_detail::append_division_words(out,values,n,factor)` | 除算用に64係数ずつ追加 | 予約済み: $$O(n)$$、再確保時: 既存要素数＋n に比例 |
 
 表では $$N=\max(n,m,\mathrm{degree})$$ とします。関数は `fps_detail::blocked_poly` 内にあります。入力・出力の表現と必要な長さは以下の通りです。
 
@@ -29,7 +28,7 @@ Montgomery 表現では、係数 $$c$$ を $$c\,2^{32}$$ と法 $$p=998244353$$ 
 
 内部の `divide_words(n,m)` と `divide(arena,f,g,q,r)` は通常の剰余値 $$[0,p)$$ を扱います。$$p=998244353$$ です。`f`・`g`・`q`・`r` は重ねず、`q` の長さを `quotient_size(n,m)`、`r` の長さを `remainder_size(n,m)` にします。`g` は非空で最高次係数が非零です。`n<m` の場合は商を空にして、剰余へ `f` をコピーします。作業領域のアライメントと間隔は `Arena` が管理します。
 
-`division_detail::append_words(out,values,n,factor)` は、通常の剰余値の配列を `factor` 倍し、その整数値を `Mint` の内部表現として `out` に追加します。入力値と `factor` は $$[0,p)$$ とします。`append_division_words` も同じ結果を追加します。
+`division_detail::append_words(out,values,n,factor)` は、通常の剰余値の配列を `factor` 倍し、その整数値を `Mint` の内部表現として `out` に追加します。入力値と `factor` は $$[0,p)$$ とします。
 
 公開 FPS から呼ぶ経路では係数数・要求次数を $$2^{23}$$ 以下に制限します。変換長と積の仕様は [専用変換](fps_blocked.md) に従います。
 

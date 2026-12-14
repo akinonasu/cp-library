@@ -24,7 +24,7 @@ namespace fps_detail {
 using Word = std::uint32_t;
 using Words = std::span<Word>;
 using ConstWords = std::span<const Word>;
-using std::size_t;
+using std::size_t, std::min, std::max, std::countr_zero, std::array, std::span, std::vector;
 namespace blocked_ntt::kernels {
 
 using Vec = __m256i;
@@ -58,7 +58,7 @@ inline constexpr Word kR = Word((std::uint64_t(1) << 32) % kP);
 
 inline constexpr int kRootCount = kMaxLog - 4;
 inline constexpr auto kRoots = [] {
-	std::array<std::array<Word, kRootCount>, 2> t{};
+	array<array<Word, kRootCount>, 2> t{};
 	for (int j = 0; j < kRootCount; ++j) {
 		t[0][j] = power(3, (kP - 1) >> (j + 2));
 		t[1][j] = power(t[0][j], kP - 2);
@@ -84,7 +84,7 @@ inline size_t slot(size_t k) { return (k >> 3 << 4) | (k & 7); }
 
 inline constexpr size_t table_words(int lg) { return (size_t(1) << lg) / 8 + 16; }
 
-inline void build_table(Word* t, size_t count, const std::array<Word, kRootCount>& roots) {
+inline void build_table(Word* t, size_t count, const array<Word, kRootCount>& roots) {
 	t[slot(0)] = 1;
 	t[slot(0) + 8] = quotient(1);
 	for (int level = 0; level < kRootCount; ++level) {
@@ -147,40 +147,16 @@ inline void radix4(Vec* a, size_t h, const Word* x, const Word* y) {
 	}
 }
 
-inline void forward(Vec* a, size_t h, const Word* x, const Word* y) {
-	radix4<false, false>(a, h, x, y);
+template<bool Inverse>
+[[gnu::noinline]] inline void stage4(Vec* a, size_t count, const Word* table, size_t k) {
+	for (size_t j = 0; j < count; ++j, ++k)
+		radix4<Inverse, false>(a + 16 * j, 4, table + slot(k), table + slot(2 * k));
 }
-inline void inverse(Vec* a, size_t h, const Word* x, const Word* y) {
-	radix4<true, false>(a, h, x, y);
-}
-inline void forward_identity(Vec* a, size_t h, const Word* y) {
-	radix4<false, true>(a, h, y, y);
-}
-inline void inverse_identity(Vec* a, size_t h, const Word* y) {
-	radix4<true, true>(a, h, y, y);
-}
-
-}
-
-namespace blocked_poly::kernels {
-
-using Vec = __m256i;
-
-inline constexpr Word kP = 998244353, k2P = 2 * kP;
-
-[[gnu::noinline]] inline void forward_h4(Vec* a, size_t count, const Word* table, size_t k) {
-	for (size_t j = 0; j < count; ++j)
-		blocked_ntt::kernels::forward(a + 16 * j, 4, table + blocked_ntt::detail::slot(k + j), table + blocked_ntt::detail::slot(2 * (k + j)));
-}
-
-[[gnu::noinline]] inline void inverse_h4(Vec* a, size_t count, const Word* table, size_t k) {
-	for (size_t j = 0; j < count; ++j)
-		blocked_ntt::kernels::inverse(a + 16 * j, 4, table + blocked_ntt::detail::slot(k + j), table + blocked_ntt::detail::slot(2 * (k + j)));
-}
-
 }
 
 namespace blocked_poly {
+namespace ntt = blocked_ntt::detail;
+using ntt::multiply_mod;
 
 inline constexpr Word kModulus = blocked_ntt::kModulus;
 
@@ -209,13 +185,13 @@ private:
 
 namespace detail {
 
-using blocked_ntt::detail::add, blocked_ntt::detail::broadcast, blocked_ntt::detail::diff, blocked_ntt::detail::Factor, blocked_ntt::detail::kP, blocked_ntt::detail::kR, blocked_ntt::detail::reduce, blocked_ntt::detail::slot, blocked_ntt::detail::Vec;
+using ntt::add, ntt::broadcast, ntt::diff, ntt::Factor, ntt::kP, ntt::kR, ntt::reduce, ntt::slot, ntt::Vec;
 
 inline constexpr auto kInverseScales = [] {
-	std::array<std::array<Word, blocked_ntt::kMaxLog + 1>, 2> s{};
+	array<array<Word, blocked_ntt::kMaxLog + 1>, 2> s{};
 	for (int lg = 3; lg <= blocked_ntt::kMaxLog; ++lg) {
-		s[0][lg] = blocked_ntt::detail::power(Word(1) << (lg - 3), kP - 2);
-		s[1][lg] = blocked_ntt::detail::multiply_mod(s[0][lg], kR);
+		s[0][lg] = ntt::power(Word(1) << (lg - 3), kP - 2);
+		s[1][lg] = multiply_mod(s[0][lg], kR);
 	}
 	return s;
 }();
@@ -250,7 +226,7 @@ inline Vec low_difference(Vec x, Vec y) {
 
 inline Vec difference(Vec x, Vec y) { return reduce(_mm256_sub_epi32(add(x, broadcast(kP)), y), kP); }
 
-inline Vec times(Vec x, const Factor& w) { return blocked_ntt::detail::multiply(x, w); }
+inline Vec times(Vec x, const Factor& w) { return ntt::multiply(x, w); }
 
 inline Factor entry(const Word* table, size_t k) {
 	const Word* e = table + slot(k);
@@ -405,7 +381,7 @@ struct InverseProductBottom {
 template <size_t K>
 struct InverseProductSumBottom {
 	static constexpr bool kForward = false, kInverse = true;
-	std::array<InverseProductBottom, K> terms;
+	array<InverseProductBottom, K> terms;
 
 	void prepare(size_t g, Window (&window)[K][4]) const {
 		for (size_t k = 0; k < K; ++k) terms[k].prepare(g, window[k]);
@@ -458,9 +434,9 @@ public:
 	void visit(Word* a, size_t nv, size_t k) const {
 		if (nv <= kTile) return tile(a, nv, k);
 		const size_t h = nv / 4;
-		if constexpr (Bottom::kForward) forward(a, h, k);
+		if constexpr (Bottom::kForward) stage<false>(a, h, k);
 		for (size_t t = 0; t < 4; ++t) visit(a + 8 * t * h, h, 4 * k + t);
-		if constexpr (Bottom::kInverse) inverse(a, h, k);
+		if constexpr (Bottom::kInverse) stage<true>(a, h, k);
 	}
 
 private:
@@ -469,27 +445,25 @@ private:
 	void tile(Word* a, size_t nv, size_t k) const {
 		if constexpr (Bottom::kForward) {
 			for (size_t h = nv / 4; h >= 16; h /= 4)
-				for (size_t j = 0, g = k * (nv / (4 * h)); j < nv; j += 4 * h, ++g) forward(a + 8 * j, h, g);
-			if (nv >= 16) kernels::forward_h4(vectors(a), nv / 16, r_, k * (nv / 16));
+				for (size_t j = 0, g = k * (nv / (4 * h)); j < nv; j += 4 * h, ++g) stage<false>(a + 8 * j, h, g);
+			if (nv >= 16) blocked_ntt::kernels::stage4<false>(vectors(a), nv / 16, r_, k * (nv / 16));
 		}
 		bottom_(a, nv / 4, k * (nv / 4));
 		if constexpr (Bottom::kInverse) {
-			if (nv >= 16) kernels::inverse_h4(vectors(a), nv / 16, ir_, k * (nv / 16));
+			if (nv >= 16) blocked_ntt::kernels::stage4<true>(vectors(a), nv / 16, ir_, k * (nv / 16));
 			for (size_t h = 16; h < nv; h *= 4)
-				for (size_t j = 0, g = k * (nv / (4 * h)); j < nv; j += 4 * h, ++g) inverse(a + 8 * j, h, g);
+				for (size_t j = 0, g = k * (nv / (4 * h)); j < nv; j += 4 * h, ++g) stage<true>(a + 8 * j, h, g);
 		}
 	}
 
 	static Vec* vectors(Word* a) { return reinterpret_cast<Vec*>(a); }
 
-	void forward(Word* a, size_t h, size_t k) const {
-		if (k == 0) return blocked_ntt::kernels::forward_identity(vectors(a), h, r_);
-		blocked_ntt::kernels::forward(vectors(a), h, r_ + slot(k), r_ + slot(2 * k));
-	}
-
-	void inverse(Word* a, size_t h, size_t k) const {
-		if (k == 0) return blocked_ntt::kernels::inverse_identity(vectors(a), h, ir_);
-		blocked_ntt::kernels::inverse(vectors(a), h, ir_ + slot(k), ir_ + slot(2 * k));
+	template<bool Inverse>
+	void stage(Word* a, size_t h, size_t k) const {
+		using blocked_ntt::kernels::radix4;
+		const Word* roots = Inverse ? ir_ : r_;
+		if (!k) radix4<Inverse, true>(vectors(a), h, roots, roots);
+		else radix4<Inverse, false>(vectors(a), h, roots + slot(k), roots + slot(2 * k));
 	}
 
 	const Word *r_, *ir_;
@@ -621,7 +595,7 @@ template <class Input, class Bottom>
 	const detail::Recursion recursion(roots, inverse_roots, bottom);
 	const size_t nv = a.size() / 8;
 	auto* v = reinterpret_cast<Vec*>(a.data());
-	if (std::countr_zero(nv) % 2 == 0) {
+	if (countr_zero(nv) % 2 == 0) {
 		const size_t h = nv / 4;
 		if constexpr (Bottom::kForward) forward_top4(in, v, h, roots);
 		for (size_t t = 0; t < 4; ++t) recursion.visit(a.data() + 8 * t * h, h, t);
@@ -639,16 +613,16 @@ class Transform {
 public:
 	static constexpr int kMinLog = 6, kMaxLog = blocked_ntt::kMaxLog;
 
-	static constexpr size_t words(int lg_max) { return Arena::footprint(2 * blocked_ntt::detail::table_words(lg_max)); }
+	static constexpr size_t words(int lg_max) { return Arena::footprint(2 * ntt::table_words(lg_max)); }
 
 	Transform(Arena& arena, int lg_max) : lg_max_(lg_max) {
 		if (lg_max < kMinLog || lg_max > kMaxLog) std::abort();
-		const size_t table = blocked_ntt::detail::table_words(lg_max), entries = (size_t(1) << lg_max) / 16;
+		const size_t table = ntt::table_words(lg_max), entries = (size_t(1) << lg_max) / 16;
 		roots_ = arena.take(2 * table).data();
 		if (!arena.zero_initialized()) std::fill_n(roots_, 2 * table, 0u);
 		inverse_roots_ = roots_ + table;
-		blocked_ntt::detail::build_table(roots_, entries, blocked_ntt::detail::kRoots[0]);
-		blocked_ntt::detail::build_table(inverse_roots_, entries, blocked_ntt::detail::kRoots[1]);
+		ntt::build_table(roots_, entries, ntt::kRoots[0]);
+		ntt::build_table(inverse_roots_, entries, ntt::kRoots[1]);
 	}
 
 	int lg_max() const { return lg_max_; }
@@ -669,7 +643,7 @@ public:
 		const detail::Recursion recursion(roots_, inverse_roots_, ForwardBottom{roots_});
 		const size_t nv = out.size() / 8;
 		auto* v = reinterpret_cast<Vec*>(out.data());
-		if (std::countr_zero(nv) % 2 == 0) {
+		if (countr_zero(nv) % 2 == 0) {
 			for (size_t j = 0; j < nv; ++j) v[j] = src(j);
 			return recursion.visit(out.data(), nv, 1);
 		}
@@ -712,7 +686,7 @@ public:
 		ConstWords a, b;
 	};
 
-	void inverse_product_sum(std::span<const Pair> pairs, Words out, Half output = Half::kBoth) const {
+	void inverse_product_sum(span<const Pair> pairs, Words out, Half output = Half::kBoth) const {
 		switch (pairs.size()) {
 			case 1: return inverse_product(pairs[0].a, pairs[0].b, out, output);
 			case 2: return inverse_products<2>(pairs, out, output);
@@ -745,16 +719,16 @@ public:
 protected:
 	Word inverse_scale(size_t n, bool montgomery) const {
 		check_length(n);
-		return detail::kInverseScales[montgomery][std::countr_zero(n)];
+		return detail::kInverseScales[montgomery][countr_zero(n)];
 	}
 
 	void check_length(size_t n) const {
-		const int lg = std::countr_zero(n);
+		const int lg = countr_zero(n);
 		if (!std::has_single_bit(n) || lg < kMinLog || lg > lg_max_) std::abort();
 	}
 
 	template <size_t K>
-	void inverse_products(std::span<const Pair> pairs, Words out, Half output) const {
+	void inverse_products(span<const Pair> pairs, Words out, Half output) const {
 		detail::InverseProductSumBottom<K> bottom{};
 		for (size_t k = 0; k < K; ++k) bottom.terms[k] = {{roots_, inverse_roots_, pairs[k].b.data()}, pairs[k].a.data()};
 		inverse_with(bottom, out, output);
@@ -802,7 +776,7 @@ inline Vec load_padded(ConstWords f, size_t at) {
 }
 
 inline Vec first_lanes(size_t count) {
-	return _mm256_cmpgt_epi32(broadcast(Word(std::min<size_t>(count, 8))),
+	return _mm256_cmpgt_epi32(broadcast(Word(min<size_t>(count, 8))),
 							_mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
 }
 inline void store_first(Word* p, Vec x, size_t count) {
@@ -828,7 +802,7 @@ private:
 	Vec value_;
 };
 
-inline Word scalar_inverse(Word x) { return blocked_ntt::detail::power(x, kP - 2); }
+inline Word scalar_inverse(Word x) { return ntt::power(x, kP - 2); }
 
 template <class A>
 void divide_by_index(size_t first, Words out, const A& a, Word factor = 1) {
@@ -863,12 +837,12 @@ void divide_by_index(size_t first, Words out, const A& a, Word factor = 1) {
 	Word running = 1;
 	for (size_t l = 0; l < 8; ++l) {
 		inverse[l] = running;
-		running = blocked_ntt::detail::multiply_mod(running, total[l]);
+		running = multiply_mod(running, total[l]);
 	}
-	running = blocked_ntt::detail::multiply_mod(scalar_inverse(running), blocked_ntt::detail::multiply_mod(kR, factor));
+	running = multiply_mod(scalar_inverse(running), multiply_mod(kR, factor));
 	for (size_t l = 8; l-- > 0;) {
-		inverse[l] = blocked_ntt::detail::multiply_mod(inverse[l], running);
-		running = blocked_ntt::detail::multiply_mod(running, total[l]);
+		inverse[l] = multiply_mod(inverse[l], running);
+		running = multiply_mod(running, total[l]);
 	}
 
 	const Vec inv_left = montgomery(load(inverse), right), inv_right = montgomery(load(inverse), left);
@@ -894,25 +868,25 @@ void divide_by_index(size_t first, Words out, const A& a, Word factor = 1) {
 }
 
 inline Word mint_scalar(Word x) { return x; }
-inline unsigned mint_scalar(mint x) { return std::min(x.v, x.v - mint::mod()); }
+inline unsigned mint_scalar(mint x) { return min(x.v, x.v - mint::mod()); }
 inline void copy_coefficients(const mint *in, Words out) {
 	for (size_t i = 0; i < out.size(); ++i) out[i] = mint_scalar(in[i]);
 }
-template <class T> inline detail::Vec coefficients(std::span<const T> f, size_t at) {
+template <class T> inline detail::Vec coefficients(span<const T> f, size_t at) {
 	detail::Vec value;
 	std::memcpy(&value, f.data() + at, sizeof(value));
 	if constexpr (std::is_same_v<T, mint>) return detail::reduce(value, detail::kP);
 	else return value;
 }
 
-template <class T> inline void derivative_impl(std::span<const T> f, Words d) {
+template <class T> inline void derivative_impl(span<const T> f, Words d) {
 	using namespace detail;
-	const size_t n = d.size(), full = std::min(n, f.size() > 0 ? f.size() - 1 : 0) / 8 * 8;
+	const size_t n = d.size(), full = min(n, f.size() > 0 ? f.size() - 1 : 0) / 8 * 8;
 	Indices index(1);
 	for (size_t i = 0; i < full; i += 8, index.next())
 		store_unaligned(d.data() + i, canonical(montgomery(coefficients(f, i + 1), index.value())));
 	for (size_t i = full; i < n; ++i)
-		d[i] = i + 1 < f.size() ? blocked_ntt::detail::multiply_mod(Word(i + 1), mint_scalar(f[i + 1])) : 0;
+		d[i] = i + 1 < f.size() ? multiply_mod(Word(i + 1), mint_scalar(f[i + 1])) : 0;
 }
 
 inline void derivative(ConstWords f, Words d) { derivative_impl(f, d); }
@@ -938,11 +912,10 @@ inline Word direct_product(const Word* a, const Word* b, size_t n) {
 }
 
 inline void inverse_direct(ConstWords f, Words g, Word inv0 = 0) {
-	using blocked_ntt::detail::multiply_mod;
-	if (!inv0) inv0 = blocked_ntt::detail::power(f[0], kP - 2);
+	if (!inv0) inv0 = ntt::power(f[0], kP - 2);
 	g[0] = inv0;
 	for (size_t i = 1; i < g.size(); ++i) {
-		const size_t count = std::min(i, f.size() - 1);
+		const size_t count = min(i, f.size() - 1);
 		const Word sum = direct_product(f.data() + 1, g.data() + i - count, count);
 		g[i] = multiply_mod(sum ? kP - sum : 0, inv0);
 	}
@@ -951,7 +924,7 @@ inline void inverse_direct(ConstWords f, Words g, Word inv0 = 0) {
 }
 
 inline int inverse_log(size_t n) {
-	return std::max(Transform::kMinLog, int(std::bit_width(std::max<size_t>(n, 2) - 1)));
+	return max(Transform::kMinLog, int(std::bit_width(max<size_t>(n, 2) - 1)));
 }
 
 inline size_t inverse_scratch(size_t n) { return 2 * Arena::footprint(size_t(1) << inverse_log(n)); }
@@ -960,7 +933,7 @@ inline void inverse_step(const Transform& t, ConstWords f, ConstWords g,
 						Words to, Words gt, Words work, Word scale = detail::kP - 1) {
 	const size_t k = g.size();
 	t.forward(g, 0, gt);
-	t.cyclic_product(f.first(std::min(2 * k, f.size())), 0, work, gt, Half::kUpper);
+	t.cyclic_product(f.first(min(2 * k, f.size())), 0, work, gt, Half::kUpper);
 	t.cyclic_product(work.subspan(k), k, work, gt, Half::kUpper, scale);
 	if (to.data() != work.data() + k) std::copy_n(work.begin() + std::ptrdiff_t(k), to.size(), to.begin());
 }
@@ -968,11 +941,11 @@ inline void inverse_step(const Transform& t, ConstWords f, ConstWords g,
 inline void inverse(const Transform& t, ConstWords f, Words g,
 					Words scratch) {
 	const size_t n = g.size();
-	size_t k = std::min(n, detail::kInverseBase);
+	size_t k = min(n, detail::kInverseBase);
 	detail::inverse_direct(f, g.first(k));
 	for (; k < n; k *= 2) {
 		const size_t len = 2 * k;
-		inverse_step(t, f, g.first(k), g.subspan(k, std::min(k, n - k)), scratch.first(len),
+		inverse_step(t, f, g.first(k), g.subspan(k, min(k, n - k)), scratch.first(len),
 					scratch.subspan(Arena::footprint(len), len));
 	}
 }
@@ -984,9 +957,8 @@ inline constexpr size_t kLogBase = 64;
 inline constexpr size_t kLogBlocks = 4;
 
 inline void log_direct(ConstWords f, Words g) {
-	using blocked_ntt::detail::multiply_mod;
 	Word a[kLogBase] = {}, inv[kLogBase] = {0, 1}, kg[kLogBase] = {};
-	std::copy_n(f.begin(), std::min(f.size(), g.size()), a);
+	std::copy_n(f.begin(), min(f.size(), g.size()), a);
 	for (size_t i = 2; i < g.size(); ++i) inv[i] = multiply_mod(kP - kP / Word(i), inv[kP % i]);
 	g[0] = 0;
 	for (size_t i = 1; i < g.size(); ++i) {
@@ -997,21 +969,21 @@ inline void log_direct(ConstWords f, Words g) {
 }
 
 inline size_t log_block(size_t n) {
-	return std::max<size_t>(32, std::bit_ceil((n - 1 + kLogBlocks - 1) / kLogBlocks));
+	return max<size_t>(32, std::bit_ceil((n - 1 + kLogBlocks - 1) / kLogBlocks));
 }
 
 inline size_t log_blocks(size_t n) { return (n - 1 + log_block(n) - 1) / log_block(n); }
 
-template <class T> inline void subtract_derivative(std::span<const T> f, size_t first, size_t count,
+template <class T> inline void subtract_derivative(span<const T> f, size_t first, size_t count,
 									Word* out, size_t size) {
-	const size_t inside = f.size() > first + 1 ? std::min(count, f.size() - first - 1) : 0, full = inside / 8 * 8;
+	const size_t inside = f.size() > first + 1 ? min(count, f.size() - first - 1) : 0, full = inside / 8 * 8;
 	Indices index(first + 1);
 	for (size_t c = 0; c < full; c += 8, index.next()) {
 		const Vec d = canonical(montgomery(coefficients(f, first + 1 + c), index.value()));
 		store_unaligned(out + c, reduce(_mm256_sub_epi32(add(d, broadcast(kP)), load_unaligned(out + size + c)), kP));
 	}
 	for (size_t c = full; c < count; ++c) {
-		const Word d = c < inside ? blocked_ntt::detail::multiply_mod(Word(first + 1 + c), mint_scalar(f[first + 1 + c])) : 0;
+		const Word d = c < inside ? multiply_mod(Word(first + 1 + c), mint_scalar(f[first + 1 + c])) : 0;
 		out[c] = (d + kP - out[size + c]) % kP;
 	}
 }
@@ -1082,9 +1054,9 @@ struct SideProductBottom {
 	}
 };
 
-inline size_t log_buffers(size_t n) { return std::max<size_t>(log_blocks(n) + 2, 3); }
+inline size_t log_buffers(size_t n) { return max<size_t>(log_blocks(n) + 2, 3); }
 
-inline Vec mint_load(std::span<const mint> f, size_t at) {
+inline Vec mint_load(span<const mint> f, size_t at) {
 	if (at + 8 <= f.size()) {
 		Vec value;
 		std::memcpy(&value, f.data() + at, sizeof(value));
@@ -1096,7 +1068,7 @@ inline Vec mint_load(std::span<const mint> f, size_t at) {
 }
 class MintSource {
 public:
-	explicit MintSource(std::span<const mint> f) : f_(f), full_(f.size() / 8), touched_((f.size() + 7) / 8) {}
+	explicit MintSource(span<const mint> f) : f_(f), full_(f.size() / 8), touched_((f.size() + 7) / 8) {}
 	Vec operator()(size_t v) const {
 		if (v < full_) {
 			Vec value;
@@ -1108,11 +1080,11 @@ public:
 	}
 	bool within(size_t lo, size_t hi) const { return touched_ == 0 || (lo == 0 && touched_ <= hi); }
 private:
-	[[gnu::noinline]] static Vec edge(std::span<const mint> f, size_t at) { return mint_load(f, at); }
-	std::span<const mint> f_;
+	[[gnu::noinline]] static Vec edge(span<const mint> f, size_t at) { return mint_load(f, at); }
+	span<const mint> f_;
 	size_t full_, touched_;
 };
-inline void mint_forward(const Transform& t, std::span<const mint> f, Words out) {
+inline void mint_forward(const Transform& t, span<const mint> f, Words out) {
 	transform_with(out, MintSource(f), ForwardBottom{t.roots()}, t.roots(), t.inverse_roots(), 0, Half::kBoth);
 }
 
@@ -1131,15 +1103,15 @@ template <class Input, class Sink, class Transformed = NoLogTransform>
 	inverse(t, prefix, ht.first(k), scratch.subspan(Arena::footprint(len), inverse_scratch(k)));
 	t.forward(ht.first(k), 0, ht);
 	for (size_t s = 1; s < blocks; ++s) {
-		const size_t from = std::min(f.size(), (s - 1) * k);
-		if constexpr (std::is_same_v<Input, std::span<const mint>>) mint_forward(t, f.subspan(from, std::min(f.size() - from, len)), window(s));
-		else t.forward(f.subspan(from, std::min(f.size() - from, len)), 0, window(s));
+		const size_t from = min(f.size(), (s - 1) * k);
+		if constexpr (std::is_same_v<Input, span<const mint>>) mint_forward(t, f.subspan(from, min(f.size() - from, len)), window(s));
+		else t.forward(f.subspan(from, min(f.size() - from, len)), 0, window(s));
 	}
 	for (size_t j = 0; j < blocks; ++j) {
-		const size_t first = j * k, count = std::min(k, n - 1 - first);
+		const size_t first = j * k, count = min(k, n - 1 - first);
 		const Words work = j == 0 ? q0 : buffer(blocks + 1);
 		if (j == 0) {
-			derivative_impl(f.first(std::min(f.size(), count + 1)), work.first(count));
+			derivative_impl(f.first(min(f.size(), count + 1)), work.first(count));
 		} else {
 			if (j == 1) {
 				t.inverse_product(window(1), q0, work, Half::kUpper);
@@ -1172,7 +1144,7 @@ template <class Sink, class Transformed = NoLogTransform>
 }
 
 
-inline int log_derivative_log(size_t n) { return std::countr_zero(2 * log_block(n)); }
+inline int log_derivative_log(size_t n) { return countr_zero(2 * log_block(n)); }
 
 inline size_t log_derivative_scratch(size_t n) { return log_buffers(n) * Arena::footprint(2 * log_block(n)); }
 
@@ -1194,13 +1166,35 @@ inline void log(const Transform& t, ConstWords f, Words g,
 	g[0] = 0;
 }
 
-inline void native_log(const mint *in, size_t input, std::vector<mint> &out, size_t n, bool integrate) {
+template<bool Canonical = true>
+inline void append_scaled(ConstWords a, vector<mint> &out, Word scale) {
+	using namespace detail;
+	static_assert(sizeof(mint) == sizeof(Word) && std::is_trivially_copyable_v<mint>);
+	if (scale == 1) return append_fps_words<true>(out, a.data(), a.size());
+	if (a.size() > out.max_size() - out.size()) throw std::length_error("fps output");
+	prepare_fps_output(out, out.size() + a.size());
+	const Factor factor(scale);
+	array<mint, 64> batch;
+	size_t i = 0;
+	for (; i + 64 <= a.size(); i += 64) {
+#pragma GCC unroll 8
+		for (size_t j = 0; j < 64; j += 8) {
+			Vec x = times(load_unaligned(a.data() + i + j), factor);
+			if constexpr (Canonical) x = reduce(x, kP);
+			std::memcpy(static_cast<void*>(batch.data() + j), &x, sizeof(x));
+		}
+		out.insert(out.end(), batch.begin(), batch.end());
+	}
+	for (; i < a.size(); ++i) out.emplace_back(mint::word(multiply_mod(a[i], scale)));
+}
+
+inline void native_log(const mint *in, size_t input, vector<mint> &out, size_t n, bool integrate) {
 	prepare_fps_output(out, n);
 	out.emplace_back(0);
-	const size_t c = std::min(input, n);
+	const size_t c = min(input, n);
 	const int lg = detail::log_derivative_log(n);
 	const bool direct = n >= 262144;
-	const auto prefix_size = direct ? std::min(c, detail::log_block(n)) : c;
+	const auto prefix_size = direct ? min(c, detail::log_block(n)) : c;
 	Arena arena(Transform::words(lg) + Arena::footprint(prefix_size) + Arena::footprint(log_scratch(n)));
 	const Transform t(arena, lg);
 	auto f = arena.take(prefix_size), scratch = arena.take(log_scratch(n));
@@ -1208,13 +1202,13 @@ inline void native_log(const mint *in, size_t input, std::vector<mint> &out, siz
 	const auto sink = [&out, integrate, n](size_t first, ConstWords q) __attribute__((target("avx2"))) {
 		if (integrate) {
 			auto *work = const_cast<Word *>(q.data()) + detail::log_block(n);
-			detail::divide_by_index(first + 1, {work, q.size()}, [q](size_t i) __attribute__((target("avx2"))) { return detail::load(q.data() + i); }, blocked_ntt::detail::kR);
+			detail::divide_by_index(first + 1, {work, q.size()}, [q](size_t i) __attribute__((target("avx2"))) { return detail::load(q.data() + i); }, ntt::kR);
 		}
 		const auto *values = integrate ? q.data() + detail::log_block(n) : q.data();
 		if (integrate) append_fps_words<true>(out, values, q.size());
 		else append_fps_words<false>(out, values, q.size());
 	};
-	if (direct) detail::log_derivative(t, std::span<const mint>(in, c), n, scratch, f, sink);
+	if (direct) detail::log_derivative(t, span<const mint>(in, c), n, scratch, f, sink);
 	else detail::log_derivative(t, f, n, scratch, sink);
 }
 }

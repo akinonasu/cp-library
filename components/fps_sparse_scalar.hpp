@@ -26,8 +26,7 @@ struct ScalarSparseSeries : SparseTerms {
 				return out;
 			}
 		}
-		int stride = 0;
-		for (auto [j, x] : terms) stride = std::gcd(stride, j);
+		const int stride = SparseTerms::stride(terms);
 		const int count = (n - 1) / stride + 1;
 		for (auto &[j, x] : terms) j /= stride;
 		if constexpr (kind == Kind::exponential) for (auto &[j, x] : terms) x *= mint(j);

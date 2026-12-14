@@ -146,9 +146,9 @@ public:
 		}
 		const Subtrees subtrees(roots_, inverse_roots_);
 		for (size_t t = 0; t < 4; ++t) subtrees.visit(av + t * q, bv + t * q, q, t);
-		ntt::kernels::inverse_identity(av, q, inverse_roots_);
+		ntt::kernels::radix4<true, true>(av, q, inverse_roots_, inverse_roots_);
 		for (size_t t = 4; t < 8; ++t) subtrees.visit(av + t * q, bv + t * q, q, t);
-		ntt::kernels::inverse(av + 4 * q, q, inverse_roots_ + slot(1), inverse_roots_ + slot(2));
+		ntt::kernels::radix4<true, false>(av + 4 * q, q, inverse_roots_ + slot(1), inverse_roots_ + slot(2));
 		output();
 		return b_;
 	}

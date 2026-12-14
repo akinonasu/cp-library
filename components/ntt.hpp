@@ -538,33 +538,27 @@ struct NTT : mint_detail::Ops {
 			if (stride < n) stage8<true>(a, stride, n);
 		}
 	}
+	template<bool Reuse>
+	__attribute__((target("avx2"))) void inverse_product8(U *a, U *b, int n) const {
+		inverse_partial8<false>(a, n);
+		for (int i = 0; i < n; i += 64) {
+			U ws[8], qs[8];
+			for (int j = 0; j < 8; ++j) {
+				int k = i / 8 + j;
+				ws[j] = (k & 1) ? mod - roots[k / 2] : roots[k / 2];
+				qs[j] = (k & 1) ? ~root_quotients[k / 2] : root_quotients[k / 2];
+			}
+			inverse_leaf_products8<8, Reuse>(a + i, b + i, ws, qs);
+		}
+		inverse_partial8<true>(a, n);
+	}
 	__attribute__((target("avx2"))) void inverse_newton8(U *a, U *b, int n) const {
-		assert(n >= 64 && !(n & (n - 1)) && n <= (1 << 23) && static_cast<int>(roots.size()) >= n / 16);
+		assert(n >= 64 && !(n & (n - 1)) && n <= (1 << 23) && int(roots.size()) >= n / 16);
 		std::copy_n(b, n / 2, b + n / 2);
 		inverse_partial8<false>(b, n, n / 2);
-		inverse_partial8<false>(a, n);
-		for (int i = 0; i < n; i += 64) {
-			U ws[8], qs[8];
-			for (int j = 0; j < 8; ++j) {
-				int k = i / 8 + j;
-				ws[j] = (k & 1) ? mod - roots[k / 2] : roots[k / 2];
-				qs[j] = (k & 1) ? ~root_quotients[k / 2] : root_quotients[k / 2];
-			}
-			inverse_leaf_products8<8>(a + i, b + i, ws, qs);
-		}
-		inverse_partial8<true>(a, n);
+		inverse_product8<false>(a, b, n);
 		std::fill_n(a, n / 2, U(0));
-		inverse_partial8<false>(a, n);
-		for (int i = 0; i < n; i += 64) {
-			U ws[8], qs[8];
-			for (int j = 0; j < 8; ++j) {
-				int k = i / 8 + j;
-				ws[j] = (k & 1) ? mod - roots[k / 2] : roots[k / 2];
-				qs[j] = (k & 1) ? ~root_quotients[k / 2] : root_quotients[k / 2];
-			}
-			inverse_leaf_products8<8, true>(a + i, b + i, ws, qs);
-		}
-		inverse_partial8<true>(a, n);
+		inverse_product8<true>(a, b, n);
 		U norm = mod - (mod - 1) / (n / 8);
 		scale8(a + n / 2, n / 2, mod - (unsigned long long)norm * norm % mod);
 	}
@@ -686,7 +680,7 @@ struct NTT : mint_detail::Ops {
 };
 inline NTT &ntt_plan(int size) {
 	static NTT t(1, false);
-	if (static_cast<int>(t.roots.size()) < size) t = NTT(size, false);
+	if (int(t.roots.size()) < size) t = NTT(size, false);
 	return t;
 }
 
@@ -694,7 +688,7 @@ inline NTT &ntt_plan(int size) {
 
 inline void ntt(std::vector<mint> &a, bool inverse = false) {
 	assert(!a.empty() && !(a.size() & (a.size() - 1)) && a.size() <= (1U << 23));
-	int n = static_cast<int>(a.size());
+	int n = int(a.size());
 	auto &t = fps_detail::ntt_plan(std::max(1, n / 2));
 	auto reorder = [&] {
 		for (int i = 1, j = 0; i < n; ++i) {
