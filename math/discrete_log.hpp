@@ -2,12 +2,17 @@
 #define DISCRETE_LOG_HPP
 
 #include "../components/barrett32.hpp"
+#include "../components/compiler_features.hpp"
+#include "../components/splitmix64.hpp"
 #include "factorize.hpp"
 #include <bit>
 #include <cmath>
 #include <numeric>
 #include <optional>
 #include <vector>
+#if CP_GNU_X86
+#include <immintrin.h>
+#endif
 
 namespace discrete_log_detail {
 inline std::uint32_t inverse(std::uint32_t x, std::uint32_t mod) {
@@ -18,6 +23,75 @@ inline std::uint32_t inverse(std::uint32_t x, std::uint32_t mod) {
 	}
 	return std::uint32_t(u < 0 ? u + mod : u);
 }
+
+#if CP_GNU_X86
+[[gnu::target("avx2")]]
+inline std::uint32_t rho(std::uint32_t a, std::uint32_t b, const Barrett32 &m, std::uint32_t order) {
+	using U = std::uint32_t;
+	using V = __m256i;
+	constexpr int groups = 3, lanes = groups * 8;
+	struct Hit { U value, exponent, round; };
+	Hit table[512]{};
+	SplitMix64 rng((std::uint64_t(a) << 32) | b);
+	alignas(32) U jump[8], factor[8], quotient[8], values[lanes], powers[lanes];
+	for (int i = 0; i < 8; ++i) {
+		jump[i] = rng() % order;
+		factor[i] = m.mul(b, m.pow(a, jump[i]));
+		quotient[i] = (std::uint64_t(factor[i]) << 32) / m.mod;
+	}
+	for (int i = 0; i < lanes; ++i) {
+		values[i] = i ? m.mul(values[i - 1], a) : 1;
+		powers[i] = i;
+	}
+	const U root = std::sqrt(double(order));
+	const U interval = std::bit_floor(root / 64);
+	const auto mask = _mm256_set1_epi32((interval - 1) * 8);
+	const auto p = _mm256_set1_epi32(m.mod), q = _mm256_set1_epi32(order);
+	const auto step = _mm256_load_si256(reinterpret_cast<const V *>(jump));
+	const auto multipliers = _mm256_load_si256(reinterpret_cast<const V *>(factor));
+	const auto quotients = _mm256_load_si256(reinterpret_cast<const V *>(quotient));
+	V state[groups], exponent[groups];
+	for (int i = 0; i < groups; ++i) {
+		state[i] = _mm256_load_si256(reinterpret_cast<const V *>(values + 8 * i));
+		exponent[i] = _mm256_load_si256(reinterpret_cast<const V *>(powers + 8 * i));
+	}
+	const U limit = 5 * root / lanes + 5 * interval;
+	for (U t = 1; t <= limit; ++t) {
+		U hits = 0;
+#pragma GCC unroll 3
+		for (int i = 0; i < groups; ++i) {
+			auto x = state[i];
+			auto r = _mm256_permutevar8x32_epi32(multipliers, x);
+			auto s = _mm256_permutevar8x32_epi32(quotients, x);
+			auto e = _mm256_add_epi32(exponent[i], _mm256_permutevar8x32_epi32(step, x));
+			exponent[i] = _mm256_min_epu32(e, _mm256_sub_epi32(e, q));
+			auto even = _mm256_mul_epu32(x, s);
+			auto odd = _mm256_mul_epu32(_mm256_srli_epi64(x, 32), _mm256_srli_epi64(s, 32));
+			auto approx = _mm256_blend_epi32(_mm256_srli_epi64(even, 32), odd, 0xaa);
+			auto v = _mm256_sub_epi32(_mm256_mullo_epi32(x, r), _mm256_mullo_epi32(approx, p));
+			state[i] = _mm256_min_epu32(v, _mm256_sub_epi32(v, p));
+			auto hit = _mm256_cmpeq_epi32(_mm256_and_si256(state[i], mask), _mm256_setzero_si256());
+			hits |= U(_mm256_movemask_ps(_mm256_castsi256_ps(hit))) << (8 * i);
+		}
+		if (!hits) continue;
+		for (int i = 0; i < groups; ++i) {
+			_mm256_store_si256(reinterpret_cast<V *>(values + 8 * i), state[i]);
+			_mm256_store_si256(reinterpret_cast<V *>(powers + 8 * i), exponent[i]);
+		}
+		do {
+			int i = std::countr_zero(hits);
+			hits &= hits - 1;
+			auto &h = table[(values[i] * 0x9e3779b9u) >> 23];
+			if (h.value == values[i] && h.round != t) {
+				U d = std::uint64_t(h.exponent + order - powers[i]) * inverse(t - h.round, order) % order;
+				return m.pow(a, d) == b ? d : 0;
+			}
+			h = {values[i], powers[i], t};
+		} while (hits);
+	}
+	return 0;
+}
+#endif
 
 struct BabySteps {
 	std::vector<std::uint64_t> table;
@@ -39,6 +113,11 @@ inline std::optional<std::uint32_t> search(std::uint32_t a, std::uint32_t b, con
 		if (value == b) return j;
 		if (j && value == 1) return std::nullopt;
 	}
+#if CP_GNU_X86
+	if (order >= (1u << 18) && m.mod < (1u << 31) && __builtin_cpu_supports("avx2")) {
+		if (auto d = rho(a, b, m, order)) return d;
+	}
+#endif
 	if (steps.table.empty()) {
 		const std::uint64_t work = std::uint64_t(order) * steps.digits;
 		steps.step = std::sqrt(double(work));
@@ -96,7 +175,7 @@ inline std::optional<std::uint32_t> discrete_log(std::uint64_t a, std::uint64_t 
 	for (auto &[p, e] : factors) while (e && m.pow(a, order / p) == 1) order /= p, --e;
 	if (m.pow(b, order) != 1) return std::nullopt;
 	std::uint64_t answer = 0, period = 1;
-	std::uint32_t inverse_a = m.pow(a, order - 1);
+	std::uint32_t inverse_a = 0;
 	for (auto [p, e] : factors) if (e) {
 		discrete_log_detail::BabySteps steps(e);
 		std::uint32_t base = m.pow(a, order / p), target = b, residue = 0, power = 1, exponent = order;
@@ -106,7 +185,10 @@ inline std::optional<std::uint32_t> discrete_log(std::uint64_t a, std::uint64_t 
 			if (!digit) return std::nullopt;
 			std::uint32_t term = *digit * power;
 			residue += term, power *= p;
-			target = m.mul(target, m.pow(inverse_a, term));
+			if (i + 1 < e) {
+				if (!inverse_a) inverse_a = m.pow(a, order - 1);
+				target = m.mul(target, m.pow(inverse_a, term));
+			}
 		}
 		std::uint32_t delta = (std::uint64_t(residue) + power - answer % power) % power;
 		delta = std::uint64_t(delta) * discrete_log_detail::inverse(period % power, power) % power;
