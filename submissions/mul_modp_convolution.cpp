@@ -86,6 +86,7 @@ inline std::vector<std::uint32_t> generate(std::size_t n, std::uint32_t root, st
 #line 8 "convolution/multiplicative_convolution.hpp"
 #include <limits>
 #line 10 "convolution/multiplicative_convolution.hpp"
+#include <type_traits>
 
 #line 1 "math/factorize.hpp"
 
@@ -819,8 +820,7 @@ inline bool is_prime(std::uint64_t n) {
 
 #line 6 "components/radix_sort.hpp"
 #include <cstddef>
-#line 8 "components/radix_sort.hpp"
-#include <type_traits>
+#line 9 "components/radix_sort.hpp"
 #include <utility>
 #line 11 "components/radix_sort.hpp"
 
@@ -924,11 +924,11 @@ class SplitMix64 {
 };
 
 
-#line 9 "math/factorize.hpp"
+#line 10 "math/factorize.hpp"
 #include <cmath>
-#line 12 "math/factorize.hpp"
+#line 13 "math/factorize.hpp"
 #include <numeric>
-#line 15 "math/factorize.hpp"
+#line 16 "math/factorize.hpp"
 
 namespace factorize_detail {
 using U = std::uint64_t;
@@ -952,16 +952,76 @@ struct Factorizer {
 		}
 	};
 
+	static U close_factor(U n) {
+		U a = U(std::sqrt(static_cast<long double>(n)));
+		if (W(a) * a < n) ++a;
+		if ((a ^ (n >> 1)) % 2 == 0) ++a;
+		U t = a * a - n;
+		for (int i = 0; i < 64; ++i, a += 2) {
+			if ((0x202021202030213ULL >> (t & 63)) & 1) {
+				U b = U(std::sqrt(double(t)));
+				if (b * b == t) return a - b;
+			}
+			t += 4 * a + 4;
+		}
+		return 0;
+	}
+	static U smooth_factor(const RhoArithmetic &m) {
+		static constexpr int bound = 640, limit = 16000;
+		static constexpr auto primes = [] {
+			struct Plan {
+				int count = 0, first = 0;
+				unsigned short value[limit / 2]{};
+			} plan;
+			bool marked[limit + 1]{};
+			for (int i = 2; i <= limit; ++i) if (!marked[i]) {
+				for (int j = i * i; j <= limit; j += i) marked[j] = true;
+				int v = i;
+				if (v <= bound) {
+					while (v <= bound / i) v *= i;
+					++plan.first;
+				}
+				plan.value[plan.count++] = v;
+			}
+			return plan;
+		}();
+		auto power = [&](U x, unsigned e) {
+			U y = x;
+			for (int j = int(std::bit_width(e)) - 2; j >= 0; --j) {
+				y = m.mul(y, y);
+				if ((e >> j) & 1) y = m.mul(y, x);
+			}
+			return y;
+		};
+		U x = 2 * m.one;
+		for (int i = 0; i < primes.first; ++i) x = power(x, primes.value[i]);
+		U g = std::gcd(x + m.mod - m.one, m.mod);
+		if (g > 1) return g < m.mod ? g : 0;
+		U gap[64];
+		gap[1] = m.mul(x, x);
+		for (int i = 2; i < 64; ++i) gap[i] = m.mul(gap[i - 1], gap[1]);
+		U y = power(x, primes.value[primes.first]), q = m.one;
+		for (int i = primes.first; i < primes.count; ++i) {
+			if (i > primes.first) y = m.mul(y, gap[(primes.value[i] - primes.value[i - 1]) / 2]);
+			q = m.mul(q, y + m.mod - m.one);
+		}
+		g = std::gcd(q, m.mod);
+		return g > 1 && g < m.mod ? g : 0;
+	}
 	U rho_parallel(const Montgomery64 &original) {
 		RhoArithmetic m(original);
 		const U n = m.mod;
-		bool first = true;
+		bool first = true, tried = n < (U(1) << 50);
 		for (;;) {
 			U y1 = first ? 1 : random() % n, y2 = first ? 2 : random() % n;
 			const U c1 = first ? 1 : (random() & 31) + 1, c2 = first ? 2 : (random() & 31) + 1;
 			first = false;
 			bool restart = false;
 			for (int length = 64; length <= (1 << 18) && !restart; length <<= 1) {
+				if (!tried && length >= 512) {
+					tried = true;
+					if (U d = smooth_factor(m)) return d;
+				}
 				const U x1 = y1 + 2 * n, x2 = y2 + 2 * n;
 				for (int k = 0; k < length; k += 1024) {
 					const U saved1 = y1, saved2 = y2;
@@ -1043,7 +1103,8 @@ struct Factorizer {
 		Montgomery64 m(n);
 		if (is_prime_detail::fast_prime(m)) result.push_back(n);
 		else {
-			U d = rho(m);
+			U d = n >= (U(1) << 44) ? close_factor(n) : 0;
+			if (!d) d = rho(m);
 			split(d);
 			split(n / d);
 		}
@@ -4806,7 +4867,7 @@ std::vector<T> convolution(const std::vector<T> &a, const std::vector<T> &b) {
 #endif
 
 
-#line 13 "convolution/multiplicative_convolution.hpp"
+#line 14 "convolution/multiplicative_convolution.hpp"
 
 #ifndef CP_MULTIPLICATIVE_CONVOLUTION_API
 #define CP_MULTIPLICATIVE_CONVOLUTION_API 1
@@ -4827,18 +4888,44 @@ std::vector<T> multiplicative_convolution(const std::vector<T> &a, const std::ve
 	std::uint32_t root = 1;
 	while (std::any_of(factors.begin(), factors.end(), [&](auto q) { return power(root, (p - 1) / q) == 1; })) ++root;
 	std::vector<T> x(p - 1), y(&a == &b ? 0 : p - 1), result(p, T(0));
-	auto powers = modular_power_sequence_detail::generate(p - 1, root, p);
-	for (std::uint32_t i = 0; i < p - 1; ++i) {
-		x[i] = a[powers[i]];
-		if (&a != &b) y[i] = b[powers[i]];
+	if (p == 2) {
+		T sum = b[0];
+		sum += b[1];
+		result[0] = a[0] * sum;
+		result[0] += a[1] * b[0];
+		result[1] = a[1] * b[1];
+		return result;
 	}
-
+	const std::uint32_t half = (p - 1) / 2;
+	auto powers = modular_power_sequence_detail::generate(half, root, p);
+	for (std::uint32_t i = 0; i < half; ++i) {
+		const auto j = powers[i];
+		x[i] = a[j];
+		x[i + half] = a[p - j];
+		if (&a != &b) {
+			y[i] = b[j];
+			y[i + half] = b[p - j];
+		}
+	}
 	auto product = &a == &b ? convolution(x, x) : convolution(x, y);
-	for (std::size_t i = p - 1; i < product.size(); ++i) product[i - (p - 1)] += product[i];
-	for (std::uint32_t i = 0; i < p - 1; ++i) result[powers[i]] = product[i];
+	for (std::uint32_t i = 0; i < half; ++i) {
+		const auto j = powers[i];
+		result[j] = product[i];
+		result[j] += product[std::size_t(i) + 2 * half];
+		result[p - j] = product[i + half];
+		if (i + 1 != half) result[p - j] += product[std::size_t(i) + 3ULL * half];
+	}
 	T sum_a(0), sum_b(0);
-	for (std::size_t i = 1; i < a.size(); ++i) sum_a += a[i];
-	for (const T &v : b) sum_b += v;
+	if constexpr (std::is_same_v<T, mint>) {
+		std::uint64_t sa = 0, sb = 0;
+		for (std::size_t i = 1; i < a.size(); ++i) sa += a[i].v;
+		for (const T &v : b) sb += v.v;
+		sum_a = mint::word(sa % mint::mod());
+		sum_b = mint::word(sb % mint::mod());
+	} else {
+		for (std::size_t i = 1; i < a.size(); ++i) sum_a += a[i];
+		for (const T &v : b) sum_b += v;
+	}
 	result[0] = a[0] * sum_b;
 	result[0] += sum_a * b[0];
 	return result;
@@ -4901,7 +4988,11 @@ class FastInput {
 		while (end - p >= 8) {
 			std::uint64_t x;
 			std::memcpy(&x, p, 8);
-			if ((x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL) break;
+			const auto spaces = (x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL;
+			if (spaces) {
+				if constexpr (std::endian::native == std::endian::little) return p + std::countr_zero(spaces) / 8;
+				break;
+			}
 			p += 8;
 		}
 		while (p != end && static_cast<unsigned char>(*p) > ' ') ++p;

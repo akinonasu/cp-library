@@ -839,12 +839,12 @@ class SplitMix64 {
 };
 
 
-#line 9 "math/factorize.hpp"
+#line 10 "math/factorize.hpp"
 #include <cmath>
-#line 11 "math/factorize.hpp"
+#line 12 "math/factorize.hpp"
 #include <limits>
 #include <numeric>
-#line 15 "math/factorize.hpp"
+#line 16 "math/factorize.hpp"
 
 namespace factorize_detail {
 using U = std::uint64_t;
@@ -868,16 +868,76 @@ struct Factorizer {
 		}
 	};
 
+	static U close_factor(U n) {
+		U a = U(std::sqrt(static_cast<long double>(n)));
+		if (W(a) * a < n) ++a;
+		if ((a ^ (n >> 1)) % 2 == 0) ++a;
+		U t = a * a - n;
+		for (int i = 0; i < 64; ++i, a += 2) {
+			if ((0x202021202030213ULL >> (t & 63)) & 1) {
+				U b = U(std::sqrt(double(t)));
+				if (b * b == t) return a - b;
+			}
+			t += 4 * a + 4;
+		}
+		return 0;
+	}
+	static U smooth_factor(const RhoArithmetic &m) {
+		static constexpr int bound = 640, limit = 16000;
+		static constexpr auto primes = [] {
+			struct Plan {
+				int count = 0, first = 0;
+				unsigned short value[limit / 2]{};
+			} plan;
+			bool marked[limit + 1]{};
+			for (int i = 2; i <= limit; ++i) if (!marked[i]) {
+				for (int j = i * i; j <= limit; j += i) marked[j] = true;
+				int v = i;
+				if (v <= bound) {
+					while (v <= bound / i) v *= i;
+					++plan.first;
+				}
+				plan.value[plan.count++] = v;
+			}
+			return plan;
+		}();
+		auto power = [&](U x, unsigned e) {
+			U y = x;
+			for (int j = int(std::bit_width(e)) - 2; j >= 0; --j) {
+				y = m.mul(y, y);
+				if ((e >> j) & 1) y = m.mul(y, x);
+			}
+			return y;
+		};
+		U x = 2 * m.one;
+		for (int i = 0; i < primes.first; ++i) x = power(x, primes.value[i]);
+		U g = std::gcd(x + m.mod - m.one, m.mod);
+		if (g > 1) return g < m.mod ? g : 0;
+		U gap[64];
+		gap[1] = m.mul(x, x);
+		for (int i = 2; i < 64; ++i) gap[i] = m.mul(gap[i - 1], gap[1]);
+		U y = power(x, primes.value[primes.first]), q = m.one;
+		for (int i = primes.first; i < primes.count; ++i) {
+			if (i > primes.first) y = m.mul(y, gap[(primes.value[i] - primes.value[i - 1]) / 2]);
+			q = m.mul(q, y + m.mod - m.one);
+		}
+		g = std::gcd(q, m.mod);
+		return g > 1 && g < m.mod ? g : 0;
+	}
 	U rho_parallel(const Montgomery64 &original) {
 		RhoArithmetic m(original);
 		const U n = m.mod;
-		bool first = true;
+		bool first = true, tried = n < (U(1) << 50);
 		for (;;) {
 			U y1 = first ? 1 : random() % n, y2 = first ? 2 : random() % n;
 			const U c1 = first ? 1 : (random() & 31) + 1, c2 = first ? 2 : (random() & 31) + 1;
 			first = false;
 			bool restart = false;
 			for (int length = 64; length <= (1 << 18) && !restart; length <<= 1) {
+				if (!tried && length >= 512) {
+					tried = true;
+					if (U d = smooth_factor(m)) return d;
+				}
 				const U x1 = y1 + 2 * n, x2 = y2 + 2 * n;
 				for (int k = 0; k < length; k += 1024) {
 					const U saved1 = y1, saved2 = y2;
@@ -959,7 +1019,8 @@ struct Factorizer {
 		Montgomery64 m(n);
 		if (is_prime_detail::fast_prime(m)) result.push_back(n);
 		else {
-			U d = rho(m);
+			U d = n >= (U(1) << 44) ? close_factor(n) : 0;
+			if (!d) d = rho(m);
 			split(d);
 			split(n / d);
 		}
