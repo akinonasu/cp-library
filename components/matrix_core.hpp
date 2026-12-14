@@ -2,6 +2,7 @@
 #define MATRIX_CORE_HPP
 
 #include "matrix_base_arithmetic.hpp"
+#include "matrix_series.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
@@ -39,6 +40,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 	friend std::optional<std::pair<T, std::vector<T>>> matrix_detail::block_inverse<T>(const std::vector<T> &, int, bool);
 	int h = 0, w = 0;
 	std::vector<T> a;
+	Matrix(std::vector<T> &&values, int rows, int cols) : h(rows), w(cols), a(std::move(values)) {}
 	std::pair<T, std::vector<int>> reduce(int columns, bool reduced, long double eps) {
 		assert(eps >= 0);
 		return Arithmetic::field(a, [&]<class Ops>(auto &work) {
@@ -157,10 +159,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 	friend Matrix operator-(Matrix a, const Matrix &b) { a -= b; return a; }
 	friend Matrix operator*(const Matrix &a, const Matrix &b) {
 		assert(a.w == b.h);
-		Matrix res;
-		res.h = a.h; res.w = b.w;
-		res.a = Arithmetic::multiply(a.a, b.a, a.h, a.w, b.w);
-		return res;
+		return Matrix(Arithmetic::multiply(a.a, b.a, a.h, a.w, b.w), a.h, b.w);
 	}
 	friend Matrix operator*(Matrix a, T x) { a *= x; return a; }
 	friend Matrix operator*(T x, Matrix a) { a *= x; return a; }
@@ -174,10 +173,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		if (!k) return identity(h);
 		if (k == 1) return *this;
 		if (auto power = Arithmetic::power(a, h, k)) {
-			Matrix res;
-			res.h = res.w = h;
-			res.a = std::move(*power);
-			return res;
+			return Matrix(std::move(*power), h, h);
 		}
 		Matrix x = *this;
 		for (; !(k & 1); k >>= 1) x *= x;
@@ -188,6 +184,11 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 			if (k & 1) res *= x;
 		}
 		return res;
+	}
+	Matrix pow_sum(std::uint64_t k) const {
+		assert(h == w);
+		if (auto sum = Arithmetic::power(a, h, k, true)) return Matrix(std::move(*sum), h, h);
+		return matrix_detail::binary_sum(*this, k);
 	}
 	template <class Normalize>
 	Matrix pow(std::uint64_t exponent, Normalize normalize) const {
@@ -226,10 +227,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		assert(h == w && eps >= 0);
 		if constexpr (requires { Arithmetic::inverse(a, h, false); }) if (auto fast = Arithmetic::inverse(a, h, false)) {
 			if (fast->second.empty()) return std::nullopt;
-			Matrix res;
-			res.h = res.w = h;
-			res.a = std::move(fast->second);
-			return res;
+			return Matrix(std::move(fast->second), h, h);
 		}
 		auto res = gaussian<false>(eps).second;
 		if (res.h != h) return std::nullopt;
@@ -303,10 +301,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 	Matrix adjugate(long double eps = default_epsilon) const {
 		assert(h == w && eps >= 0);
 		if constexpr (requires { Arithmetic::inverse(a, h, true); }) if (auto fast = Arithmetic::inverse(a, h, true)) {
-			Matrix res;
-			res.h = res.w = h;
-			res.a = std::move(fast->second);
-			return res;
+			return Matrix(std::move(fast->second), h, h);
 		}
 		return gaussian<true>(eps).second;
 	}

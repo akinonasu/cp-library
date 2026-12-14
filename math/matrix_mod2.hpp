@@ -2,6 +2,7 @@
 #define MATRIX_MOD2_HPP
 
 #include "../components/matrix_mod2_kernel.hpp"
+#include "../components/matrix_series.hpp"
 #include "../data_structure/dynamic_bitset.hpp"
 #include <bit>
 #include <cstring>
@@ -273,6 +274,10 @@ class MatrixMod2 {
 			if (exponent & bit) result *= *this;
 		}
 		return result;
+	}
+	MatrixMod2 pow_sum(std::uint64_t k) const {
+		assert(h_ == w_);
+		return matrix_detail::binary_sum(*this, k);
 	}
 	bool trace() const {
 		assert(h_ == w_);

@@ -10,6 +10,7 @@ int main() {
 	M a{ {2, 1}, {1, 1} };
 	assert(a * a == M({{5, 3}, {3, 2}}));
 	assert(a.pow(3) == M({{13, 8}, {8, 5}}));
+	assert(a.pow_sum(3) == M({{8, 4}, {4, 4}}));
 	assert(a.det() == mint(1) && a.rank() == 2);
 	assert(a.characteristic_polynomial() == std::vector<mint>({1, -3, 1}));
 	auto inverse = a.inverse();

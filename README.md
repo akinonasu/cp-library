@@ -366,8 +366,7 @@
 
 | ファイル | 内容 | 使い方 |
 | --- | --- | --- |
-| `math/matrix.hpp` | 行列積・行列式・逆行列・連立一次方程式など | [使い方](docs/matrix.md) |
-| `math/matrix_power_sum.hpp` | 行列累乗和（Matrix Power Sum） | [使い方](docs/matrix_power_sum.md) |
+| `math/matrix.hpp` | 行列積・累乗和・行列式・逆行列・連立一次方程式など | [使い方](docs/matrix.md) |
 | `math/matrix_mod2.hpp` | mod 2 専用の行列積・階数・逆行列・連立方程式 | [使い方](docs/matrix_mod2.md) |
 | `math/matrix_light.hpp` | 軽量な行列演算 | [使い方](docs/matrix_light.md) |
 | `math/xor_basis.hpp` | XOR 基底・順序統計・共通部分・復元・ロールバック・区間クエリ | [使い方](docs/xor_basis.md) |
@@ -675,6 +674,7 @@
 | `components/is_prime_bases.hpp` | 素数判定の基数表 | [使い方](docs/is_prime_bases.md) |
 | `components/matrix_core.hpp` | 行列の共通クラス | [使い方](docs/matrix_core.md) |
 | `components/matrix_base_arithmetic.hpp` | 行列の基本演算 | [使い方](docs/matrix_base_arithmetic.md) |
+| `components/matrix_series.hpp` | 行列累乗和の二分法 | [使い方](docs/matrix_series.md) |
 | `components/matrix_power.hpp` | 行列累乗・特性多項式の内部演算 | [使い方](docs/matrix_power.md) |
 | `components/factorial_table.hpp` | 型を指定する階乗・逆階乗テーブル | [使い方](docs/factorial_table.md) |
 | `components/factorial_table_light.hpp` | 軽量版の階乗・逆階乗生成 | [使い方](docs/factorial_table_light.md) |
