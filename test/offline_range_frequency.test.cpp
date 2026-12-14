@@ -16,5 +16,8 @@ int main() {
 	OfflineRangeFrequency queries(a);
 	queries.reserve(q);
 	read_unsigned_records<3>(input, q, [&](std::uint32_t l, std::uint32_t r, std::uint32_t x) { queries.add_query(l, r, x); });
-	for (int answer : queries.solve()) output.println(answer);
+	const auto answers = queries.solve();
+	write_unsigned_records<1>(output, answers.size(), [&](std::size_t i) {
+		return std::array{answers[i]};
+	});
 }

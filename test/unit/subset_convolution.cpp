@@ -172,6 +172,11 @@ int main() {
 	check_modular<RecurrenceModint<3>>();
 	check_modular<RecurrenceModint<9>>();
 	check_modular<RecurrenceModint<15>>();
+	check_modular<RecurrenceModint<998244353>>();
+	std::vector<mint> x(4097), y(2051);
+	for (auto &v : x) v = mint::word(mint::mod() + rng() % mint::mod());
+	for (auto &v : y) v = mint::word(rng() % (2 * mint::mod()));
+	assert(subset_convolution(x, y) == subset_convolution_baseline::subset_convolution(x, y));
 	check_modular<RecurrenceModint<1000000007>>();
 	check_modular<RecurrenceModint<1073741823>>();
 	check_modular<RecurrenceModint<2>>();

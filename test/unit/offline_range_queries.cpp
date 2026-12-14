@@ -130,6 +130,19 @@ int main() {
 	auto answer = generic.solve();
 	assert(answer[0].first.value == 7 && answer[0].second == 3);
 	assert(answer[1].first.value == 1 && answer[1].second == 1);
+	for (int copies : {64, 65}) {
+		std::vector<int> a(copies, 0);
+		for (int v = 1; v <= 16; ++v) a.push_back(v);
+		OfflineRangeFrequency queries(a);
+		queries.add_query(0, copies, 0);
+		queries.add_query(1, copies + 1, 0);
+		queries.add_query(copies, copies, 0);
+		queries.add_query(copies, copies + 16, 16);
+		assert((queries.solve() == std::vector<int>{copies, copies - 1, 0, 1}));
+		queries.set(0, 16);
+		queries.add_query(0, copies + 16, 16);
+		assert((queries.solve() == std::vector<int>{copies, copies - 1, 0, 1, 2}));
+	}
 	OfflineRangeFrequency<int> introduced({1, 2, 3});
 	introduced.reserve(10);
 	introduced.add_query(0, 3, 99);

@@ -1,6 +1,7 @@
 #define PROBLEM "https://judge.yosupo.jp/problem/eulerian_trail_directed"
 #include "graph/eulerian_trail.hpp"
 #include "components/fast_io_bulk.hpp"
+#include "components/fast_io_output_values.hpp"
 
 int main() {
 	FastInput input;
@@ -16,14 +17,8 @@ int main() {
 		auto result = graph.solve();
 		if (!result) { output.println("No"); continue; }
 		output.println("Yes");
-		for (int i = 0; i <= m; ++i) {
-			output.write(result->vertices[i]);
-			output.write(i == m ? '\n' : ' ');
-		}
-		for (int i = 0; i < m; ++i) {
-			output.write(result->edges[i]);
-			output.write(i + 1 == m ? '\n' : ' ');
-		}
+		write_unsigned_values<unsigned>(output, result->vertices.size(), [&](std::size_t i) { return result->vertices[i]; });
+		write_unsigned_values<unsigned>(output, result->edges.size(), [&](std::size_t i) { return result->edges[i]; });
 		if (!m) output.write('\n');
 	}
 }
