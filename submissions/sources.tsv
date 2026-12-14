@@ -4,11 +4,13 @@ assignment.cpp	test/hungarian.test.cpp
 associative_array.cpp	test/flat_hash_map.test.cpp
 biconnected_components.cpp	test/biconnected_components.test.cpp
 binomial_coefficient_prime_mod.cpp	test/comb_prime_mod_light.test.cpp
+bipartite_edge_coloring.cpp	test/bipartite_edge_coloring.test.cpp
 bipartitematching.cpp	test/bipartite_matching.test.cpp
 bitwise_and_convolution.cpp	test/bitwise_and_convolution.test.cpp
 bitwise_xor_convolution.cpp	test/bitwise_xor_convolution.test.cpp
 cartesian_tree.cpp	test/cartesian_tree.test.cpp
 characteristic_polynomial.cpp	test/matrix_characteristic_polynomial.test.cpp
+chromatic_number.cpp	test/chromatic_number.test.cpp
 closest_pair.cpp	test/geometry_closest_pair.test.cpp
 common_interval_decomposition_tree.cpp	test/permutation_tree.test.cpp
 composition_of_formal_power_series.cpp	test/fps_compose.test.cpp
@@ -18,7 +20,12 @@ compositional_inverse_of_formal_power_series_large.cpp	test/fps_compositional_in
 consecutive_terms_of_linear_recurrent_sequence.cpp	test/fps_rational_coefficients.test.cpp
 convolution_mod.cpp	test/fps_multiply.test.cpp
 convolution_mod_1000000007.cpp	test/convolution_mod.test.cpp
+counting_c4.cpp	test/counting_c4.test.cpp
 counting_primes.cpp	test/prime_count.test.cpp
+counting_spanning_tree_directed.cpp	test/counting_spanning_tree_directed.test.cpp
+counting_spanning_tree_undirected.cpp	test/counting_spanning_tree_undirected.test.cpp
+cycle_detection.cpp	test/cycle_detection.test.cpp
+cycle_detection_undirected.cpp	test/cycle_detection_undirected.test.cpp
 deque.cpp	test/deque.test.cpp
 discrete_logarithm_fixed_mod.cpp	test/mod_pow_log.test.cpp
 discrete_logarithm_mod.cpp	test/discrete_log.test.cpp
@@ -29,6 +36,7 @@ dynamic_sequence_range_affine_range_sum.cpp	test/lazy_reversible_treap_affine.te
 dynamic_tree_vertex_add_path_sum.cpp	test/link_cut_tree_sum.test.cpp
 dynamic_tree_vertex_set_path_composite.cpp	test/link_cut_tree_composite.test.cpp
 eertree.cpp	test/eertree.test.cpp
+enumerate_cliques.cpp	test/enumerate_cliques.test.cpp
 enumerate_palindromes.cpp	test/enumerate_palindromes.test.cpp
 enumerate_primes.cpp	test/enumerate_primes.test.cpp
 enumerate_quotients.cpp	test/enumerate_quotients.test.cpp
@@ -43,6 +51,7 @@ gcd_convolution.cpp	test/gcd_convolution.test.cpp
 general_matching.cpp	test/general_matching.test.cpp
 general_weighted_matching.cpp	test/general_weighted_matching.test.cpp
 incremental_msf.cpp	test/incremental_msf.test.cpp
+incremental_scc.cpp	test/incremental_scc.test.cpp
 intersection_of_f2_vector_spaces.cpp	test/xor_basis_intersection.test.cpp
 inv_of_formal_power_series.cpp	test/fps_inv.test.cpp
 inv_of_formal_power_series_sparse.cpp	test/fps_inv_sparse.test.cpp
@@ -66,6 +75,7 @@ matrix_mod2_rank.cpp	test/matrix_mod2_rank.test.cpp
 matrix_mod2_solve.cpp	test/matrix_mod2_solve.test.cpp
 matrix_product.cpp	test/matrix_product.test.cpp
 matrix_rank.cpp	test/matrix_rank.test.cpp
+maximum_independent_set.cpp	test/maximum_independent_set.test.cpp
 min_cost_b_flow.cpp	test/min_cost_b_flow.test.cpp
 min_of_mod_of_linear.cpp	test/min_of_mod_of_linear.test.cpp
 min_plus_convolution_concave_arbitrary.cpp	test/min_plus_concave.test.cpp

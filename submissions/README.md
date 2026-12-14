@@ -1,6 +1,6 @@
 # Library Checker 提出用コード
 
-146 問題の提出用コードです。各 `.cpp` の全体を C++23 として提出してください。ライブラリの依存コードは展開済みです。
+156 問題の提出用コードです。各 `.cpp` の全体を C++23 として提出してください。ライブラリの依存コードは展開済みです。
 
 同じ問題に複数の検証実装がある場合は、代表実装を 1 つ掲載しています。
 
@@ -178,6 +178,16 @@ Prefix Sum of Binomial Coefficient は 2026-10-25 に追加しました。この
 | [System Of Linear Equations Mod 2](https://judge.yosupo.jp/problem/system_of_linear_equations_mod_2) | [matrix_mod2_solve.cpp](https://github.com/qandori/cp-library/blob/main/submissions/matrix_mod2_solve.cpp) | [matrix_mod2_solve.test.cpp](../test/matrix_mod2_solve.test.cpp) | — | — |
 | [Static Rectangle Add Rectangle Sum](https://judge.yosupo.jp/problem/static_rectangle_add_rectangle_sum) | [static_rectangle_add_rectangle_sum.cpp](https://github.com/qandori/cp-library/blob/main/submissions/static_rectangle_add_rectangle_sum.cpp) | [static_rectangle_add_rectangle_sum.test.cpp](../test/static_rectangle_add_rectangle_sum.test.cpp) | — | — |
 | [Wildcard Pattern Matching](https://judge.yosupo.jp/problem/wildcard_pattern_matching) | [wildcard_pattern_matching.cpp](https://github.com/qandori/cp-library/blob/main/submissions/wildcard_pattern_matching.cpp) | [wildcard_pattern_matching.test.cpp](../test/wildcard_pattern_matching.test.cpp) | — | — |
+| [Edge Coloring of Bipartite Graph](https://judge.yosupo.jp/problem/bipartite_edge_coloring) | [bipartite_edge_coloring.cpp](https://github.com/qandori/cp-library/blob/main/submissions/bipartite_edge_coloring.cpp) | [bipartite_edge_coloring.test.cpp](../test/bipartite_edge_coloring.test.cpp) | — | — |
+| [Chromatic Number](https://judge.yosupo.jp/problem/chromatic_number) | [chromatic_number.cpp](https://github.com/qandori/cp-library/blob/main/submissions/chromatic_number.cpp) | [chromatic_number.test.cpp](../test/chromatic_number.test.cpp) | — | — |
+| [Counting C4's](https://judge.yosupo.jp/problem/counting_c4) | [counting_c4.cpp](https://github.com/qandori/cp-library/blob/main/submissions/counting_c4.cpp) | [counting_c4.test.cpp](../test/counting_c4.test.cpp) | — | — |
+| [Counting Spanning Trees (Directed)](https://judge.yosupo.jp/problem/counting_spanning_tree_directed) | [counting_spanning_tree_directed.cpp](https://github.com/qandori/cp-library/blob/main/submissions/counting_spanning_tree_directed.cpp) | [counting_spanning_tree_directed.test.cpp](../test/counting_spanning_tree_directed.test.cpp) | — | — |
+| [Counting Spanning Trees (Undirected)](https://judge.yosupo.jp/problem/counting_spanning_tree_undirected) | [counting_spanning_tree_undirected.cpp](https://github.com/qandori/cp-library/blob/main/submissions/counting_spanning_tree_undirected.cpp) | [counting_spanning_tree_undirected.test.cpp](../test/counting_spanning_tree_undirected.test.cpp) | — | — |
+| [Cycle Detection (Directed)](https://judge.yosupo.jp/problem/cycle_detection) | [cycle_detection.cpp](https://github.com/qandori/cp-library/blob/main/submissions/cycle_detection.cpp) | [cycle_detection.test.cpp](../test/cycle_detection.test.cpp) | — | — |
+| [Cycle Detection (Undirected)](https://judge.yosupo.jp/problem/cycle_detection_undirected) | [cycle_detection_undirected.cpp](https://github.com/qandori/cp-library/blob/main/submissions/cycle_detection_undirected.cpp) | [cycle_detection_undirected.test.cpp](../test/cycle_detection_undirected.test.cpp) | — | — |
+| [Enumerate Cliques](https://judge.yosupo.jp/problem/enumerate_cliques) | [enumerate_cliques.cpp](https://github.com/qandori/cp-library/blob/main/submissions/enumerate_cliques.cpp) | [enumerate_cliques.test.cpp](../test/enumerate_cliques.test.cpp) | — | — |
+| [Strongly Connected Components (Incremental)](https://judge.yosupo.jp/problem/incremental_scc) | [incremental_scc.cpp](https://github.com/qandori/cp-library/blob/main/submissions/incremental_scc.cpp) | [incremental_scc.test.cpp](../test/incremental_scc.test.cpp) | — | — |
+| [Maximum Independent Set](https://judge.yosupo.jp/problem/maximum_independent_set) | [maximum_independent_set.cpp](https://github.com/qandori/cp-library/blob/main/submissions/maximum_independent_set.cpp) | [maximum_independent_set.test.cpp](../test/maximum_independent_set.test.cpp) | — | — |
 
 ## AtCoder の解説
 
