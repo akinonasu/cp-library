@@ -484,6 +484,10 @@ public:
 		return edge(in_, shift_, end_, v);
 	}
 
+	bool exact_prefix(size_t n, const void *dst) const {
+		return in_ == dst && shift_ == 0 && end_ == n;
+	}
+
 	bool within(size_t lo, size_t hi) const {
 		return touched_ == 0 || (first_touched_ >= lo && first_touched_ + touched_ <= hi);
 	}
@@ -557,6 +561,12 @@ template <class Input>
 }
 template <class Input>
 [[gnu::noinline]] inline void forward_top2(Input in, Vec* out, size_t h) {
+	if constexpr (std::is_same_v<Input, Source>) {
+		if (in.exact_prefix(8 * h, out)) {
+			std::memcpy(out + h, out, h * sizeof(Vec));
+			return;
+		}
+	}
 	forward_top2_body(in, out, h);
 }
 

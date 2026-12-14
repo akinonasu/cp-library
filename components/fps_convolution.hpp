@@ -43,22 +43,24 @@ public:
 	size_t length() const { return len_; }
 	Word* a() { return a_; }
 	Word* b() { return b_; }
-	const Word* multiply(bool square = false) {
-		transform_.forward(ConstWords(b_, m_), 0, Words(b_, len_));
-		return finish(blocked_poly::detail::Source(a_, n_, 0), square);
-	}
+	const Word* multiply(bool square = false) { return multiply_words(square, false); }
+	const Word* multiply_residues() { return multiply_words(false, true); }
 	void multiply(std::span<const mint> a, std::span<const mint> b, blocked_poly::Half output) {
 		blocked_poly::detail::mint_forward(transform_, b, Words(b_, len_));
 		finish(blocked_poly::detail::MintSource(a), a.data() == b.data() && a.size() == b.size(), output);
 	}
 private:
+	const Word* multiply_words(bool square, bool residues) {
+		transform_.forward(ConstWords(b_, m_), 0, Words(b_, len_));
+		return finish(blocked_poly::detail::Source(a_, n_, 0), square, blocked_poly::Half::kBoth, residues);
+	}
 	template <class Input>
-	const Word* finish(const Input& left, bool square, blocked_poly::Half output = blocked_poly::Half::kBoth) {
+	const Word* finish(const Input& left, bool square, blocked_poly::Half output, bool residues = false) {
 		using namespace blocked_poly::detail;
 		const Word* roots = transform_.roots();
 		const Word* inverse = transform_.inverse_roots();
 		const ProductBottom product{roots, inverse, b_};
-		const Word scale = kInverseScales[0][std::countr_zero(len_)];
+		const Word scale = kInverseScales[residues][std::countr_zero(len_)];
 		const Words out(a_, len_);
 		if (square) transform_with(out, left, InverseProductBottom{product, b_}, roots, inverse, scale, output);
 		else transform_with(out, left, product, roots, inverse, scale, output);
@@ -67,6 +69,10 @@ private:
 };
 }
 using Product = ntt::Convolution;
+inline bool can_shorten(size_t n, size_t m, size_t half) {
+	return half >= 64 && n + m - 1 <= half + half / 4 && std::max(n, m) <= half;
+}
+
 template <class Plan>
 inline std::vector<mint> cyclic_prefix(std::span<const mint> a, std::span<const mint> b, size_t len,
 		size_t count, size_t capacity) {
@@ -97,7 +103,7 @@ template <class Plan>
 inline std::vector<mint> run_borrowed_as(std::span<const mint> a, std::span<const mint> b) {
 	const size_t padded = size_t(1) << Plan::log_length(a.size(), b.size());
 	const size_t size = a.size() + b.size() - 1, len = padded / 2;
-	if (len < 64 || size > len + len / 4 || std::max(a.size(), b.size()) > len)
+	if (!can_shorten(a.size(), b.size(), len))
 		return cyclic_prefix<Plan>(a, b, padded, size, size);
 	const size_t excess = size - len;
 	auto result = cyclic_prefix<Plan>(a, b, len, len, size);
