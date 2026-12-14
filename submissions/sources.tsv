@@ -85,7 +85,7 @@ minimum_spanning_tree.cpp	test/minimum_spanning_tree.test.cpp
 mul_modp_convolution.cpp	test/multiplicative_convolution.test.cpp
 multipoint_evaluation.cpp	test/multipoint_eval.test.cpp
 multivariate_convolution.cpp	test/multivariate_convolution.test.cpp
-number_of_substrings.cpp	test/suffix_tree_substrings.test.cpp
+number_of_substrings.cpp	test/number_of_substrings.test.cpp
 ordered_set.cpp	test/ordered_set.test.cpp
 persistent_queue.cpp	test/persistent_queue_batch.test.cpp
 persistent_range_affine_range_sum.cpp	test/persistent_lazy_segtree.test.cpp
