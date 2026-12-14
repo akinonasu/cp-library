@@ -6,6 +6,8 @@ library_category: fps
 
 形式的冪級数（FPS）は、$$f_0+f_1x+f_2x^2+\cdots$$ を係数列として扱うものです。このライブラリでは必要な個数まで係数を計算し、実数の無限和が収束するかどうかは考えません。
 
+係数列を読み込んで積をそのまま出力する場合は [畳み込みの一括入出力](https://qandori.github.io/cp-library/fps/convolution_io.hpp.html) を使えます。
+
 ```cpp
 #include "lib/fps/fps.hpp"
 #include <cassert>
