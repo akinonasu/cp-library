@@ -43,6 +43,15 @@ void scalar_stage(mint *a, size_t n, size_t h, const mint *roots) {
 
 #if CP_GNU_X86
 __attribute__((target("avx2")))
+inline __m256i load8(const mint *p) {
+	return _mm256_loadu_si256(reinterpret_cast<const __m256i *>(p));
+}
+__attribute__((target("avx2")))
+inline void store8(mint *p, __m256i x) {
+	_mm256_storeu_si256(reinterpret_cast<__m256i *>(p), x);
+}
+
+__attribute__((target("avx2")))
 inline __m256i product(__m256i x, __m256i y) {
 	const auto p = _mm256_set1_epi32(mint::mod());
 	auto even = _mm256_mul_epu32(x, y);
@@ -65,9 +74,9 @@ __attribute__((target("avx2")))
 inline void pointwise_avx2(mint *a, const mint *b, size_t n) {
 	size_t i = 0;
 	for (; i + 8 <= n; i += 8) {
-		auto x = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(a + i));
-		auto y = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(b + i));
-		_mm256_storeu_si256(reinterpret_cast<__m256i *>(a + i), product(x, y));
+		auto x = load8(a + i);
+		auto y = load8(b + i);
+		store8(a + i, product(x, y));
 	}
 	for (; i < n; ++i) a[i] *= b[i];
 }
@@ -79,8 +88,8 @@ inline void scale_avx2(mint *a, size_t n, mint factor) {
 	const auto f = _mm256_set1_epi32(value);
 	const auto q = _mm256_set1_epi32((static_cast<unsigned long long>(value) << 32) / mint::mod());
 	for (; i + 8 <= n; i += 8) {
-		auto x = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(a + i));
-		_mm256_storeu_si256(reinterpret_cast<__m256i *>(a + i), fixed_product(x, f, q));
+		auto x = load8(a + i);
+		store8(a + i, fixed_product(x, f, q));
 	}
 	for (; i < n; ++i) a[i] *= factor;
 }
@@ -129,11 +138,11 @@ void leaf8(mint *a, size_t n, const mint *roots) {
 		quotients[i] = (static_cast<unsigned long long>(values[i]) << 32) / mint::mod();
 	}
 	for (size_t i = 0; i < n; i += 8) {
-		auto x = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(a + i));
+		auto x = load8(a + i);
 		x = leaf_stage<Inverse ? 1 : 4, Inverse>(x, values, quotients);
 		x = leaf_stage<2, Inverse>(x, values, quotients);
 		x = leaf_stage<Inverse ? 4 : 1, Inverse>(x, values, quotients);
-		_mm256_storeu_si256(reinterpret_cast<__m256i *>(a + i), x);
+		store8(a + i, x);
 	}
 }
 
@@ -150,15 +159,14 @@ __attribute__((target("avx2")))
 void vector_stage(mint *a, size_t n, size_t h, const mint *roots) {
 	for (size_t start = 0; start < n; start += h * 2)
 		for (size_t j = 0; j < h; j += 8) {
-			auto *first = reinterpret_cast<__m256i *>(a + start + j);
-			auto *last = reinterpret_cast<__m256i *>(a + start + j + h);
-			auto x = _mm256_loadu_si256(first), y = _mm256_loadu_si256(last);
-			auto w = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(roots + j));
+			auto *first = a + start + j;
+			auto x = load8(first), y = load8(first + h);
+			auto w = load8(roots + j);
 			if constexpr (Inverse) y = product(y, w);
 			auto sum = sum_vec(x, y), difference = diff_vec(x, y);
 			if constexpr (!Inverse) difference = product(difference, w);
-			_mm256_storeu_si256(first, sum);
-			_mm256_storeu_si256(last, difference);
+			store8(first, sum);
+			store8(first + h, difference);
 		}
 }
 #endif

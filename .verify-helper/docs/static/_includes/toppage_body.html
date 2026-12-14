@@ -9,7 +9,9 @@
   <input id="library-search" type="search" placeholder="{% if page.components %}例: Bit Vector / allocator / rank{% elsif page.advanced %}例: HLD / Kinetic / Retroactive{% else %}例: LCA / FFT / 素因数分解{% endif %}" autocomplete="off" aria-controls="library-list">
   <p id="search-status" role="status" aria-live="polite"></p>
 </div>
+<p id="search-empty" hidden>一致するライブラリがありません。</p>
 <div id="library-list">
+  {% assign advanced_entries = '' %}
   {% for category in page.data.libraryCategories %}
   {% assign folder = category.name | split: '/' | first %}
   {% capture entries %}
@@ -28,9 +30,16 @@
       {% assign docs = site.pages | where: 'documentation_of', item.path %}
       {% assign doc = docs | where: 'size_profile', page.size_profile | first %}
       {% unless doc %}{% assign doc = docs | where: 'size_profile', 'full' | first %}{% endunless %}
+      {% capture entry %}
       <li class="library-entry" data-search="{{ item.title | escape }} {{ item.path | escape }} {{ item.implementationPath | escape }} {{ doc.content | strip_html | escape }}">
-        <a href="{{ item.pagePath | relative_url }}"><span>{{ item.icon }} {{ item.title | escape }}</span><small>{% if item.libraryAdvanced %}応用 · {% endif %}{% if item.profileAvailable %}{{ item.implementationPath | escape }}{% else %}軽量実装なし · 高速実装はこちら{% endif %}</small></a>
+        <a href="{{ item.pagePath | relative_url }}"><span>{{ item.icon }} {{ item.title | escape }}</span><small>{% if item.profileAvailable %}{{ item.implementationPath | escape }}{% else %}軽量実装なし · 高速実装はこちら{% endif %}</small></a>
       </li>
+      {% endcapture %}
+      {% if item.libraryAdvanced and page.advanced != true %}
+        {% assign advanced_entries = advanced_entries | append: entry %}
+      {% else %}
+        {{ entry }}
+      {% endif %}
       {% endfor %}
   {% endcapture %}
   {% assign visible_entries = entries | strip %}
@@ -41,8 +50,6 @@
   </section>
   {% endif %}
   {% endfor %}
-</div>
-<p id="search-empty" hidden>一致するライブラリがありません。</p>
 {% unless page.components or page.advanced %}
 <details class="verification-list">
   <summary>検証コード</summary>
@@ -54,5 +61,12 @@
   </ul>
   {% endfor %}
 </details>
+{% if advanced_entries != '' %}
+<section class="library-category" id="advanced-libraries">
+  <h2>応用ライブラリ</h2>
+  <ul class="library-entries">{{ advanced_entries }}</ul>
+</section>
+{% endif %}
 {% endunless %}
+</div>
 <script defer src="{{ '/assets/js/library-search.js' | relative_url }}"></script>

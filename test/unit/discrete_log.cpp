@@ -69,4 +69,8 @@ int main() {
 	assert(!discrete_log(5, 2147483647U, 2147483648U));
 	assert(discrete_log(5, Barrett32(2147483648U).pow(5, 536870911U), 2147483648U) == 536870911U);
 	assert(discrete_log(3, Barrett32(998244353U).pow(3, 998244351U), 998244353U) == 998244351U);
+	const Barrett32 square_factor(1270040407U);
+	for (std::uint32_t e : {14549U * 5000 + 75, 14549U * 75 + 5000, 14549U * 5000 + 5000}) {
+		assert(discrete_log(3, square_factor.pow(3, e), square_factor.mod) == e);
+	}
 }

@@ -147,6 +147,20 @@ int main() {
 	assert(copy.jump(4, 4) == 0);
 	copy.build({});
 	assert(copy.empty() && copy.cycle_count() == 0 && copy.forest().empty() && copy.parent.empty());
+	for (int roots : {1, 7, 17}) {
+		std::vector<int> next(4096);
+		for (int v = 0; v < roots; ++v) next[v] = (v + 1) % roots;
+		for (int v = roots; v < 2048; ++v) next[v] = v - roots;
+		for (int v = 2048; v < 4096; ++v) next[v] = v % 64 ? v - 1 : random() % 2048;
+		reused.build(next);
+		for (int v = 2048; v < 4096; ++v) {
+			int expected = v;
+			for (int k = 0; k <= reused.depth[v]; ++k) {
+				assert(reused.jump(v, k) == expected);
+				expected = next[expected];
+			}
+		}
+	}
 	const int n = 500000;
 	for (int cycle_start : {0, n / 2, n - 1}) {
 		std::vector<int> to(n);

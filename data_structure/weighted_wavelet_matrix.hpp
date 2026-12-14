@@ -25,6 +25,7 @@ class WeightedWaveletMatrix {
 	std::vector<QuadBitVector> bits;
 	std::vector<std::array<int, 4>> middle;
 	std::vector<FenwickSum<Count>> counts;
+	FenwickSum<Count> last_bucket_counts;
 	std::vector<FenwickSum<Sum>> sums;
 	bool sum_ready = false;
 	int levels = 0, ordered = 0;
@@ -248,6 +249,10 @@ class WeightedWaveletMatrix {
 			for (int j = 0; j < 3; ++j) counts[3 * d + 1 + j].build(zero[j]);
 			current.swap(next), root.swap(next_weights);
 		}
+		if (levels) {
+			next_weights.assign(root.begin() + middle.back()[3], root.end());
+			last_bucket_counts.build(next_weights);
+		} else last_bucket_counts = {};
 		if constexpr (supports_sum) {
 			if (with_sum) prepare_sum();
 		} else assert(!with_sum);
@@ -280,6 +285,7 @@ class WeightedWaveletMatrix {
 			if (!(digit & 1)) add(3 * d + 2 + (digit >> 1), rank, change);
 			p = middle[d][digit] + rank;
 		}
+		if (levels && (x & 3) == 3) last_bucket_counts.add(p - middle.back()[3], delta);
 	}
 	void set_weight(int p, Count value) { assert(value >= 0); add_weight(p, value - weight(p)); }
 	void move_weight(int from, int to, Count amount) {
@@ -309,13 +315,40 @@ class WeightedWaveletMatrix {
 			}
 			from = middle[d][a] + p, to = middle[d][b] + q;
 		}
+		if (levels) {
+			bool from_last = (x & 3) == 3, to_last = (y & 3) == 3;
+			int offset = middle.back()[3];
+			if (from_last && to_last) last_bucket_counts.add_pair(from - offset, minus.count, to - offset, plus.count);
+			else if (from_last) last_bucket_counts.add(from - offset, minus.count);
+			else if (to_last) last_bucket_counts.add(to - offset, plus.count);
+		}
 	}
 	Count count(int l, int r) const { check(l, r); return counts[0].prod(l, r); }
 	Count count(int l, int r, const T &x) const {
 		check(l, r);
+		if (l == r) return 0;
 		auto c = index.code(x);
 		if (c == index.values.size() || !wavelet_detail::equivalent(index.values[c], x)) return 0;
-		return between(l, r, c, c + 1).count;
+		if (ordered) [[unlikely]] {
+			auto [a, b] = ordered_interval(l, r, c, c + 1);
+			return counts[0].prod(a, b);
+		}
+		const int last = levels - 1;
+		for (int d = 0; d < last && l < r; ++d) {
+			int digit = (c >> (2 * (last - d))) & 3;
+			l = middle[d][digit] + bits[d].rank(l, digit);
+			r = middle[d][digit] + bits[d].rank(r, digit);
+		}
+		if (l == r) return 0;
+		int digit = c & 3;
+		const auto &last_bits = bits[last];
+		int base = 3 * last + 1;
+		if (digit == 1)
+			return counts[base].prod(last_bits.below(l, 2), last_bits.below(r, 2)) -
+				counts[base + 1].prod(last_bits.rank(l, 0), last_bits.rank(r, 0));
+		int a = last_bits.rank(l, digit), b = last_bits.rank(r, digit);
+		if (digit == 3) return last_bucket_counts.prod(a, b);
+		return counts[base + 1 + (digit >> 1)].prod(a, b);
 	}
 	Count rank(const T &x, int r) const { return count(0, r, x); }
 	Count range_freq(int l, int r, const T &upper) const { check(l, r); return less_than(l, r, index.code(upper)).count; }

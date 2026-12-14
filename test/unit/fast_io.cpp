@@ -38,11 +38,15 @@ int main() {
 			out.println(std::numeric_limits<__uint128_t>::max());
 			out.println(std::numeric_limits<__int128_t>::min());
 			out.println(std::numeric_limits<__int128_t>::max());
+			out.println(__uint128_t(UINT64_MAX) + 1);
+			constexpr __uint128_t chunk = 10000000000000000ULL;
+			out.println(2000 * chunk * chunk + 42);
 		}
 		std::rewind(file);
 		char data[256]{};
 		auto size = std::fread(data, 1, sizeof(data), file);
-		assert(std::string(data, size) == "0\n340282366920938463463374607431768211455\n-170141183460469231731687303715884105728\n170141183460469231731687303715884105727\n");
+		assert(std::string(data, size) == "0\n340282366920938463463374607431768211455\n-170141183460469231731687303715884105728\n170141183460469231731687303715884105727\n"
+			"18446744073709551616\n200000000000000000000000000000000042\n");
 		std::fclose(file);
 	}
 	std::string number(200003, '7');

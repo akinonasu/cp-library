@@ -28,7 +28,7 @@ int main() {
 
 | 操作・型 | 内容・返り値 | 計算量 |
 | --- | --- | --- |
-| `Interval` | `int left, right, item`。`item` は利用者が決める操作 ID | $$O(1)$$ |
+| `Interval` | `left` は操作が有効になる時刻、`right` は有効区間に含まれない右端、`item` は利用者が決める操作 ID。いずれも `int` | $$O(1)$$ |
 | `OfflineTimeSegments(times, intervals)` | 時刻数と有効区間から構築 | $$O(T+I\log T)$$ |
 | `size()` / `entry_count()` | 時刻数／時間セグメント木に置いた操作 ID の総数 | $$O(1)$$ |
 | `run(state,apply,visit)` | 有効な操作を適用し、各時刻に問い合わせる。最後は開始時の状態へ戻す | $$O(T+K)$$ 回の状態操作 |

@@ -94,8 +94,31 @@ void check_wide_batches(const std::vector<T> &values) {
 	}
 }
 
+template <bool Cached>
+void check_rebuild_at_block_boundaries() {
+	StaticRangeMin<int, Cached> range;
+	for (int n : {15, 16, 17, 255, 256, 257, 65535, 65536, 65537, 255}) {
+		std::vector<int> a(n);
+		for (int i = 0; i < n; ++i) a[i] = n - i;
+		range.build(std::move(a));
+		std::vector<std::pair<int, int>> queries{{0, n}, {n - 1, n}};
+		for (int i = 0; i < std::min(n, 65); ++i) {
+			queries.emplace_back(i, std::min(n, i + 33));
+			queries.emplace_back(i, n);
+		}
+		auto answers = range.prod_many(queries);
+		for (std::size_t i = 0; i < queries.size(); ++i) {
+			auto [l, r] = queries[i];
+			require(answers[i] == n - r + 1);
+			require(range.prod(l, r) == answers[i]);
+		}
+	}
+}
+
 int main() {
 	static_assert(std::is_same_v<decltype(StaticRangeMin(std::vector<int>{})), StaticRangeMin<int>>);
+	check_rebuild_at_block_boundaries<false>();
+	check_rebuild_at_block_boundaries<true>();
 	std::mt19937 rng(37192);
 	for (int n : {0, 1, 2, 15, 16, 17, 31, 32, 33, 63, 64, 65, 95, 96, 97, 127, 128, 129, 1023}) {
 		for (int kind = 0; kind < 5; ++kind) {

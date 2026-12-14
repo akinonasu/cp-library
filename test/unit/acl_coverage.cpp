@@ -1,14 +1,21 @@
 #include "math/modint.hpp"
+#include "math/crt.hpp"
+#include "math/floor_sum.hpp"
 #include "string/suffix_array.hpp"
 #include "string/lcp_array.hpp"
+#include "string/z_algorithm.hpp"
 #include "math/modular_arithmetic.hpp"
 #include <algorithm>
+#include <limits>
 #include <numeric>
 #include <random>
 #include <sstream>
 
 static_assert(StaticModint<17>(-2).pow(3).val() == 9);
+static_assert(StaticModint<12>(5).pow(-3).val() == 5);
 static_assert(inv_mod(3, 8) == 3);
+static_assert(inv_mod(3, 8) == 3 && floor_sum(3, 5, -2, 1) == -2);
+static_assert(StaticModint<1000000007>(-1).val() == 1000000006);
 
 template <class M> void check(unsigned m) {
 	std::mt19937_64 rng(m);
@@ -23,13 +30,29 @@ template <class M> void check(unsigned m) {
 		assert((x * y).val() == u * v % m);
 		assert((2 + x).val() == (u + 2) % m);
 		assert(x.pow(19).val() == pow_mod(a, 19, m));
+		if (std::gcd(u, std::uint64_t(m)) == 1) assert(x.pow(-19) * x.pow(19) == M(1));
 		if (std::gcd(v, std::uint64_t(m)) == 1) assert((x / y * y) == x);
 		auto z = x; assert(z++.val() == u); assert(z.val() == (u + 1) % m); --z; assert(z == x);
 		std::stringstream stream; stream << x; M parsed; stream >> parsed; assert(parsed == x);
 	}
+	M x(2);
+	if (std::gcd(m, 2u) == 1) {
+		assert(x.pow(std::numeric_limits<std::int64_t>::min()) * x.pow(std::numeric_limits<std::int64_t>::max()) * x == M(1));
+	} else {
+		bool caught = false;
+		try { (void)x.pow(-1); } catch (const std::domain_error &) { caught = true; }
+		assert(caught);
+	}
 }
 
 int main() {
+	assert(pow_mod(-2, 3, 5) == 2);
+	const std::vector<long long> residues{2, 5}, moduli{6, 9};
+	assert((crt(residues, moduli) == CRTSolution{14, 18}));
+	const auto sa_example = suffix_array("aba");
+	assert(sa_example == (std::vector{2, 0, 1}));
+	assert(lcp_array("aba", sa_example) == (std::vector{1, 0}));
+	assert(z_algorithm("aba") == (std::vector{3, 0, 1}));
 	check<StaticModint<1>>(1); check<StaticModint<17>>(17); check<StaticModint<1000000007>>(1000000007); check<StaticModint<4294967295U>>(4294967295U);
 	for (unsigned m : {1U, 2U, 12U, 998244353U, 4294967295U}) { DynamicModint<>::set_mod(m); check<DynamicModint<>>(m); }
 	DynamicModint<1>::set_mod(7); assert(DynamicModint<1>::mod() == 7 && DynamicModint<>::mod() == 4294967295U);

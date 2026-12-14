@@ -3,6 +3,7 @@
 
 #include "factorize.hpp"
 #include <functional>
+#include <numeric>
 #include <type_traits>
 
 template <class PrimePower>
@@ -30,7 +31,18 @@ auto multiplicative_divisors(const std::vector<std::pair<std::uint64_t, int>> &f
 			}
 		}
 	}
-	if (sorted) std::sort(result.begin(), result.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+	if (sorted && factors.size() > 1) {
+		if (result.size() < 2048) std::sort(result.begin(), result.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+		else {
+			std::vector<std::size_t> order(result.size());
+			std::iota(order.begin(), order.end(), std::size_t(0));
+			stable_radix_sort<11>(order, [&](std::size_t i) { return result[i].first; });
+			std::vector<std::pair<U, T>> ordered;
+			ordered.reserve(result.size());
+			for (auto i : order) ordered.push_back(std::move(result[i]));
+			return ordered;
+		}
+	}
 	return result;
 }
 

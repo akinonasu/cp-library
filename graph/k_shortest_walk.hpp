@@ -82,6 +82,7 @@ std::vector<Distance> k_shortest_walk(const G &g, int start, int target, int k,
 		while (!queue.empty()) {
 			auto [cost, v] = queue.pop();
 			if (cost != distance[v]) continue;
+			if (k == 1 && v == start) return {cost};
 			order.push_back(v);
 			for (const auto &[to, weight] : reverse[v]) {
 				if (shortest_path_detail::reaches_limit(weight, T(inf - cost))) continue;

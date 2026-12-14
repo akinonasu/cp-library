@@ -14,7 +14,9 @@ namespace binomial_prefix_detail {
 template<class Mint, class Table> class Online {
 	Table table_;
 	int max_n_ = 0, block_ = 1;
+	std::uint64_t reciprocal_ = 0;
 	std::vector<Mint> scaled_factorial_, data_;
+	int block_index(int i) const { return int((__uint128_t(i) * reciprocal_) >> 63); }
 	void check([[maybe_unused]] int n) const { assert(0 <= n && n <= max_n_); }
 	static std::size_t offset(int row) { return std::size_t(row) * (std::size_t(row) + 1) / 2; }
 	template<bool Reverse> static Mint dot(const Mint* a, const Mint* b, int size) {
@@ -37,6 +39,7 @@ template<class Mint, class Table> class Online {
 		table_.build(max_n);
 		max_n_ = max_n;
 		block_ = block_size ? block_size : std::max(1, int(std::sqrt(double(max_n) + 1)));
+		reciprocal_ = (std::uint64_t(1) << 63) / block_ + 1;
 		if (max_n < 2) { scaled_factorial_.clear(); data_.clear(); return; }
 		scaled_factorial_.resize(std::size_t(max_n) + 1);
 		Mint inverse_power = table_.power2[max_n].inv() * table_.half;
@@ -72,8 +75,8 @@ template<class Mint, class Table> class Online {
 		if (m != 1) {
 			if (m == (n + 1) / 2) value = table_.center(n);
 			else {
-				int row = std::min(int((std::int64_t(n) + block_ / 2) / block_), max_n_ / block_);
-				int column = std::min(int((std::int64_t(m - 1) + block_ / 2) / block_), row);
+				int row = block_index(n + std::min(block_ / 2, max_n_ - n));
+				int column = std::min(block_index(m - 1 + block_ / 2), row);
 				int start = row * block_, anchor = column * block_;
 				int center = (n + 1) / 2;
 				auto distance = std::int64_t(std::abs(n - start)) + std::abs(m - 1 - anchor);
@@ -81,20 +84,25 @@ template<class Mint, class Table> class Online {
 					value = m - 1 <= center - m ? Mint(1) + range(n, 1, m) : table_.center(n) - range(n, m, center);
 				} else {
 					value = data_[offset(row) + column];
-					if (start < n) value -= table_.inverse_factorial[anchor] * dot<false>(scaled_factorial_.data() + start, table_.inverse_factorial.data() + start - anchor, n - start);
-					else if (n < start) {
-						int first = std::max(n, anchor);
-						value += table_.inverse_factorial[anchor] * dot<false>(scaled_factorial_.data() + first, table_.inverse_factorial.data() + first - anchor, start - first);
-					}
-					value *= table_.power2[n];
-					if (anchor < m - 1) value += range(n, anchor + 1, m);
-					else if (m - 1 < anchor) value -= range(n, m, std::min(anchor, n) + 1);
+					int first = std::min(n, start);
+					Mint vertical = table_.inverse_factorial[anchor] * dot<false>(scaled_factorial_.data() + first, table_.inverse_factorial.data() + first - anchor, std::abs(n - start));
+					value = (start < n ? value - vertical : value + vertical) * table_.power2[n];
+					Mint horizontal = range(n, std::min(m, anchor + 1), std::max(m, anchor + 1));
+					value = anchor < m ? value + horizontal : value - horizontal;
 				}
 			}
 		}
 		return reflect ? table_.power2[n] - value : value;
 	}
-	Mint prod(int n, std::int64_t l, std::int64_t r) const { assert(l <= r); return query(n, r) - query(n, l); }
+	Mint prod(int n, std::int64_t l, std::int64_t r) const {
+		check(n);
+		assert(l <= r);
+		l = std::max<std::int64_t>(l, 0);
+		r = std::min<std::int64_t>(r, n + 1);
+		if (l >= r) return Mint(0);
+		if (l > 0 && r <= n && r - l <= std::min(block_, (n + 1) / 2)) return range(n, int(l), int(r));
+		return query(n, r) - query(n, l);
+	}
 };
 }
 

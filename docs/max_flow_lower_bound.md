@@ -1,13 +1,16 @@
 ---
 title: 下限付き最大流
-documentation_of: //graph/max_flow_lower_bound.hpp
-library_category: graph/flow
+documentation_of: //flow/max_flow_lower_bound.hpp
+library_category: flow
+redirect_from:
+- /graph/max_flow_lower_bound.hpp.html
+- /lightweight/graph/max_flow_lower_bound.hpp.html
 ---
 
 各辺の流量に下限・上限を指定できる最大流です。[MaxFlow](max_flow.md) と同じく、`flow(s,t,limit)` は `limit` 以下で可能な最大の追加流量を返します。自己辺・多重辺・負の下限・負の上限に対応します。費用も指定する場合は [MinCostBFlow](min_cost_b_flow.md) を使います。
 
 ```cpp
-#include "lib/graph/max_flow_lower_bound.hpp"
+#include "lib/flow/max_flow_lower_bound.hpp"
 #include <cassert>
 
 int main() {
@@ -39,7 +42,7 @@ int main() {
 保存した流れを使わず、設定した辺と `b[v]` から独立に計算するには `solve`・`min_flow`・`max_flow`・`flow_range` を使います。これらは `const` で、保存した流れを参照・変更しません。
 
 ```cpp
-#include "lib/graph/max_flow_lower_bound.hpp"
+#include "lib/flow/max_flow_lower_bound.hpp"
 #include <cassert>
 
 int main() {
@@ -94,8 +97,8 @@ int main() {
 | `min_flow(s,t,L = 0,R = Capの最大値)` | `[L,R]` 内の最小追加流量の解を `optional<Result>` で返す | $$O(N^2(N+M))$$ | $$O(N+M)$$ |
 | `max_flow(s,t,L = 0,R = Capの最大値)` | `[L,R]` 内の最大追加流量の解を `optional<Result>` で返す | $$O(N^2(N+M))$$ | $$O(N+M)$$ |
 | `flow_range(s,t,L = 0,R = Capの最大値)` | `[L,R]` 内の最小・最大追加流量を `optional<pair<Cap,Cap>>` で返す | $$O(N^2(N+M))$$ | $$O(N+M)$$ |
-| `Edge` | `int from,to`、`Cap cap,flow,lower,upper` をこの順に持つ。`cap == upper` | —（型） | —（型） |
-| `Result` | 各辺の流量 `vector<Cap> flow`、追加流量 `Cap value` を持つ | —（型） | —（型） |
+| `Edge` | 追加した有向辺の設定と保存した流量 | —（型） | —（型） |
+| `Result` | `solve`・`min_flow`・`max_flow` の結果 | —（型） | —（型） |
 | `capacity_type` | `Cap` の別名 | —（型） | —（型） |
 
 辺を追加した順に、0 始まりの辺番号が付きます。`edges()` はコピーを返し、`supplies()` は元の配列への参照を返します。`clear()` 後は以前の辺番号を使えません。
@@ -104,7 +107,21 @@ int main() {
 
 `flow` が一度も成功していないときと `reset_flow()` 後は、`get_edge(i).flow` は 0 です。この初期状態や辺の追加直後には、表示された流量が下限や頂点の条件を満たすとは限りません。成功した `flow` の直後には全ての条件を満たします。
 
-`Result` は独立計算の結果を自分の配列で持ち、以降の操作では変わりません。`flow` は長さ $$M$$ で、元の辺の向きに対する符号付き流量です。`solve()` の `value` は 0、始点・終点を指定した独立計算では設定した `b[v]` に追加する流量です。解が複数ある場合、各辺の流量の選び方は未規定です。`solve(s,t,L,R)` が返す追加量は最小・最大とは限りません。`flow_range` が `[a,b]` を返す場合、その間の全ての整数の追加流量が可能です。
+| `Edge` のメンバー | 型 | 意味 |
+| --- | --- | --- |
+| `from` | `int` | 元の有向辺の始点 |
+| `to` | `int` | 元の有向辺の終点 |
+| `cap` | `Cap` | 流量の上限。`upper` と同じ値 |
+| `flow` | `Cap` | 保存した符号付き流量。正なら `from` から `to`、負なら逆向き |
+| `lower` | `Cap` | 符号付き流量の下限 |
+| `upper` | `Cap` | 符号付き流量の上限 |
+
+| `Result` のメンバー | 型 | 意味 |
+| --- | --- | --- |
+| `flow` | `vector<Cap>` | 長さ $$M$$。`flow[i]` は辺番号 `i` の向きに対する符号付き流量 |
+| `value` | `Cap` | 設定した `b[v]` に対し、始点から終点へ追加する符号付き流量。`solve()` では 0 |
+
+`Result` は配列を所有するため、以降のグラフ操作では変わりません。解が複数ある場合、各辺の流量の選び方は未規定です。`solve(s,t,L,R)` が返す追加量は最小・最大とは限りません。`flow_range` が `[a,b]` を返す場合、その間の全ての整数の追加流量が可能です。
 
 頂点番号は `[0,N)`、辺番号は `[0,M)` です。`s`・`t` は相異なる有効な頂点にします。辺・流量区間には `lower <= upper`、`L <= R` が必要です。上限だけを指定する辺は `0 <= upper` が必要です。0 頂点 0 辺の `solve()` は空の流量配列と `value = 0` を持つ解を返します。自己辺は、出る量と入る量の差に影響しません。
 

@@ -13,13 +13,12 @@ namespace detail {
 inline constexpr size_t kExpBase = 64;
 
 inline constexpr auto kExpInverse = [] {
-	std::array<Word, kExpBase> inv{0, 1};
-	for (size_t i = 2; i < inv.size(); ++i) inv[i] = blocked_ntt::detail::multiply_mod(kP - kP / Word(i), inv[kP % i]);
+	array<Word, kExpBase> inv{0, 1};
+	for (size_t i = 2; i < inv.size(); ++i) inv[i] = multiply_mod(kP - kP / Word(i), inv[kP % i]);
 	return inv;
 }();
 
 inline void exp_direct(ConstWords q, Words g) {
-	using blocked_ntt::detail::multiply_mod;
 	g[0] = 1;
 	for (size_t i = 1; i < g.size(); ++i) {
 		const Word sum = direct_product(q.data() + 1, g.data(), i);
@@ -32,16 +31,16 @@ inline void multiply_by_index(ConstWords a, size_t first, Words out) {
 	Indices index(first);
 	for (size_t i = 0; i < full; i += 8, index.next())
 		store_unaligned(out.data() + i, canonical(montgomery(load_unaligned(a.data() + i), index.value())));
-	for (size_t i = full; i < n; ++i) out[i] = blocked_ntt::detail::multiply_mod(Word((first + i) % kP), a[i]);
+	for (size_t i = full; i < n; ++i) out[i] = multiply_mod(Word((first + i) % kP), a[i]);
 }
 
 inline size_t exp_length(size_t n) {
-	return size_t(1) << std::max(Transform::kMinLog + 1, int(std::bit_width(std::max<size_t>(n, 2) - 1)));
+	return size_t(1) << max(Transform::kMinLog + 1, int(std::bit_width(max<size_t>(n, 2) - 1)));
 }
 
 }
 
-inline int exp_log(size_t n) { return std::countr_zero(detail::exp_length(n)) - 1; }
+inline int exp_log(size_t n) { return countr_zero(detail::exp_length(n)) - 1; }
 
 namespace detail {
 
@@ -62,7 +61,7 @@ void product_to(const Transform& t, Words out, const Source& in, const Bottom& b
 		if (8 * j < to.size()) store_first(to.data() + 8 * j, y, to.size() - 8 * j);
 	};
 	const bool lower = output == Half::kLower;
-	if (std::countr_zero(nv) % 2 == 0) {
+	if (countr_zero(nv) % 2 == 0) {
 		const size_t h = nv / 4;
 		if constexpr (Bottom::kForward) forward_top4(in, v, h, t.roots());
 		for (size_t q = 0; q < 4; ++q) recursion.visit(out.data() + 8 * q * h, h, q);
@@ -85,7 +84,7 @@ template <class Given>
 												 size_t m, bool first, Words gt,
 												 ConstWords ht, Words w,
 												 Words work, const Given& given) {
-	const size_t n = g.size(), half = m / 2, rest = n - m, count = std::min(rest, half);
+	const size_t n = g.size(), half = m / 2, rest = n - m, count = min(rest, half);
 	const bool upper = rest > half;
 	const Words g0t = gt.first(m), glt = gt.subspan(m, m), own = w.first(m), r = w.subspan(m, m);
 	ConstWords qt = own, q2t = lo;
@@ -115,7 +114,7 @@ template <class Given>
 	});
 	if (upper && !given_block2) t.forward(g.subspan(m, half), 0, lo);
 	t.forward(r.first(count), 0, work);
-	const Word scale = kInverseScales[1][std::countr_zero(m)];
+	const Word scale = kInverseScales[1][countr_zero(m)];
 	const Source none(nullptr, 0, 0);
 	product_to(t, work, none, InverseProductBottom{{t.roots(), t.inverse_roots(), work.data()}, g0t.data()}, scale,
 			   Half::kLower, g.subspan(m, count));
@@ -158,7 +157,7 @@ template <class Given = NoQTransforms>
 		t.forward(g.first(m), 0, g_low);
 
 		t.inverse_product(g_low, h_low, w_low, Half::kUpper);
-		const Word negated = blocked_ntt::detail::multiply_mod(kInverseScales[1][std::countr_zero(m)], kP - 1);
+		const Word negated = multiply_mod(kInverseScales[1][countr_zero(m)], kP - 1);
 		product_to(t, w_low, Source(w_low.data() + half, half, half), ProductBottom{t.roots(), t.inverse_roots(), h_low.data()},
 				   negated, Half::kUpper, h.subspan(half, half));
 
@@ -175,7 +174,7 @@ template <class Given = NoQTransforms>
 		});
 		t.forward_upper(g.first(m), 0, gt.subspan(m, m));
 		product_to(t, w.first(2 * m), Source(w.data() + m, m, m), ProductBottom{t.roots(), t.inverse_roots(), gt.data()},
-				   kInverseScales[1][std::countr_zero(2 * m)], Half::kUpper, g.subspan(m, m));
+				   kInverseScales[1][countr_zero(2 * m)], Half::kUpper, g.subspan(m, m));
 	}
 	exp_last_step(t, lo, g, m, m == kExpBase, gt, ht, w, h, given);
 }
@@ -194,13 +193,13 @@ inline size_t exp_scratch(size_t n) {
 inline void exp(const Transform& t, ConstWords f, Words g,
 				Words scratch) {
 	using namespace detail;
-	const size_t n = g.size(), m = exp_length(n) / 2, size = std::min(f.size(), n), below = std::min(size, m);
+	const size_t n = g.size(), m = exp_length(n) / 2, size = min(f.size(), n), below = min(size, m);
 	const Words lo = scratch.first(m);
 	multiply_by_index(f.first(below), 0, lo.first(below));
 	std::fill(lo.begin() + std::ptrdiff_t(below), lo.end(), 0);
 	if (size > m) multiply_by_index(f.subspan(m, size - m), m, g.subspan(m, size - m));
-	if (n > std::max(size, m)) std::fill(g.begin() + std::ptrdiff_t(std::max(size, m)), g.end(), 0);
-	exp_direct(lo, g.first(std::min(n, kExpBase)));
+	if (n > max(size, m)) std::fill(g.begin() + std::ptrdiff_t(max(size, m)), g.end(), 0);
+	exp_direct(lo, g.first(min(n, kExpBase)));
 	if (n > kExpBase) exp_newton(t, lo, g, scratch.subspan(Arena::footprint(m)));
 }
 
@@ -247,11 +246,11 @@ void times_x(const Word* roots, const Word* a, const Word* b, Word e,
 
 }
 
-inline int power_log(size_t n) { return std::max(detail::log_derivative_log(n), exp_log(n)); }
+inline int power_log(size_t n) { return max(detail::log_derivative_log(n), exp_log(n)); }
 
 inline size_t power_scratch(size_t n) {
 	return 3 * Arena::footprint(detail::exp_length(n) / 2) +
-		   std::max(detail::log_derivative_scratch(n), detail::exp_newton_scratch(n));
+		   max(detail::log_derivative_scratch(n), detail::exp_newton_scratch(n));
 }
 
 inline void power(const Transform& t, ConstWords f, Word e, Word c,
@@ -285,30 +284,30 @@ inline void power(const Transform& t, ConstWords f, Word e, Word c,
 						for (size_t j = 0; j < 8; ++j) *q(at + j) = words[j];
 					}
 				}
-				for (; i < d.size(); ++i) *q(first + 1 + i) = blocked_ntt::detail::multiply_mod(d[i], e);
+				for (; i < d.size(); ++i) *q(first + 1 + i) = multiply_mod(d[i], e);
 			},
 			[&](size_t j, ConstWords dt) __attribute__((target("avx2"))) {
 				if (j == 0) d0t = dt.data();
 				if (j == 1 && reuse) times_x<true>(t.roots(), d0t, dt.data(), e, kP - *q(m), 0, qt);
 				if (j == 2 && block2) times_x<false>(t.roots(), dt.data(), nullptr, e, *q(m), kP - *q(m + k), q2t);
 			});
-	const Words start = g.first(std::min(n, kExpBase));
+	const Words start = g.first(min(n, kExpBase));
 	exp_direct(lo, start);
-	for (Word& x : start) x = blocked_ntt::detail::multiply_mod(x, c);
+	for (Word& x : start) x = multiply_mod(x, c);
 	if (n > kExpBase) exp_newton(t, lo, g, rest, QTransforms{qt, q2t});
 }
 
 namespace detail {
 template <bool differentiated>
 [[gnu::noinline]] mint exp_tail_coefficient(const mint* in, size_t input, const mint* g, size_t n) {
-	const size_t count = std::min(n, input ? input - 1 : 0), full = count / 8 * 8;
+	const size_t count = min(n, input ? input - 1 : 0), full = count / 8 * 8;
 	const Vec reversed = _mm256_setr_epi32(7, 6, 5, 4, 3, 2, 1, 0);
 	Vec total = _mm256_setzero_si256();
 	Indices index(1);
 	size_t j = 0;
 	for (; j < full;) {
 		Vec even = _mm256_setzero_si256(), odd = even;
-		const size_t end = std::min(full, j + 64);
+		const size_t end = min(full, j + 64);
 		for (; j < end; j += 8, index.next()) {
 			Vec a, b;
 			std::memcpy(&a, in + j + 1, sizeof(a));
@@ -338,7 +337,7 @@ template <bool differentiated>
 [[gnu::noinline]] void import_exp_input(const mint* in, size_t first, size_t count, Word* to) {
 	static_assert(sizeof(mint) == sizeof(Word) && std::is_trivially_copyable_v<mint>);
 	size_t i = 0;
-	const Factor undo(blocked_ntt::detail::power(kR, kP - 2));
+	const Factor undo(ntt::power(kR, kP - 2));
 	auto index = add(broadcast(Word(first)), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
 	for (; i + 8 <= count; i += 8, index = add(index, broadcast(8))) {
 		Vec value;
@@ -348,13 +347,13 @@ template <bool differentiated>
 	}
 	for (; i < count; ++i) {
 		if constexpr (differentiated) to[i] = in[first + i].val();
-		else to[i] = blocked_ntt::detail::multiply_mod(in[first + i].val(), first + i);
+		else to[i] = multiply_mod(in[first + i].val(), first + i);
 	}
 }
 }
 
-inline void native_exp_regular(const mint *in, size_t input, std::vector<mint> &out, size_t n, bool differentiated) {
-	const size_t m = detail::exp_length(n) / 2, size = std::min(input, n), below = std::min(size, m);
+inline void native_exp_regular(const mint *in, size_t input, vector<mint> &out, size_t n, bool differentiated) {
+	const size_t m = detail::exp_length(n) / 2, size = min(input, n), below = min(size, m);
 	const int lg = exp_log(n);
 	Arena arena(Transform::words(lg) + Arena::footprint(n) + Arena::footprint(exp_scratch(n)));
 	const Transform t(arena, lg);
@@ -367,14 +366,14 @@ inline void native_exp_regular(const mint *in, size_t input, std::vector<mint> &
 	import(0, below, lo.data());
 	std::fill(lo.begin() + below, lo.end(), 0u);
 	if (size > m) import(m, size - m, g.data() + m);
-	if (n > std::max(size, m)) std::fill(g.begin() + std::max(size, m), g.end(), 0u);
-	detail::exp_direct(lo, g.first(std::min(n, detail::kExpBase)));
-	for (auto &x : g.first(std::min(n, detail::kExpBase))) x = blocked_ntt::detail::multiply_mod(x, detail::kR);
+	if (n > max(size, m)) std::fill(g.begin() + max(size, m), g.end(), 0u);
+	detail::exp_direct(lo, g.first(min(n, detail::kExpBase)));
+	for (auto &x : g.first(min(n, detail::kExpBase))) x = multiply_mod(x, detail::kR);
 	if (n > detail::kExpBase) detail::exp_newton(t, lo, g, scratch.subspan(Arena::footprint(m)));
 	append_fps_words<true>(out, g.data(), n);
 }
 
-inline void native_exp(const mint *in, size_t input, std::vector<mint> &out, size_t n, bool differentiated = false) {
+inline void native_exp(const mint *in, size_t input, vector<mint> &out, size_t n, bool differentiated = false) {
 	const size_t prefix = std::bit_floor(n), tail = n - prefix;
 	if (prefix >= 4096 && tail && tail <= 16) {
 		const size_t offset = out.size();
@@ -390,14 +389,14 @@ inline void native_exp(const mint *in, size_t input, std::vector<mint> &out, siz
 	native_exp_regular(in, input, out, n, differentiated);
 }
 
-inline void native_power(const mint *in, size_t input, std::vector<mint> &out, size_t n, Word e, mint c, size_t zeros = 0) {
+inline void native_power(const mint *in, size_t input, vector<mint> &out, size_t n, Word e, mint c, size_t zeros = 0) {
 	const int lg = power_log(n);
-	const size_t size = std::min(input, n);
+	const size_t size = min(input, n);
 	Arena arena(Transform::words(lg) + Arena::footprint(n) + Arena::footprint(power_scratch(n)));
 	const Transform t(arena, lg);
 	auto g = arena.take(n), scratch = arena.take(power_scratch(n));
 	copy_coefficients(in, g.first(size));
-	power(t, g.first(size), e, std::min(c.v, c.v - mint::mod()), g, scratch);
+	power(t, g.first(size), e, min(c.v, c.v - mint::mod()), g, scratch);
 	if (zeros) {
 		prepare_fps_output(out, out.size() + zeros + n);
 		out.resize(out.size() + zeros);

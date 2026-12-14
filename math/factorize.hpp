@@ -2,6 +2,7 @@
 #define FACTORIZE_HPP
 
 #include "is_prime.hpp"
+#include "../components/radix_sort.hpp"
 #include "../components/splitmix64.hpp"
 #include <algorithm>
 #include <cassert>
@@ -173,7 +174,10 @@ inline std::vector<std::uint64_t> divisors(const std::vector<std::pair<std::uint
 			}
 		}
 	}
-	if (sorted) std::sort(result.begin(), result.end());
+	if (sorted && factors.size() > 1) {
+		if (result.size() < 2048) std::sort(result.begin(), result.end());
+		else stable_radix_sort<11>(result, [](std::uint64_t value) { return value; });
+	}
 	return result;
 }
 

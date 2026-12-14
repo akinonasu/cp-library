@@ -31,6 +31,29 @@
 | `components/ntt.hpp` | NTT（998244353） | [使い方](docs/ntt.md) |
 | `components/fps_light_ntt.hpp` | 軽量 FPS の NTT・畳み込み | [使い方](docs/fps_light_ntt.md) |
 
+### construction
+
+| ファイル | 内容 | 使い方 |
+| --- | --- | --- |
+| `construction/binary_matrix_with_k_ones.hpp` | 1 の個数を指定した均等な 0-1 行列の構築 | [使い方](docs/binary_matrix_with_k_ones.md) |
+| `construction/costas_array.hpp` | Costas Array の構築 | [使い方](docs/costas_array.md) |
+| `construction/de_bruijn_sequence.hpp` | De Bruijn Sequence の構築 | [使い方](docs/de_bruijn_sequence.md) |
+| `construction/gale_ryser.hpp` | Gale–Ryser の定理による行和・列和を指定した 0-1 行列の構築 | [使い方](docs/gale_ryser.md) |
+| `construction/gray_code.hpp` | Gray Code の変換・逆変換・生成 | [使い方](docs/gray_code.md) |
+| `construction/hadamard_matrix.hpp` | Hadamard 行列の構築 | [使い方](docs/hadamard_matrix.md) |
+| `construction/havel_hakimi.hpp` | Havel–Hakimi 法による単純無向グラフの構築 | [使い方](docs/havel_hakimi.md) |
+| `construction/langford_pairing.hpp` | Langford Pairing の構築 | [使い方](docs/langford_pairing.md) |
+| `construction/lis_lds_permutation.hpp` | LIS・LDS の長さを指定する順列の構築 | [使い方](docs/lis_lds_permutation.md) |
+| `construction/magic_square.hpp` | 魔方陣の構築 | [使い方](docs/magic_square.md) |
+| `construction/orthogonal_latin_squares.hpp` | 直交ラテン方陣の構築 | [使い方](docs/orthogonal_latin_squares.md) |
+| `construction/permutation_with_k_inversions.hpp` | 転倒数を指定した順列の構築 | [使い方](docs/permutation_with_k_inversions.md) |
+| `construction/round_robin_tournament.hpp` | 総当たり戦の日程の構築 | [使い方](docs/round_robin_tournament.md) |
+| `construction/sidon_sequence.hpp` | Sidon 数列・ゴロム定規の構築 | [使い方](docs/sidon_sequence.md) |
+| `construction/skolem_sequence.hpp` | Skolem Sequence の構築 | [使い方](docs/skolem_sequence.md) |
+| `construction/steiner_triple_system.hpp` | Steiner Triple System の構築 | [使い方](docs/steiner_triple_system.md) |
+| `construction/universal_cycle.hpp` | 組合せの Universal Cycle の構築 | [使い方](docs/universal_cycle.md) |
+| `construction/xor_complete_mapping.hpp` | XOR Complete Mapping の構築 | [使い方](docs/xor_complete_mapping.md) |
+
 ### convolution
 
 | ファイル | 内容 | 使い方 |
@@ -40,6 +63,7 @@
 | `convolution/online_convolution.hpp` | オンライン畳み込み | [使い方](docs/online_convolution.md) |
 | `convolution/online_convolution_light.hpp` | 軽量版のオンライン畳み込み | [使い方](docs/online_convolution_light.md) |
 | `convolution/convolution_mod.hpp` | 任意 mod・整数の畳み込み | [使い方](docs/convolution_mod.md) |
+| `convolution/convolution_ntt.hpp` | NTT-friendly な素数上の畳み込み | [使い方](docs/convolution_ntt.md) |
 | `convolution/convolution_fft.hpp` | 実数・複素数の畳み込み | [使い方](docs/convolution_fft.md) |
 | `convolution/convolution_ring.hpp` | 加算・減算・乗算を使う型の畳み込み | [使い方](docs/convolution_ring.md) |
 | `convolution/bitwise_convolution.hpp` | AND・OR・XOR 畳み込み | [使い方](docs/bitwise_convolution.md) |
@@ -218,6 +242,19 @@
 | `geometry/exact_circle.hpp` | 厳密な円の判定・外接円・最小包含円 | [使い方](docs/geometry_exact_circle.md) |
 | `geometry/exact.hpp` | 任意精度による厳密な平面幾何の一括 include | [使い方](docs/geometry_exact.md) |
 
+### integer_geometry
+
+| ファイル | 内容 | 使い方 |
+| --- | --- | --- |
+| `integer_geometry/geometry.hpp` | 固定幅整数による平面幾何の一括 include | [使い方](docs/integer_geometry.md) |
+| `integer_geometry/point.hpp` | 整数の点・ベクトル・偏角順 | [使い方](docs/integer_geometry_point.md) |
+| `integer_geometry/linear.hpp` | 直線・線分の判定・平行・直交・交差 | [使い方](docs/integer_geometry_linear.md) |
+| `integer_geometry/polygon.hpp` | 多角形の面積2倍・内外・凸性 | [使い方](docs/integer_geometry_polygon.md) |
+| `integer_geometry/convex.hpp` | 凸包・最近点対・最遠点対・Minkowski 和 | [使い方](docs/integer_geometry_convex.md) |
+| `integer_geometry/dynamic_convex_hull.hpp` | 点追加型の動的凸包・支持点・面積 | [使い方](docs/integer_geometry_dynamic_convex_hull.md) |
+| `integer_geometry/circle.hpp` | 整数中心・整数半径の円の判定 | [使い方](docs/integer_geometry_circle.md) |
+| `integer_geometry/lattice.hpp` | 方向ベクトルの約分・線分と多角形の格子点数 | [使い方](docs/integer_geometry_lattice.md) |
+
 ### graph
 
 | ファイル | 内容 | 使い方 |
@@ -226,6 +263,8 @@
 | `graph/topological_sort.hpp` | トポロジカルソート・辞書順最小・閉路判定 | [使い方](docs/topological_sort.md) |
 | `graph/functional_graph.hpp` | 閉路と木への分解・移動・到達距離 | [使い方](docs/functional_graph.md) |
 | `graph/eulerian_trail.hpp` | 有向・無向 Euler 路（頂点列・辺 ID 列） | [使い方](docs/eulerian_trail.md) |
+| `graph/undirected_chinese_postman.hpp` | 無向グラフの中国人郵便配達問題 | [使い方](docs/undirected_chinese_postman.md) |
+| `graph/directed_chinese_postman.hpp` | 有向グラフの中国人郵便配達問題 | [使い方](docs/directed_chinese_postman.md) |
 | `graph/enumerate_triangles.hpp` | 無向単純グラフの三角形列挙 | [使い方](docs/enumerate_triangles.md) |
 | `graph/two_sat.hpp` | 2-SAT | [使い方](docs/two_sat.md) |
 
@@ -235,21 +274,22 @@
 | --- | --- | --- |
 | `graph/dynamic_connectivity.hpp` | Online Dynamic Connectivity | [使い方](docs/dynamic_connectivity.md) |
 | `graph/offline_dynamic_connectivity.hpp` | Offline Dynamic Connectivity（クエリ先読み） | [使い方](docs/offline_dynamic_connectivity.md) |
-| `graph/scc.hpp` | 強連結成分分解（反復 SCC） | [使い方](docs/scc.md) |
+| `graph/scc.hpp` | 強連結成分分解・縮約 DAG | [使い方](docs/scc.md) |
 | `graph/dominator_tree.hpp` | Dominator Tree・直接支配頂点・支配関係 | [使い方](docs/dominator_tree.md) |
 | `graph/low_link.hpp` | Low-Link | [使い方](docs/low_link.md) |
+| `graph/complement_connected_components.hpp` | 補グラフの連結成分分解 | [使い方](docs/complement_connected_components.md) |
 | `graph/two_edge_connected_components.hpp` | 二辺連結成分分解・橋の森 | [使い方](docs/two_edge_connected_components.md) |
 | `graph/block_cut_tree.hpp` | 二重頂点連結成分・Block Cut Tree | [使い方](docs/block_cut_tree.md) |
 
-### graph/flow
+### flow
 
 | ファイル | 内容 | 使い方 |
 | --- | --- | --- |
-| `graph/max_flow.hpp` | 最大流・最小カット | [使い方](docs/max_flow.md) |
-| `graph/max_flow_lower_bound.hpp` | 下限付き最大流・最小流量・流量範囲 | [使い方](docs/max_flow_lower_bound.md) |
-| `graph/min_cost_flow.hpp` | 最小費用流・費用曲線 | [使い方](docs/min_cost_flow.md) |
-| `graph/min_cost_b_flow.hpp` | 下限付き最小費用流・上限／下限のみの辺・頂点ごとの流量指定 | [使い方](docs/min_cost_b_flow.md) |
-| `graph/project_selection.hpp` | Project Selection（燃やす埋める） | [使い方](docs/project_selection.md) |
+| `flow/max_flow.hpp` | 最大流・最小カット | [使い方](docs/max_flow.md) |
+| `flow/max_flow_lower_bound.hpp` | 下限付き最大流・最小流量・流量範囲 | [使い方](docs/max_flow_lower_bound.md) |
+| `flow/min_cost_flow.hpp` | 最小費用流・費用曲線 | [使い方](docs/min_cost_flow.md) |
+| `flow/min_cost_b_flow.hpp` | 下限付き最小費用流・上限／下限のみの辺・頂点ごとの流量指定 | [使い方](docs/min_cost_b_flow.md) |
+| `flow/project_selection.hpp` | Project Selection（燃やす埋める） | [使い方](docs/project_selection.md) |
 
 ### graph/matching
 
@@ -260,6 +300,7 @@
 | `graph/general_matching.hpp` | General Matching（一般グラフ最大マッチング） | [使い方](docs/general_matching.md) |
 | `graph/general_weighted_matching.hpp` | General Weighted Matching（一般グラフ最大重みマッチング） | [使い方](docs/general_weighted_matching.md) |
 | `graph/hungarian.hpp` | Hungarian Algorithm（割当問題） | [使い方](docs/hungarian.md) |
+| `graph/jonker_volgenant.hpp` | Jonker–Volgenant 法（正方行列の最小費用割当） | [使い方](docs/jonker_volgenant.md) |
 
 ### graph/shortest_path
 
@@ -281,26 +322,13 @@
 | `graph/directed_mst.hpp` | 有向最小全域木・採用辺と親の復元 | [使い方](docs/directed_mst.md) |
 | `graph/steiner_tree.hpp` | 最小シュタイナー木・採用辺の復元 | [使い方](docs/steiner_tree.md) |
 
-### integer_geometry
-
-| ファイル | 内容 | 使い方 |
-| --- | --- | --- |
-| `integer_geometry/geometry.hpp` | 固定幅整数による平面幾何の一括 include | [使い方](docs/integer_geometry.md) |
-| `integer_geometry/point.hpp` | 整数の点・ベクトル・偏角順 | [使い方](docs/integer_geometry_point.md) |
-| `integer_geometry/linear.hpp` | 直線・線分の判定・平行・直交・交差 | [使い方](docs/integer_geometry_linear.md) |
-| `integer_geometry/polygon.hpp` | 多角形の面積2倍・内外・凸性 | [使い方](docs/integer_geometry_polygon.md) |
-| `integer_geometry/convex.hpp` | 凸包・最近点対・最遠点対・Minkowski 和 | [使い方](docs/integer_geometry_convex.md) |
-| `integer_geometry/dynamic_convex_hull.hpp` | 点追加型の動的凸包・支持点・面積 | [使い方](docs/integer_geometry_dynamic_convex_hull.md) |
-| `integer_geometry/circle.hpp` | 整数中心・整数半径の円の判定 | [使い方](docs/integer_geometry_circle.md) |
-| `integer_geometry/lattice.hpp` | 方向ベクトルの約分・線分と多角形の格子点数 | [使い方](docs/integer_geometry_lattice.md) |
-
 ### math
 
 | ファイル | 内容 | 使い方 |
 | --- | --- | --- |
 | `math/mint.hpp` | modint998244353 | [使い方](docs/mint.md) |
 | `math/modint.hpp` | 任意の法の静的・動的 modint | [使い方](docs/modint.md) |
-| `math/bigint.hpp` | 符号付き多倍長整数・四則演算・10 進入出力 | [使い方](docs/bigint.md) |
+| `math/bigint.hpp` | 符号付き多倍長整数・四則演算・GCD・LCM・整数 K 乗根・ビット演算・剰余累乗・素数判定 | [使い方](docs/bigint.md) |
 | `math/fraction.hpp` | 有理数の四則演算・正確な比較 | [使い方](docs/fraction.md) |
 
 ### math/combinatorics
@@ -313,10 +341,15 @@
 | `math/binomial_prefix_sum_incremental_light.hpp` | 軽量版の二項係数の先頭区間和 差分更新 | [使い方](docs/binomial_prefix_sum_incremental_light.md) |
 | `math/binomial_mod.hpp` | 任意 mod の二項係数・素数冪・合成数法 | [使い方](docs/binomial_mod.md) |
 | `math/factorial_mod.hpp` | 大きな N の階乗 mod 998244353 | [使い方](docs/factorial_mod.md) |
+| `math/factorial_mod_query.hpp` | 任意 mod の階乗クエリ・素数法と合成数法 | [使い方](docs/factorial_mod_query.md) |
 | `math/comb.hpp` | modint 型を指定する階乗・逆階乗・逆元と二項係数 | [使い方](docs/comb.md) |
 | `math/comb_mod.hpp` | modint を指定する階乗・逆階乗と二項係数 | [使い方](docs/comb_mod.md) |
 | `math/comb_light.hpp` | 軽量版の二項係数・階乗・逆元表 | [使い方](docs/comb_light.md) |
 | `math/fixed_size_subset_sum.hpp` | 個数を指定して選ぶ部分和の集合 | [使い方](docs/fixed_size_subset_sum.md) |
+| `math/count_distinct_subsequences.hpp` | 異なる部分列の個数 | [使い方](docs/count_distinct_subsequences.md) |
+| `math/subset_sum_count.hpp` | 部分和ごとの作り方の個数 | [使い方](docs/subset_sum_count.md) |
+| `math/single_subset_sum_count.hpp` | 指定した部分和の作り方の個数 | [使い方](docs/single_subset_sum_count.md) |
+| `math/sum_of_exponential_times_polynomial.hpp` | 指数関数と多項式の積の総和・整数の冪和 | [使い方](docs/sum_of_exponential_times_polynomial.md) |
 
 ### math/floor_sum
 
@@ -333,7 +366,7 @@
 
 | ファイル | 内容 | 使い方 |
 | --- | --- | --- |
-| `math/matrix.hpp` | 行列積・行列式・逆行列・連立一次方程式など | [使い方](docs/matrix.md) |
+| `math/matrix.hpp` | 行列積・累乗和・行列式・逆行列・連立一次方程式など | [使い方](docs/matrix.md) |
 | `math/matrix_mod2.hpp` | mod 2 専用の行列積・階数・逆行列・連立方程式 | [使い方](docs/matrix_mod2.md) |
 | `math/matrix_light.hpp` | 軽量な行列演算 | [使い方](docs/matrix_light.md) |
 | `math/xor_basis.hpp` | XOR 基底・順序統計・共通部分・復元・ロールバック・区間クエリ | [使い方](docs/xor_basis.md) |
@@ -354,12 +387,31 @@
 | `math/stern_brocot_tree.hpp` | Stern–Brocot Tree・圧縮経路・祖先・LCA・有理数二分探索 | [使い方](docs/stern_brocot_tree.md) |
 | `math/factorize.hpp` | 素因数分解・素数判定・約数列挙 | [使い方](docs/factorize.md) |
 | `math/multiplicative_divisors.hpp` | 約数ごとの乗法的関数の値 | [使い方](docs/multiplicative_divisors.md) |
+| `math/divisor_transform.hpp` | 約数包除（約数・倍数のゼータ変換・メビウス変換） | [使い方](docs/divisor_transform.md) |
 | `math/is_prime.hpp` | 素数判定 | [使い方](docs/is_prime.md) |
 | `math/is_prime_light.hpp` | 軽量版の素数判定 | [使い方](docs/is_prime_light.md) |
 | `math/prime_sieve.hpp` | 素数列挙・間引き列挙 | [使い方](docs/prime_sieve.md) |
 | `math/prime_count.hpp` | 上限以下の素数の個数 | [使い方](docs/prime_count.md) |
 | `math/totient_sum.hpp` | Euler φ関数の先頭区間和 | [使い方](docs/totient_sum.md) |
 | `math/multiplicative_prefix_sum.hpp` | 乗法的関数の先頭区間和 | [使い方](docs/multiplicative_prefix_sum.md) |
+
+### math/special_numbers
+
+| ファイル | 内容 | 使い方 |
+| --- | --- | --- |
+| `math/bell_number.hpp` | Bell 数の列挙 | [使い方](docs/bell_number.md) |
+| `math/single_bell.hpp` | Bell 数の第 n 項 | [使い方](docs/single_bell.md) |
+| `math/bernoulli_number.hpp` | Bernoulli 数の列挙 | [使い方](docs/bernoulli_number.md) |
+| `math/single_bernoulli.hpp` | Bernoulli 数の第 n 項 | [使い方](docs/single_bernoulli.md) |
+| `math/integer_power_table.hpp` | 整数の K 乗の列挙 | [使い方](docs/integer_power_table.md) |
+| `math/montmort_number.hpp` | Montmort 数（完全順列の個数）の列挙 | [使い方](docs/montmort_number.md) |
+| `math/single_montmort.hpp` | Montmort 数の第 n 項 | [使い方](docs/single_montmort.md) |
+| `math/partition_number.hpp` | 分割数の列挙 | [使い方](docs/partition_number.md) |
+| `math/single_partition.hpp` | 分割数の第 n 項 | [使い方](docs/single_partition.md) |
+| `math/stirling_number_first.hpp` | 第1種 Stirling 数の列挙（固定 N・固定 K） | [使い方](docs/stirling_number_first.md) |
+| `math/single_stirling_first.hpp` | 第1種 Stirling 数の単項計算 | [使い方](docs/single_stirling_first.md) |
+| `math/stirling_number_second.hpp` | 第2種 Stirling 数の列挙（固定 N・固定 K） | [使い方](docs/stirling_number_second.md) |
+| `math/single_stirling_second.hpp` | 第2種 Stirling 数の単項計算 | [使い方](docs/single_stirling_second.md) |
 
 ### math/util
 
@@ -376,7 +428,7 @@
 | `tree/permutation_tree.hpp` | Permutation Tree（共通区間分解木） | [使い方](docs/permutation_tree.md) |
 | `sequence/lis.hpp` | 最長増加部分列（長さ・復元） | [使い方](docs/lis.md) |
 | `sequence/permutation_rank.hpp` | 順列の辞書順順位・復元 | [使い方](docs/permutation_rank.md) |
-| `sequence/inversion_count.hpp` | 転倒数 | [使い方](docs/inversion_count.md) |
+| `sequence/inversion_count.hpp` | 転倒数・最小隣接交換回数 | [使い方](docs/inversion_count.md) |
 | `sequence/run_length_encoding.hpp` | 連長圧縮（RLE） | [使い方](docs/run_length_encoding.md) |
 | `sequence/weighted_lis.hpp` | 重み付き最長増加部分列 | [使い方](docs/weighted_lis.md) |
 
@@ -506,6 +558,9 @@
 | `components/static_range_min.hpp` | ブロック分割による静的 RMQ | [使い方](docs/static_range_min.md) |
 | `components/offline_time_segments.hpp` | オフラインの時間区間処理 | [使い方](docs/offline_time_segments.md) |
 | `components/d_ary_heap.hpp` | D-ary Heap | [使い方](docs/d_ary_heap.md) |
+| `components/ordered_sum_tree.hpp` | 個数と座標和を持つ平衡二分探索木 | [使い方](docs/ordered_sum_tree.md) |
+| `components/union_find_groups.hpp` | Union Find の成分列挙 | [使い方](docs/union_find_groups.md) |
+| `components/interval_tree.hpp` | 区間集合・区間マップの共通木 | [使い方](docs/interval_tree.md) |
 | `components/RadixHeap.hpp` | Radix Heap | [使い方](docs/radix_heap.md) |
 | `components/dynamic_quad_wavelet.hpp` | Dynamic Quad Wavelet Matrix | [使い方](docs/dynamic_quad_wavelet.md) |
 | `components/kinetic_tournament_monoid.hpp` | Kinetic Tournament Core | [使い方](docs/kinetic_tournament_monoid.md) |
@@ -581,11 +636,13 @@
 | `components/flow_graph.hpp` | フローの残余グラフ | [使い方](docs/flow_graph.md) |
 | `components/flow_bounds.hpp` | 符号付き流量と上下限の差の変換 | [使い方](docs/flow_bounds.md) |
 | `components/undirected_csr.hpp` | 無向グラフの CSR | [使い方](docs/undirected_csr.md) |
+| `components/chinese_postman.hpp` | 中国人郵便配達問題の辺の管理・巡回路の復元 | [使い方](docs/chinese_postman_component.md) |
 | `components/push_relabel.hpp` | Push-Relabel の内部演算 | [使い方](docs/push_relabel.md) |
 | `components/min_cost_circulation.hpp` | 最小費用流の容量スケーリング | [使い方](docs/min_cost_circulation.md) |
 | `components/min_cost_simplex.hpp` | 最小費用流の Network Simplex | [使い方](docs/min_cost_simplex.md) |
 | `components/weighted_blossom.hpp` | 最大重みマッチングの内部部品 | [使い方](docs/weighted_blossom.md) |
 | `components/bipartite_matching_core.hpp` | 二部マッチングの内部演算 | [使い方](docs/bipartite_matching_core.md) |
+| `components/dense_assignment.hpp` | 費用行列の最小費用割当の共通処理 | [使い方](docs/dense_assignment.md) |
 | `components/dijkstra_queue.hpp` | Dijkstra の内部キュー | [使い方](docs/dijkstra_queue.md) |
 | `components/dijkstra_topological.hpp` | Dijkstra のトポロジカル前処理 | [使い方](docs/dijkstra_topological.md) |
 | `components/dijkstra_unique.hpp` | Dijkstra の一意経路の探索 | [使い方](docs/dijkstra_unique.md) |
@@ -617,6 +674,7 @@
 | `components/is_prime_bases.hpp` | 素数判定の基数表 | [使い方](docs/is_prime_bases.md) |
 | `components/matrix_core.hpp` | 行列の共通クラス | [使い方](docs/matrix_core.md) |
 | `components/matrix_base_arithmetic.hpp` | 行列の基本演算 | [使い方](docs/matrix_base_arithmetic.md) |
+| `components/matrix_series.hpp` | 行列累乗和の二分法 | [使い方](docs/matrix_series.md) |
 | `components/matrix_power.hpp` | 行列累乗・特性多項式の内部演算 | [使い方](docs/matrix_power.md) |
 | `components/factorial_table.hpp` | 型を指定する階乗・逆階乗テーブル | [使い方](docs/factorial_table.md) |
 | `components/factorial_table_light.hpp` | 軽量版の階乗・逆階乗生成 | [使い方](docs/factorial_table_light.md) |
@@ -664,7 +722,9 @@
 | --- | --- | --- |
 | `components/link_cut_tree_core.hpp` | Link Cut Tree の共通処理 | [使い方](docs/link_cut_tree_core.md) |
 | `components/static_top_tree_structure.hpp` | Static Top Tree の構造 | [使い方](docs/static_top_tree_structure.md) |
+| `components/level_ancestor.hpp` | 指定した深さの祖先 | [使い方](docs/level_ancestor.md) |
 | `components/tree_hash_core.hpp` | 木ハッシュの共通部品 | [使い方](docs/tree_hash_core.md) |
+| `components/incremental_tree_union.hpp` | 成長する木の辺の縮約 | [使い方](docs/incremental_tree_union.md) |
 | `components/am_tree.hpp` | 辺追加に対応する最小全域森の内部処理 | [使い方](docs/am_tree.md) |
 
 ### components/util
@@ -678,6 +738,7 @@
 | `components/fast_io_output.hpp` | 非負整数の一括出力 | [使い方](docs/fast_io_output.md) |
 | `components/fast_io_output_values.hpp` | 非負整数列の一括出力 | [使い方](docs/fast_io_output_values.md) |
 | `components/default_init_allocator.hpp` | Default Init Allocator | [使い方](docs/default_init_allocator.md) |
+| `components/inversion_merge.hpp` | 転倒数計算用の安定マージソート | [使い方](docs/inversion_merge.md) |
 | `components/radix_sort.hpp` | 64 bit キーの安定基数ソート | [使い方](docs/radix_sort.md) |
 | `components/splitmix64.hpp` | SplitMix64 | [使い方](docs/splitmix64.md) |
 | `components/aligned_allocator.hpp` | アライメントを指定するアロケータ | [使い方](docs/aligned_allocator.md) |

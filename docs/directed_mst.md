@@ -35,7 +35,7 @@ int main() {
 | `result->parent` | 各頂点の親を持つ `std::vector<int>`。根自身の親は根 | $$O(1)$$ |
 | `result->parent_edge` | 各頂点への採用入辺 ID を持つ `std::vector<int>`。根は `-1` | $$O(1)$$ |
 | `result->edges` | 採用した辺 ID の `std::vector<int>`。順序は任意 | $$O(1)$$ |
-| `get_edge(id)` | 辺を `Edge{from,to,cost}` として取得 | $$O(1)$$ |
+| `get_edge(id)` | 辺を `Edge` として取得。`from`・`to` は有向辺の始点・終点（`int`）、`cost` は辺の重み（`Cost`） | $$O(1)$$ |
 | `edges()` | 入力順の辺一覧を `const std::vector<Edge>&` で取得 | $$O(1)$$ |
 | `size()` / `edge_count()` | 頂点数／辺数を `int` で取得 | $$O(1)$$ |
 | `reserve(m)` | 辺 `m` 本分の領域を予約 | $$O(m)$$ |

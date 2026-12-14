@@ -1,6 +1,7 @@
 #ifndef PERMUTATION_RANK_HPP
 #define PERMUTATION_RANK_HPP
 
+#include "../components/radix_sort.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -54,11 +55,9 @@ class Available {
 	}
 };
 
-inline void restore(std::vector<int> &result) {
-	int n = int(result.size()), prefix = 0;
-	while (prefix < n && !result[prefix]) result[prefix] = prefix, ++prefix;
-	std::uint64_t available = (std::uint64_t(1) << (n - prefix)) - 1;
-	for (int &digit : std::span(result).subspan(prefix)) {
+inline void restore(std::span<int> suffix, int prefix) {
+	std::uint64_t available = ~std::uint64_t(0);
+	for (int &digit : suffix) {
 #if defined(__BMI2__) && defined(__x86_64__)
 		digit = std::countr_zero(_pdep_u64(std::uint64_t(1) << digit, available));
 #else
@@ -85,6 +84,15 @@ Rank permutation_rank(std::span<const int> permutation) {
 				if (digit > int(maximum) || (result != 0 && base > int(maximum))) throw std::overflow_error("permutation_rank");
 				if (base > int(maximum)) { result = Rank(digit); return; }
 			}
+#if defined(__SIZEOF_INT128__) && (defined(__GNUC__) || defined(__clang__))
+			if constexpr ((std::is_integral_v<Rank> && !std::is_same_v<Rank, bool>) ||
+				std::is_same_v<Rank, __int128_t> || std::is_same_v<Rank, __uint128_t>) {
+				Rank product;
+				if (__builtin_mul_overflow(result, base, &product) || __builtin_add_overflow(product, digit, &result))
+					throw std::overflow_error("permutation_rank");
+				return;
+			}
+#endif
 			if (result != 0 && result > (maximum - digit) / base) throw std::overflow_error("permutation_rank");
 		}
 		result *= base;
@@ -103,14 +111,17 @@ Rank permutation_rank(std::span<const int> permutation) {
 			remaining ^= std::uint64_t(1) << x;
 		}
 	} else {
-		permutation_order_detail::Available remaining(n);
-		std::vector<bool> seen(n);
-		for (int x : permutation) {
-			if (x < 0 || x >= n || seen[x]) throw std::invalid_argument("permutation_rank");
-			seen[x] = true;
+		int first = 0;
+		while (first < n && permutation[first] == first) ++first;
+		if (first == n) return result;
+		permutation_order_detail::Available remaining(n - first);
+		std::vector<bool> seen(n - first);
+		for (int x : permutation.subspan(first)) {
+			if (x < first || x >= n || seen[x - first]) throw std::invalid_argument("permutation_rank");
+			seen[x - first] = true;
 		}
-		for (int i = 0; i < n; ++i) {
-			int x = permutation[i];
+		for (int i = first; i < n; ++i) {
+			int x = permutation[i] - first;
 			append(remaining.prefix(x), n - i);
 			remaining.erase(x);
 		}
@@ -131,19 +142,24 @@ std::optional<std::vector<int>> permutation_unrank(int n, Rank rank) {
 		(std::numeric_limits<Rank>::digits < std::numeric_limits<int>::digits), int, Rank>;
 	Work remaining = static_cast<Work>(std::move(rank));
 	std::vector<int> result(n);
+	int prefix = n;
 	for (std::int64_t base = 2; base <= n && remaining != 0; ++base) {
-		result[n - base] = int(remaining % base);
+		prefix = n - int(base);
+		result[prefix] = int(remaining % base);
 		remaining /= base;
 	}
 	if (remaining != 0) return std::nullopt;
-	if constexpr (std::is_integral_v<Rank> && sizeof(Rank) <= 8) {
-		permutation_order_detail::restore(result);
+	std::iota(result.begin(), result.begin() + prefix, 0);
+	auto suffix = std::span(result).subspan(prefix);
+	if (suffix.size() <= 64) {
+		permutation_order_detail::restore(suffix, prefix);
 		return result;
 	}
-	permutation_order_detail::Available available(n);
-	for (int &digit : result) {
+	permutation_order_detail::Available available(n - prefix);
+	for (int &digit : suffix) {
 		digit = available.select(digit);
 		available.erase(digit);
+		digit += prefix;
 	}
 	return result;
 }
@@ -152,13 +168,20 @@ namespace permutation_order_detail {
 template <class Range>
 concept Sequence = std::ranges::random_access_range<const Range> && std::ranges::sized_range<const Range>;
 
+template <class Range>
+constexpr bool integer_labels = std::is_integral_v<std::ranges::range_value_t<const Range>> &&
+	sizeof(std::ranges::range_value_t<const Range>) <= 8 &&
+	std::is_same_v<std::remove_cvref_t<std::ranges::range_reference_t<const Range>>, std::ranges::range_value_t<const Range>>;
+
 template <Sequence Range>
 std::vector<int> alphabet_order(const Range &alphabet) {
 	if (std::ranges::size(alphabet) > std::size_t(std::numeric_limits<int>::max())) throw std::length_error("permutation alphabet");
 	std::vector<int> order(std::ranges::size(alphabet));
 	std::iota(order.begin(), order.end(), 0);
 	auto first = std::ranges::begin(alphabet);
-	std::sort(order.begin(), order.end(), [&](int a, int b) { return std::less<>{}(first[a], first[b]); });
+	if constexpr (integer_labels<Range>)
+		radix_sort_detail::sort_by_key<11>(order, [&](int i) { return +first[i]; });
+	else std::sort(order.begin(), order.end(), [&](int a, int b) { return std::less<>{}(first[a], first[b]); });
 	for (std::size_t i = 1; i < order.size(); ++i)
 		if (!std::less<>{}(first[order[i - 1]], first[order[i]])) throw std::invalid_argument("permutation alphabet");
 	return order;
@@ -174,7 +197,13 @@ Rank permutation_rank(const Permutation &permutation, const Alphabet &alphabet) 
 	auto symbols = std::ranges::begin(alphabet);
 	auto first = std::ranges::begin(permutation);
 	std::vector<int> indices(order.size());
-	for (std::size_t i = 0; i < order.size(); ++i) {
+	if constexpr (permutation_order_detail::integer_labels<Permutation> && permutation_order_detail::integer_labels<Alphabet>) {
+		auto positions = permutation_order_detail::alphabet_order(permutation);
+		for (std::size_t i = 0; i < order.size(); ++i) {
+			if (first[positions[i]] != symbols[order[i]]) throw std::invalid_argument("permutation_rank");
+			indices[positions[i]] = order[i];
+		}
+	} else for (std::size_t i = 0; i < order.size(); ++i) {
 		auto it = std::lower_bound(order.begin(), order.end(), first[i], [&](int id, const auto &value) { return std::less<>{}(symbols[id], value); });
 		if (it == order.end() || std::less<>{}(first[i], symbols[*it])) throw std::invalid_argument("permutation_rank");
 		indices[i] = *it;

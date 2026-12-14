@@ -25,13 +25,19 @@ for (const auto &block : fft.blocks()) {
 | `SymmetricGroupFFT<Mint = mint>(n = 0)` | 次数 `n` の変換を準備。`0 <= n <= 10`、法は `n` より大きい素数 |
 | `degree()` | 次数を `int` で返す |
 | `size()` | 配列長 `n!` を `int` で返す |
-| `blocks()` | `const std::vector<Block>&` を返す。各 `Block` は `partition: vector<int>`・`dimension: int`・`offset: int` |
+| `blocks()` | 変換後の各行列の情報を `const std::vector<Block>&` で返す |
 | `forward(a)` | 辞書順の係数を Fourier 変換し、`std::vector<Mint>` を返す |
 | `inverse(a)` | 変換後の配列から辞書順の係数を復元し、`std::vector<Mint>` を返す |
 
 `forward`・`inverse` は `std::span<const Mint>` に変換できる配列を受け取ります。入力は変更しません。長さが `size()` と異なる場合は `std::invalid_argument` を送出します。構築時の次数が範囲外、または法が `n` 以下の場合も `std::invalid_argument` です。法の素数判定は行いません。`Mint` に必要な演算と動的 modint の条件は [畳み込み](symmetric_group_convolution.md) と同じです。
 
-`partition` は、合計が `n` になる正整数を降順に並べた列（`n` の分割）で、各行列を区別するための情報です。`n=0` では空列です。各行列は 1 行ずつ順に格納し、`a[block.offset + i * block.dimension + j]` が行 `i`・列 `j` の要素です。行・列はともに `0 <= i, j < dimension` です。このように変換後の配列内にまとめて格納した行列をブロックと呼び、その要素数の合計は `size()` です。`blocks()` の参照はオブジェクトが破棄・代入されるまで有効です。
+| `Block` のメンバー | 型 | 意味 |
+| --- | --- | --- |
+| `partition` | `vector<int>` | 行列を識別する、合計が `n` の正整数の降順列（`n` の分割）。`n=0` では空列 |
+| `dimension` | `int` | 正方行列の行数と列数 |
+| `offset` | `int` | 変換後の配列内で行列の先頭が置かれる位置 |
+
+各行列は 1 行ずつ順に格納し、`a[block.offset + i * block.dimension + j]` が行 `i`・列 `j` の要素です。行・列はともに `0 <= i, j < dimension` です。全行列の要素数の合計は `size()` です。`blocks()` の参照はオブジェクトが破棄・代入されるまで有効です。
 
 分割 $$\lambda$$ に対応する `forward(a)` の行列を $$A_\lambda$$、`forward(b)` の行列を $$B_\lambda$$ とします。行列積 $$A_\lambda B_\lambda$$ を同じブロック順に並べて `inverse` に渡すと、順列 $$q,r$$ を $$q[r[i]]$$ で合成する規約での畳み込みになります。任意の長さ `n!` の配列について、`forward(inverse(a))`・`inverse(forward(a))` はともに元の配列に戻ります。`n = 0, 1` では変換しても配列は変わりません。
 

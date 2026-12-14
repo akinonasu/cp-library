@@ -4,132 +4,397 @@
 
 
 
+#line 1 "components/incremental_tree_union.hpp"
+
+
+
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cassert>
+#include <limits>
+#include <vector>
+
+namespace matching_detail {
+class IncrementalTreeUnion {
+	using Word = unsigned;
+	static constexpr int width = std::numeric_limits<Word>::digits;
+	struct Block {
+		int above;
+		Word marked = 0;
+		std::vector<int> vertices;
+	};
+	struct Node {
+		int parent = 0, block = -1;
+		Word path = 0, bit = 0;
+		int group, next = -1, last, size = 1, top;
+	};
+	std::vector<Node> nodes;
+	std::vector<Block> blocks;
+	int capacity;
+
+	void append(int id, int v, bool marked) {
+		auto &block = blocks[id];
+		auto &node = nodes[v];
+		node.bit = Word(1) << block.vertices.size();
+		node.path = node.bit;
+		if (v && node.parent != block.above) node.path |= nodes[node.parent].path;
+		node.block = id;
+		if (marked) block.marked |= node.bit;
+		block.vertices.push_back(v);
+	}
+	void split(int id) {
+		Block old = std::move(blocks[id]);
+		blocks[id] = {old.above, 0, {}};
+		std::array<Word, width + 1> pending{};
+		auto emit = [&](int dest, Word bits) {
+			while (bits) {
+				int i = std::countr_zero(bits);
+				append(dest, old.vertices[i], (old.marked >> i) & 1);
+				bits &= bits - 1;
+			}
+		};
+		for (int i = capacity - 1; i >= 0; --i) {
+			int v = old.vertices[i], p = nodes[v].parent;
+			int j = v && p != old.above ? std::countr_zero(nodes[p].bit) : capacity;
+			pending[j] |= pending[i] | (Word(1) << i);
+			if (std::popcount(pending[j]) >= capacity / 4) {
+				int dest = static_cast<int>(blocks.size());
+				blocks.push_back({j == capacity ? old.above : p, 0, {}});
+				emit(dest, pending[j]);
+				pending[j] = 0;
+			}
+		}
+		emit(id, pending[capacity]);
+	}
+	int join_groups(int a, int b) {
+		int top = nodes[b].top;
+		if (nodes[a].size < nodes[b].size) std::swap(a, b);
+		for (int v = b; v >= 0; v = nodes[v].next) nodes[v].group = a;
+		nodes[nodes[a].last].next = b;
+		nodes[a].last = nodes[b].last;
+		nodes[a].size += nodes[b].size;
+		nodes[a].top = top;
+		return a;
+	}
+public:
+	explicit IncrementalTreeUnion(int n) : nodes(static_cast<std::size_t>(n) + 1),
+		capacity(std::max(8, static_cast<int>(std::bit_width(static_cast<Word>(n))))) {
+		for (int v = 0; v <= n; ++v) nodes[v].group = nodes[v].last = nodes[v].top = v;
+		blocks.push_back({-1, 0, {}});
+		append(0, 0, true);
+	}
+	void grow(int p, int v) {
+		assert(nodes[v].block < 0);
+		nodes[v].parent = p;
+		int id = nodes[p].block;
+		append(id, v, true);
+		if (static_cast<int>(blocks[id].vertices.size()) == capacity) split(id);
+	}
+	void link(int v) { blocks[nodes[v].block].marked &= ~nodes[v].bit; }
+	int find(int v) {
+		if (nodes[v].block < 0) return v;
+		int group = -1;
+		for (;;) {
+			const auto &block = blocks[nodes[v].block];
+			Word ancestors = nodes[v].path & block.marked;
+			if (ancestors) return block.vertices[std::bit_width(ancestors) - 1];
+			int above = nodes[block.above].group;
+			group = group < 0 ? above : join_groups(group, above);
+			v = nodes[group].top;
+		}
+	}
+};
+}
+
+
+#line 7 "graph/general_matching.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <numeric>
 #include <utility>
-#include <vector>
+#line 12 "graph/general_matching.hpp"
 
 class GeneralMatching {
-	int n, cardinality = 0, tail = 0;
-	std::uint32_t stamp = 0, search_stamp = 0;
-	std::vector<std::pair<int, int>> input;
-	std::vector<int> start, adj, base, parent, queue;
-	std::vector<std::uint32_t> seen, state;
-	int find(int v) {
-		while (base[v] != v) v = base[v] = base[base[v]];
-		return v;
-	}
-	int lca(int u, int v) {
-		if (!++stamp) std::fill(seen.begin(), seen.end(), 0), ++stamp;
-		for (;; std::swap(u, v)) if (u != -1) {
-			u = find(u);
-			if (seen[u] == stamp) return u;
-			seen[u] = stamp;
-			u = mate[u] == -1 ? -1 : parent[mate[u]];
+	using Edge = std::pair<int, int>;
+	int n, cardinality = 0;
+	bool solved = true;
+	std::vector<Edge> input;
+
+	struct Search {
+		int n;
+		std::vector<int> start, to, mate, label, base, seen, queue;
+		std::vector<std::int64_t> potential;
+		std::vector<Edge> bridge, contractions;
+		std::vector<int> bucket, next, source, member, sibling;
+		int clock = 0, stamp = 0;
+
+		Search(int count, const std::vector<Edge> &edges, const std::vector<int> &id,
+			const std::vector<int> &vertex, const std::vector<int> &initial)
+			: n(count), start(static_cast<std::size_t>(n) + 2), to(edges.size() * 2),
+			mate(n + 1) {
+			for (auto [u, v] : edges) ++start[id[u] + 1], ++start[id[v] + 1];
+			std::partial_sum(start.begin(), start.end(), start.begin());
+			auto cursor = start;
+			for (auto [u, v] : edges) {
+				int a = id[u], b = id[v];
+				to[cursor[a]++] = b;
+				to[cursor[b]++] = a;
+			}
+			for (int v = 1; v <= n; ++v) {
+				int w = initial[vertex[v - 1]];
+				if (w >= 0) mate[v] = id[w];
+			}
 		}
-	}
-	void contract(int u, int v, int b) {
-		while (find(u) != b) {
-			parent[u] = v;
-			v = mate[u];
-			if (state[v] == (search_stamp | 1)) state[v] = search_stamp, queue[tail++] = v;
-			if (base[u] == u) base[u] = b;
-			if (base[v] == v) base[v] = b;
-			u = parent[v];
+		void contract(matching_detail::IncrementalTreeUnion &tree, int x, int y) {
+			int a = tree.find(x), b = tree.find(y);
+			int u = a, v = b;
+			++stamp;
+			seen[u] = seen[v] = stamp;
+			for (;;) {
+				if (mate[v]) std::swap(u, v);
+				u = tree.find(bridge[u].first);
+				if (seen[u] == stamp) break;
+				seen[u] = stamp;
+			}
+			for (int w : {a, b}) while (w != u) {
+				int inner = mate[w], above = tree.find(bridge[w].first);
+				bridge[inner] = {x, y};
+				label[inner] = label[x];
+				potential[inner] = 2LL * clock + 1 - potential[inner];
+				queue.push_back(inner);
+				tree.link(w);
+				tree.link(inner);
+				contractions.emplace_back(w, u);
+				contractions.emplace_back(inner, u);
+				w = above;
+			}
 		}
-	}
-	void flip(int v) {
-		while (v != -1) {
-			int u = parent[v], next = mate[u];
-			mate[u] = v;
-			mate[v] = u;
-			v = next;
+		bool distances() {
+			matching_detail::IncrementalTreeUnion tree(n);
+			std::fill(label.begin(), label.end(), 0);
+			std::fill(seen.begin(), seen.end(), 0);
+			std::fill(potential.begin(), potential.end(), 1);
+			std::fill(bucket.begin(), bucket.end(), -1);
+			queue.clear();
+			contractions.clear();
+			stamp = 0;
+			for (int v = 1; v <= n; ++v) if (!mate[v] && start[v] != start[v + 1]) {
+				tree.grow(0, v);
+				label[v] = v;
+				queue.push_back(v);
+			}
+			auto grow = [&](int x, int y) {
+				int z = mate[y];
+				tree.grow(x, y);
+				tree.grow(y, z);
+				label[y] = -1;
+				label[z] = label[x];
+				potential[y] = clock;
+				potential[z] = clock + 1;
+				bridge[z] = {x, y};
+				queue.push_back(z);
+			};
+			int shortest = n / 2 + 1;
+			std::size_t head = 0, keep = 0;
+			for (clock = 0; clock <= n / 2; ++clock) {
+				keep = contractions.size();
+				if (clock == shortest) break;
+				for (int e = bucket[clock]; e >= 0; e = next[e]) {
+					int y = to[e], x = source[e];
+					if (!label[y]) grow(x, y);
+					else if (label[y] > 0 && potential[x] + potential[y] == 2LL * clock) {
+						if (label[x] != label[y]) { shortest = clock; break; }
+						if (tree.find(x) != tree.find(y)) contract(tree, x, y);
+					}
+				}
+				while (clock < shortest && head < queue.size()) {
+					int x = queue[head++];
+					for (int e = start[x]; e < start[x + 1]; ++e) {
+						int y = to[e];
+						if (label[y] < 0) continue;
+						auto t = label[y] ? (potential[x] + potential[y]) / 2 : potential[x] + 1;
+						if (label[y] && label[y] != label[x]) {
+							if (t < shortest) shortest = static_cast<int>(t);
+							if (clock == shortest) break;
+						} else if (!label[y] || tree.find(x) != tree.find(y)) {
+							if (t == clock) {
+								if (label[y]) contract(tree, x, y);
+								else grow(x, y);
+							} else if (t <= n / 2) {
+								source[e] = x;
+								next[e] = bucket[t];
+								bucket[t] = e;
+							}
+						}
+					}
+				}
+				if (clock == shortest) break;
+			}
+			if (clock > n / 2) return false;
+			for (int v = 1; v <= n; ++v) {
+				if (label[v] > 0) potential[v] -= clock;
+				if (label[v] < 0) potential[v] = 1 + clock - potential[v];
+			}
+			std::iota(base.begin(), base.end(), 0);
+			while (keep) {
+				auto [v, b] = contractions[--keep];
+				base[v] = base[b];
+			}
+			return true;
 		}
-	}
-	bool augment(int root) {
-		search_stamp += 2;
-		if (!search_stamp) std::fill(state.begin(), state.end(), 0), search_stamp = 2;
-		tail = 1;
-		queue[0] = root;
-		state[root] = search_stamp;
-		base[root] = root;
-		for (int head = 0; head < tail; ++head) {
-			int u = queue[head];
-			for (int e = start[u]; e < start[u + 1]; ++e) {
-				int v = adj[e];
-				if ((state[v] & ~std::uint32_t(1)) != search_stamp) {
-					parent[v] = u;
-					state[v] = search_stamp | 1;
-					base[v] = v;
-					if (mate[v] == -1) { flip(v); return true; }
-					state[mate[v]] = search_stamp;
-					base[mate[v]] = mate[v];
-					queue[tail++] = mate[v];
-				} else if (state[v] == search_stamp && find(u) != find(v)) {
-					int b = lca(u, v);
-					contract(u, v, b);
-					contract(v, u, b);
+		int augment() {
+			matching_detail::IncrementalTreeUnion tree(n);
+			auto find = [&](int v) { return tree.find(base[v]); };
+			std::fill(label.begin(), label.end(), 0);
+			std::fill(member.begin(), member.end(), 0);
+			for (int v = 1; v <= n; ++v) {
+				sibling[v] = member[base[v]];
+				member[base[v]] = v;
+			}
+			std::vector<Edge> flips;
+			auto flip = [&](int x, int y) {
+				flips = {{y, x}, {x, y}};
+				while (!flips.empty()) {
+					auto [v, w] = flips.back();
+					flips.pop_back();
+					int t = mate[v];
+					mate[v] = w;
+					if (mate[t] != v) continue;
+					auto [a, b] = bridge[v];
+					if (find(b) == b) {
+						mate[t] = a;
+						flips.emplace_back(a, t);
+					} else {
+						flips.emplace_back(b, a);
+						flips.emplace_back(a, b);
+					}
+				}
+			};
+			struct Frame { int vertex, outer, edge; };
+			std::vector<Frame> stack;
+			auto scan = [&](int b, int outer) {
+				int v = member[b];
+				stack.push_back({v, outer, start[v]});
+			};
+			int paths = 0, order = 0;
+			for (int root = 1; root <= n; ++root) if (!mate[root] && start[root] != start[root + 1] && !label[base[root]]) {
+				int r = base[root];
+				tree.grow(0, r);
+				label[r] = ++order;
+				scan(r, r);
+				while (!stack.empty()) {
+					auto &[x, bx, edge] = stack.back();
+					if (edge == start[x + 1]) {
+						x = sibling[x];
+						if (x) edge = start[x];
+						else stack.pop_back();
+						continue;
+					}
+					int y = to[edge++];
+					if (potential[x] + potential[y] != 0) continue;
+					int by = find(y);
+					if (!label[by]) {
+						label[by] = -1;
+						if (!mate[by]) {
+							flip(x, y);
+							++paths;
+							stack.clear();
+							continue;
+						}
+						int bz = find(mate[by]);
+						tree.grow(bx, by);
+						tree.grow(by, bz);
+						bridge[bz] = {x, y};
+						label[bz] = ++order;
+						scan(bz, bz);
+					} else if (label[bx] < label[by]) {
+						int outer = bx, from = x;
+						while (by != outer) {
+							int inner = find(mate[by]), above = find(bridge[by].first);
+							bridge[inner] = {from, y};
+							tree.link(by);
+							tree.link(inner);
+							scan(inner, outer);
+							by = above;
+						}
+					}
 				}
 			}
+			assert(paths > 0);
+			return paths;
 		}
-		return false;
-	}
-	void short_paths() {
-		std::vector<int> first(n, -1), second(n, -1);
-		auto save = [&](int u, int v) {
-			if (first[u] == -1) first[u] = v;
-			else if (first[u] != v) second[u] = v;
-		};
-		for (auto [u, v] : input) {
-			if (mate[u] == -1) save(v, u);
-			if (mate[v] == -1) save(u, v);
-		}
-		for (int u = 0; u < n; ++u) if (u < mate[u]) {
-			int v = mate[u];
-			for (int a : {first[u], second[u]}) if (a != -1 && mate[a] == -1) {
-				int b = first[v];
-				if (b == -1 || b == a || mate[b] != -1) b = second[v];
-				if (b == -1 || b == a || mate[b] != -1) continue;
-				mate[u] = a;
-				mate[a] = u;
-				mate[v] = b;
-				mate[b] = v;
-				++cardinality;
-				break;
+		int peel() {
+			std::vector<int> degree(n + 1);
+			queue.clear();
+			for (int v = 1; v <= n; ++v) {
+				degree[v] = start[v + 1] - start[v];
+				if (degree[v] == 1) queue.push_back(v);
 			}
-		}
-	}
-	int component_bound(std::vector<int> &roots) {
-		std::fill(parent.begin(), parent.end(), -1);
-		int bound = 0;
-		for (int root = 0; root < n; ++root) if (parent[root] == -1) {
-			int end = 1, count[2] = {1, 0};
-			bool bipartite = true;
-			queue[0] = root;
-			parent[root] = 0;
-			for (int head = 0; head < end; ++head) {
-				int u = queue[head];
-				for (int e = start[u]; e < start[u + 1]; ++e) {
-					int v = adj[e];
-					if (parent[v] == -1) {
-						parent[v] = parent[u] ^ 1;
-						++count[parent[v]];
-						queue[end++] = v;
-					} else if (parent[v] == parent[u]) bipartite = false;
-				}
-			}
-			bound += bipartite ? std::min(count[0], count[1]) : end / 2;
-			int side = count[0] > count[1];
-			for (int i = 0; i < end; ++i) {
+			if (queue.empty()) return 0;
+			std::vector<int> fixed(n + 1);
+			int pairs = 0;
+			for (std::size_t i = 0; i < queue.size(); ++i) {
 				int u = queue[i];
-				if (mate[u] == -1 && (!bipartite || parent[u] == side)) roots.push_back(u);
+				if (degree[u] != 1) continue;
+				int e = start[u];
+				while (fixed[to[e]]) ++e;
+				int v = to[e];
+				fixed[u] = v;
+				fixed[v] = u;
+				degree[u] = degree[v] = 0;
+				for (int j = start[v]; j < start[v + 1]; ++j) {
+					int w = to[j];
+					if (!fixed[w] && --degree[w] == 1) queue.push_back(w);
+				}
+				++pairs;
 			}
+			int end = 0;
+			for (int v = 1; v <= n; ++v) {
+				int begin = start[v];
+				start[v] = end;
+				if (fixed[v]) mate[v] = fixed[v];
+				else {
+					if (fixed[mate[v]]) mate[v] = 0;
+					for (int e = begin; e < start[v + 1]; ++e) if (!fixed[to[e]]) to[end++] = to[e];
+				}
+			}
+			start[n + 1] = end;
+			return pairs;
 		}
-		return bound;
-	}
+		int solve(int count) {
+			int forced = peel(), active = n;
+			if (forced) {
+				count = forced;
+				active = 0;
+				for (int v = 1; v <= n; ++v) if (start[v] != start[v + 1]) {
+					++active;
+					if (!mate[v]) {
+						for (int e = start[v]; e < start[v + 1]; ++e) if (!mate[to[e]]) {
+							mate[v] = to[e];
+							mate[to[e]] = v;
+							break;
+						}
+					}
+				}
+				for (int v = 1; v <= n; ++v) if (start[v] != start[v + 1] && v < mate[v]) ++count;
+			}
+			int bound = forced + active / 2;
+			if (count == bound) return count;
+			label.resize(n + 1);
+			base.resize(n + 1);
+			seen.resize(n + 1);
+			potential.resize(n + 1);
+			bridge.resize(n + 1);
+			member.resize(n + 1);
+			sibling.resize(n + 1);
+			bucket.resize(n / 2 + 1);
+			next.resize(start[n + 1]);
+			source.resize(start[n + 1]);
+			while (count < bound && distances()) count += augment();
+			return count;
+		}
+	};
 public:
 	std::vector<int> mate;
 	explicit GeneralMatching(int n) : n(n), mate(n, -1) { assert(n >= 0); }
@@ -139,6 +404,7 @@ public:
 		assert(0 <= u && u < n && 0 <= v && v < n);
 		if (u == v || cardinality == n / 2) return;
 		input.emplace_back(u, v);
+		solved = false;
 		if (mate[u] == -1 && mate[v] == -1) {
 			mate[u] = v;
 			mate[v] = u;
@@ -146,26 +412,18 @@ public:
 		}
 	}
 	int build() {
-		if (input.empty() || cardinality == n / 2) return cardinality;
-		short_paths();
-		if (cardinality == n / 2) return cardinality;
-		start.assign(n + 1, 0);
-		for (auto [u, v] : input) ++start[u + 1], ++start[v + 1];
-		std::partial_sum(start.begin(), start.end(), start.begin());
-		adj.resize(input.size() * 2);
-		parent = start;
-		for (auto [u, v] : input) adj[parent[u]++] = v, adj[parent[v]++] = u;
-		parent.resize(n);
-		queue.resize(n);
-		std::vector<int> roots;
-		int limit = component_bound(roots);
-		if (cardinality == limit) return cardinality;
-		base.resize(n);
-		seen.resize(n);
-		state.resize(n);
-		for (int u : roots) if (mate[u] == -1 && augment(u)) {
-			if (++cardinality == limit) break;
+		if (solved || cardinality == n / 2) return cardinality;
+		std::vector<int> id(n), vertex;
+		for (auto [u, v] : input) for (int x : {u, v}) if (!id[x]) {
+			vertex.push_back(x);
+			id[x] = static_cast<int>(vertex.size());
 		}
+		if (cardinality < static_cast<int>(vertex.size()) / 2) {
+			Search search(static_cast<int>(vertex.size()), input, id, vertex, mate);
+			cardinality = search.solve(cardinality);
+			for (int x : vertex) mate[x] = search.mate[id[x]] ? vertex[search.mate[id[x]] - 1] : -1;
+		}
+		solved = true;
 		return cardinality;
 	}
 	int matching_size() { return build(); }
@@ -183,9 +441,6 @@ public:
 
 
 
-#line 5 "components/fast_io.hpp"
-#include <array>
-#include <bit>
 #line 8 "components/fast_io.hpp"
 #include <charconv>
 #line 11 "components/fast_io.hpp"

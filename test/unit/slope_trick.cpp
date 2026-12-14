@@ -44,6 +44,23 @@ void check(const SlopeTrick<I> &f, const Brute &b) {
 	assert(r == (last == 256 ? std::nullopt : std::optional<I>(last)));
 	for (int x = -250; x <= 250; x += 25) assert(f.eval(x) == b.a[x + bound]);
 }
+
+template <class T, class Sum = T>
+void check_large_coordinates() {
+	constexpr T low = std::numeric_limits<T>::min(), high = std::numeric_limits<T>::max();
+	SlopeTrick<T, Sum> f;
+	for (int i = 0; i < 16; ++i) f.add_x_minus_a(high - 8);
+	f.shift(-10);
+	f.add_all(-300);
+	assert(f.eval(high - 1) == -28);
+	assert(f.eval(high - 18) == -300);
+	f.clear();
+	for (int i = 0; i < 16; ++i) f.add_a_minus_x(low + 8);
+	f.shift(10);
+	assert(f.eval(low + 1) == 272);
+	assert(f.eval(low + 18) == 0);
+}
+
 int main() {
 	std::mt19937 rng(613);
 	for (int rep = 0; rep < 400; ++rep) {
@@ -127,12 +144,25 @@ int main() {
 	assert(wide.min() == (__int128_t(1) << 64) - 1);
 	assert(wide.eval(0) == wide.min());
 	assert(wide.argmin().first == std::numeric_limits<I>::min() && wide.argmin().second == std::numeric_limits<I>::max());
+	check_large_coordinates<I>();
+	check_large_coordinates<I, int>();
+	check_large_coordinates<__int128_t>();
+	SlopeTrick<> ordered;
+	constexpr I n = 4096;
+	for (I i = 0; i < n; ++i) ordered.add_abs(i);
+	for (I x = 0; x < n; ++x)
+		assert(ordered.eval(x) == x * (x + 1) / 2 + (n - x) * (n - x - 1) / 2);
 	SlopeTrick<double> real;
 	real.add_abs(1.25);
 	real.shift(-.5, .25);
 	real.add_x_minus_a(.5);
 	assert(std::abs(real.min() - .25) < 1e-12);
 	assert(std::abs(real.eval(2.) - 2.) < 1e-12);
+	SlopeTrick<double, I> converted;
+	converted.add_x_minus_a(.75);
+	converted.add_x_minus_a(1.75);
+	converted.shift(.5);
+	assert(converted.eval(3.5) == 3);
 	SlopeTrick<> constant;
 	constant.add_all(-17);
 	SlopeTrick<> point;

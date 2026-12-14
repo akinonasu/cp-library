@@ -1,6 +1,8 @@
 #ifndef INTERVAL_SET_HPP
 #define INTERVAL_SET_HPP
 
+#include "../components/radix_sort.hpp"
+#include "../components/interval_tree.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
@@ -8,7 +10,6 @@
 #include <initializer_list>
 #include <iterator>
 #include <limits>
-#include <map>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -20,18 +21,15 @@ template<class T = std::int64_t, class Size = std::conditional_t<
 class IntervalSet {
 	static_assert(std::numeric_limits<T>::is_integer && !std::is_same_v<T, bool>);
 	static_assert(std::numeric_limits<Size>::is_integer && !std::is_same_v<Size, bool>);
-	std::map<T, T> ranges;
-	Size total = 0;
-	static Size length(const T &l, const T &r) {
-		return static_cast<Size>(r) - static_cast<Size>(l);
-	}
+	using Tree = interval_detail::Tree<T, T, Size, false>;
+	Tree ranges;
 
 public:
 	using coordinate_type = T;
 	using size_type = Size;
 	using interval_type = std::pair<T, T>;
-	using const_iterator = typename std::map<T, T>::const_iterator;
-	using const_reverse_iterator = typename std::map<T, T>::const_reverse_iterator;
+	using const_iterator = typename Tree::const_iterator;
+	using const_reverse_iterator = typename Tree::const_reverse_iterator;
 
 	IntervalSet() = default;
 	explicit IntervalSet(std::vector<interval_type> intervals) { assign(std::move(intervals)); }
@@ -41,23 +39,21 @@ public:
 	IntervalSet &operator=(IntervalSet other) noexcept(std::is_nothrow_swappable_v<Size>) { swap(other); return *this; }
 
 	void assign(std::vector<interval_type> intervals) {
-		std::sort(intervals.begin(), intervals.end());
-		IntervalSet result;
-		auto last = result.ranges.end();
-		for (auto [l, r] : intervals) {
+		if (!std::is_sorted(intervals.begin(), intervals.end()))
+			radix_sort_detail::sort_by_key<11>(intervals, [](const auto &p) -> const T& { return p.first; });
+		auto out = intervals.begin();
+		for (auto it = intervals.begin(); it != intervals.end(); ++it) {
+			const auto &[l, r] = *it;
 			assert(l <= r);
 			if (l == r) continue;
-			if (last != result.ranges.end() && l <= last->second) {
-				if (last->second < r) {
-					result.total += length(last->second, r);
-					last->second = r;
-				}
+			if (out != intervals.begin() && l <= std::prev(out)->second) {
+				if (std::prev(out)->second < r) std::prev(out)->second = r;
 			} else {
-				last = result.ranges.emplace_hint(result.ranges.end(), l, r);
-				result.total += length(l, r);
+				if (out != it) *out = std::move(*it);
+				++out;
 			}
 		}
-		swap(result);
+		ranges.assign_sorted(intervals.begin(), out);
 	}
 
 	size_type insert(T l, T r) {
@@ -67,29 +63,18 @@ public:
 		if (it != ranges.begin() && std::prev(it)->second >= l) --it;
 		if (it == ranges.end() || it->first > r) {
 			ranges.emplace_hint(it, l, r);
-			auto added = length(l, r);
-			total += added;
-			return added;
+			return Tree::length(l, r);
 		}
 		if (it->first <= l && r <= it->second) return 0;
-		T left = (std::min)(l, it->first), right = (std::max)(r, it->second);
-		auto removed = length(it->first, it->second);
-		auto next_it = std::next(it);
-		while (next_it != ranges.end() && next_it->first <= right) {
-			right = (std::max)(right, next_it->second);
-			removed += length(next_it->first, next_it->second);
-			next_it = ranges.erase(next_it);
-		}
-		if (left == it->first) it->second = right;
-		else {
-			auto node = ranges.extract(it);
-			node.key() = left;
-			node.mapped() = right;
-			ranges.insert(next_it, std::move(node));
-		}
-		size_type added = length(left, right) - removed;
-		total += added;
-		return added;
+		Size before = size();
+		auto last = std::next(it);
+		if (last != end() && last->first <= r) last = ranges.upper_bound(r);
+		T right = (std::max)(r, std::prev(last)->second);
+		if (it->first <= l) {
+			ranges.erase(std::next(it), last);
+			ranges.resize_right(it, right);
+		} else ranges.replace(it, last, l, right);
+		return size() - before;
 	}
 
 	size_type insert(T x) {
@@ -102,34 +87,24 @@ public:
 		if (l == r) return 0;
 		auto it = ranges.upper_bound(l);
 		if (it != ranges.begin() && std::prev(it)->second > l) --it;
-		size_type removed = 0;
-		if (it != ranges.end() && it->first < l) {
-			T right = it->second;
-			if (r < right) {
-				ranges.emplace_hint(std::next(it), r, right);
-				it->second = l;
-				removed = length(l, r);
-				total -= removed;
-				return removed;
-			}
-			removed = length(l, right);
-			it->second = l;
-			++it;
-		}
-		while (it != ranges.end() && it->first < r) {
+		if (it == end() || r <= it->first) return 0;
+		Size before = size();
+		if (it->first < l) {
 			if (r < it->second) {
-				removed += length(it->first, r);
-				auto hint = std::next(it);
-				auto node = ranges.extract(it);
-				node.key() = r;
-				ranges.insert(hint, std::move(node));
-				break;
+				ranges.cut(it, l, r);
+				return before - size();
 			}
-			removed += length(it->first, it->second);
-			it = ranges.erase(it);
+			ranges.resize_right(it++, l);
 		}
-		total -= removed;
-		return removed;
+		auto last = it;
+		if (it != end() && it->first < r) {
+			++last;
+			if (last != end() && last->first < r) last = ranges.lower_bound(r);
+		}
+		if (it != last && r < std::prev(last)->second)
+			ranges.replace(it, last, r, std::prev(last)->second);
+		else ranges.erase(it, last);
+		return before - size();
 	}
 
 	size_type erase(T x) {
@@ -164,11 +139,7 @@ public:
 	}
 	size_type count(T l, T r) const {
 		assert(l <= r);
-		if (l == r) return 0;
-		size_type result = 0;
-		for (auto it = lower_bound(l); it != end() && it->first < r; ++it)
-			result += length((std::max)(l, it->first), (std::min)(r, it->second));
-		return result;
+		return ranges.covered_count(l, r);
 	}
 	std::optional<T> next(T x) const {
 		auto it = lower_bound(x);
@@ -193,22 +164,20 @@ public:
 		if (empty()) return std::nullopt;
 		return static_cast<T>(ranges.rbegin()->second - 1);
 	}
-	size_type size() const { return total; }
+	size_type size() const { return ranges.covered_size(); }
 	std::size_t interval_count() const { return ranges.size(); }
 	bool empty() const { return ranges.empty(); }
 	const_iterator begin() const { return ranges.begin(); }
 	const_iterator end() const { return ranges.end(); }
-	const_iterator cbegin() const { return ranges.cbegin(); }
-	const_iterator cend() const { return ranges.cend(); }
+	const_iterator cbegin() const { return begin(); }
+	const_iterator cend() const { return end(); }
 	const_reverse_iterator rbegin() const { return ranges.rbegin(); }
 	const_reverse_iterator rend() const { return ranges.rend(); }
-	const_reverse_iterator crbegin() const { return ranges.crbegin(); }
-	const_reverse_iterator crend() const { return ranges.crend(); }
-	void clear() { ranges.clear(); total = 0; }
+	const_reverse_iterator crbegin() const { return rbegin(); }
+	const_reverse_iterator crend() const { return rend(); }
+	void clear() { ranges.clear(); }
 	void swap(IntervalSet &other) noexcept(std::is_nothrow_swappable_v<Size>) {
 		ranges.swap(other.ranges);
-		using std::swap;
-		swap(total, other.total);
 	}
 	friend void swap(IntervalSet &a, IntervalSet &b) noexcept(noexcept(a.swap(b))) { a.swap(b); }
 };

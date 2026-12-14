@@ -2,7 +2,6 @@
 #define NTT_MOD_BLOCKED_HPP
 #include "ntt_mod_core.hpp"
 #include "fps_workspace.hpp"
-#include <type_traits>
 #if defined(__linux__) && defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
 #pragma GCC push_options
 #pragma GCC optimize("O3")
@@ -224,20 +223,12 @@ std::vector<std::uint32_t> multiply_blocked(const std::vector<T> &a, const std::
 	using Word = std::uint32_t;
 	const auto &small = a.size() <= b.size() ? a : b;
 	const auto &large = a.size() <= b.size() ? b : a;
-	const bool blocked = large.size() / small.size() >= 8, square = &a == &b;
-	const std::size_t length = a.size() + b.size() - 1;
-	const std::size_t n = std::bit_ceil(blocked ? 2 * small.size() - 1 : length), block = n - small.size() + 1;
+	const bool square = &a == &b;
+	const auto [length, n, block, blocked] = ConvolutionShape(small.size(), large.size());
 	auto own = workspace ? fps_detail::FpsWords{} : fps_detail::allocate_fps_words(blocked_workspace_words(n));
 	Word *x = workspace ? workspace : own.get(), *y = x + n + 16;
 	Blocked<P, Root> plan(n, y + n + 16);
-	const auto reduce = [](T value) {
-		if constexpr (std::is_unsigned_v<T>) return Word(value % P);
-		else {
-			auto r = value % std::int64_t(P);
-			return Word(r < 0 ? r + P : r);
-		}
-	};
-	for (std::size_t i = 0; i < small.size(); ++i) y[i] = reduce(small[i]);
+	for (std::size_t i = 0; i < small.size(); ++i) y[i] = residue<T>(small[i], P);
 	std::fill(y + small.size(), y + n, 0);
 	plan.forward(y);
 	if (square) {
@@ -247,7 +238,7 @@ std::vector<std::uint32_t> multiply_blocked(const std::vector<T> &a, const std::
 	std::vector<Word> result(blocked ? length : 0);
 	for (std::size_t start = 0; start < large.size(); start += block) {
 		const std::size_t size = std::min(block, large.size() - start);
-		for (std::size_t i = 0; i < size; ++i) x[i] = reduce(large[start + i]);
+		for (std::size_t i = 0; i < size; ++i) x[i] = residue<T>(large[start + i], P);
 		std::fill(x + size, x + n, 0);
 		plan.multiply(x, y, factor);
 		if (!blocked) return std::vector<Word>(x, x + length);

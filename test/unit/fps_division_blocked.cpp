@@ -21,14 +21,17 @@ static void check_output() {
 			for (std::size_t i = 0; i < n; ++i) values[i] = i % 3 ? unsigned(i * 7123671 % fps_mint::mod()) : fps_mint::mod() - 1;
 			assert(mprotect(mapping, readable, PROT_READ) == 0);
 		}
-		for (auto append : {division_detail::append_words, division_detail::append_division_words})
+		for (bool canonical : {false, true})
 			for (unsigned factor : {0u, 1u, 17u, 301989884u, 932051910u}) {
 				std::vector<fps_mint> out(2, fps_mint(17));
 				out.reserve(n + 2);
-				append(out, values, n, factor);
+				if (canonical) append_scaled({values, n}, out, factor);
+				else division_detail::append_words(out, values, n, factor);
 				assert(out.size() == n + 2 && out[0] == fps_mint(17) && out[1] == fps_mint(17));
-				for (std::size_t i = 0; i < n; ++i)
+				for (std::size_t i = 0; i < n; ++i) {
+					if (canonical) assert(out[i + 2].v < fps_mint::mod());
 					assert(out[i + 2].v % fps_mint::mod() == std::uint64_t(values[i]) * factor % fps_mint::mod());
+				}
 			}
 		if (n) assert(munmap(mapping, readable + page) == 0);
 	}

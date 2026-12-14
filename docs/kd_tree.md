@@ -41,7 +41,7 @@ int main() {
 
 `KDTree<T = std::int64_t, Dimension = 2, Distance = ...>` を使います。`T` は座標型、`Dimension` は正の `int`、`Distance` は距離二乗の型です。`Distance` の既定値は整数座標では `__int128_t`、浮動小数点座標では `T` です。
 
-`point_type` は `std::array<T, Dimension>`、`distance_type` は `Distance` です。`neighbor_type` は `int index` と `Distance distance_squared` を持ち、等値比較もできます。`distance_squared` は各軸の座標差の二乗を合計した値で、ユークリッド距離の二乗に当たります。平方根は取りません。
+`point_type` は `std::array<T, Dimension>`、`distance_type` は `Distance` です。`neighbor_type` の `index`（`int`）は見つかった点の 0 始まりの入力番号です。`distance_squared`（`Distance`）は、問い合わせ点との座標差を軸ごとに二乗して足した値です。`neighbor_type` は等値比較もできます。
 
 点の番号は構築時の入力順に `[0,size())` です。同じ座標の点も別々の番号で保持します。内部で点を並べ替えても番号は変わりません。入力はコピーして保持するため、構築後に元の配列を変更・破棄できます。
 

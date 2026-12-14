@@ -32,6 +32,7 @@ template <int Log> void arrays() {
 			values.push_back(next);
 			k = random() % roots.size();
 			auto before = array.node_count();
+			assert(array.to_vector(roots[k]) == values[k]);
 			for (int j = 0; j < n; ++j) assert(array.get(roots[k], j) == values[k][j]);
 			assert(array.node_count() == before);
 		}
@@ -78,7 +79,12 @@ int main() {
 				for (int j = 0; j < n; ++j) assert(uf.same(roots[k], i, j) == (values[k][i] == values[k][j]));
 			}
 			auto groups = uf.groups(roots[k]);
-			assert(static_cast<int>(groups.size()) == uf.component_count(roots[k]));
+			std::vector<std::vector<int>> expected;
+			for (int r = 0; r < n; ++r) if (uf.leader(roots[k], r) == r) {
+				expected.emplace_back();
+				for (int v = 0; v < n; ++v) if (values[k][v] == values[k][r]) expected.back().push_back(v);
+			}
+			assert(groups == expected && static_cast<int>(groups.size()) == uf.component_count(roots[k]));
 			assert(uf.node_count() == before);
 		}
 	}

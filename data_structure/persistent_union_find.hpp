@@ -2,6 +2,7 @@
 #define PERSISTENT_UNION_FIND_HPP
 
 #include "persistent_array.hpp"
+#include "../components/union_find_groups.hpp"
 #include <cassert>
 #include <cstddef>
 #include <utility>
@@ -44,11 +45,7 @@ class PersistentUnionFind {
 		return root;
 	}
 	std::vector<std::vector<int>> groups(root_type root) const {
-		std::vector<std::vector<int>> result(vertex_count());
-		for (int i = 0; i < vertex_count(); ++i) result[leader(root, i)].push_back(i);
-		std::vector<std::vector<int>> groups;
-		for (auto &g : result) if (!g.empty()) groups.push_back(std::move(g));
-		return groups;
+		return union_find_detail::groups(parent.to_vector(root.data), root.components, true);
 	}
 	void reserve(std::size_t count) { parent.reserve(count); }
 	std::size_t node_count() const { return parent.node_count(); }

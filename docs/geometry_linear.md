@@ -15,12 +15,12 @@ auto points = intersection(s, t); // (2,0) の1点
 Real d = distance(s, IPoint{5, 1}); // sqrt(2)
 ```
 
-`Line<T>{a,b}` は a・b を通る無限直線、`Segment<T>{a,b}` は両端を含む線分です。a・b は `Point<T>` です。引数同士の座標型は揃えて使います。
+`Line<T>` の `a`・`b` は無限直線を定める 2 点です。`Segment<T>` の `a`・`b` は線分に含まれる両端です。いずれも `Point<T>` で、引数同士の座標型は揃えて使います。
 始点と終点が同じものは点として扱い、ここでは「退化直線」「退化線分」と呼びます。組み込み整数の交差判定は128 bitの整数で行い、交点・射影・距離は `Real` または `FPoint` で返します。
 
 | 操作 | 内容・返り値 | 計算量 |
 | --- | --- | --- |
-| `Line<T>{a,b}`, `Segment<T>{a,b}` | 直線・両端を含む線分の構築。端点は `.a,.b` | $$O(1)$$ |
+| `Line<T>{a,b}`, `Segment<T>{a,b}` | 直線・両端を含む線分の構築 | $$O(1)$$ |
 | `parallel(l,m,eps = epsilon)` | 方向ベクトルの外積が0か | $$O(1)$$ |
 | `orthogonal(l,m,eps = epsilon)` | 方向ベクトルの内積が0か | $$O(1)$$ |
 | `on_line(l,p,eps = epsilon)` | p が直線上か | $$O(1)$$ |

@@ -123,6 +123,12 @@ void width() {
 }
 
 void bounded_alphabet() {
+	std::vector<int> sparse(512);
+	for (int i = 0; i < 512; ++i) sparse[i] = (i % 7) * 100000000;
+	sparse[0] = std::numeric_limits<int>::max() - 2;
+	auto sorted = oracle(sparse, std::vector<Run>{});
+	assert(suffix_array(sparse, sparse[0]) == sorted.sa);
+	assert(suffix_array(std::span(sparse), sparse[0]) == sorted.sa);
 	std::vector<int> values{1024, 0, 1024, 1, 0, 1024, 1};
 	auto expected = oracle(values);
 	assert(suffix_array(values, 1024) == expected.sa);
@@ -158,6 +164,28 @@ void char_order() {
 	assert(suffix_array(bytes) == oracle(unsigned_values).sa);
 	assert(lcp_array(bytes, suffix_array(bytes)) == oracle(unsigned_values).lcp);
 	assert(z_algorithm(bytes) == expected.z && run_enumerate(bytes) == expected.runs);
+
+	for (int n : {256, 257, 769}) {
+		bytes.resize(n);
+		for (int i = 0; i < n; ++i) bytes[i] = char((73 * i + i / 256) % 256);
+		auto check_order = [](const auto &seq) {
+			std::vector<int> order(seq.size());
+			std::iota(order.begin(), order.end(), 0);
+			std::sort(order.begin(), order.end(), [&](int a, int b) {
+				return std::lexicographical_compare(seq.begin() + a, seq.end(), seq.begin() + b, seq.end());
+			});
+			assert(suffix_array(seq) == order);
+			return order;
+		};
+		std::vector<signed char> signed_bytes(bytes.begin(), bytes.end());
+		check_order(std::span<const signed char>(signed_bytes));
+		check_order(std::vector<char>(bytes.begin(), bytes.end()));
+		auto unsigned_order = check_order(std::vector<unsigned char>(bytes.begin(), bytes.end()));
+		assert(suffix_array(std::string_view(bytes)) == unsigned_order);
+		std::vector<bool> bits(n);
+		for (int i = 0; i < n; ++i) bits[i] = (i % 7) < 3;
+		check_order(bits);
+	}
 }
 
 int main() {

@@ -26,7 +26,7 @@ assert(result.distance == 7);
 | `result.distance` | 直径の重みの合計（`T`） | $$O(1)$$ |
 | `result.path` | 両端を含むパスの頂点列（`vector<int>`） | $$O(1)$$ |
 | `size()` / `edge_count()` | 頂点数／辺数 | $$O(1)$$ |
-| `edges()` | 追加順の `Edge{from,to,weight}` の配列への `const` 参照 | $$O(1)$$ |
+| `edges()` | 追加順の `Edge` の配列への `const` 参照。`from`・`to` は登録時の順序で並ぶ両端の頂点（`int`）、`weight` は辺の重み（`T`） | $$O(1)$$ |
 | `reserve(m)` | 辺 `m` 本分の領域を予約 | $$O(m)$$ |
 | `clear()` | 全辺を削除。頂点数は維持 | $$O(n)$$ |
 

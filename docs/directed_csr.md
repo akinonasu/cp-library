@@ -36,8 +36,8 @@ int main() {
 | `empty()` | 頂点数が 0 なら `true` | $$O(1)$$ |
 | `edge_count()` | 辺数を `std::size_t` で返す | $$O(1)$$ |
 | `operator[](v)` | 出辺を `std::span<const Arc>` で返す | $$O(1)$$ |
-| `Edge` | 入力の辺の型。`int from, to` と `T weight` を持つ | —（型） |
-| `Arc` | 隣接辺の型。`std::pair<int,T>` | —（型） |
+| `Edge` | 入力の辺の型。`from` は始点、`to` は終点（ともに `int`）、`weight` は重み（`T`） | —（型） |
+| `Arc` | 隣接辺の型 `std::pair<int,T>`。`first` は行き先、`second` は重み | —（型） |
 | `weight_type` | 保存する辺の重みの型 `T` | —（型） |
 | `distance_type` | 最短経路で既定の距離型として使う型 | —（型） |
 

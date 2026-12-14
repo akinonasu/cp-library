@@ -13,6 +13,7 @@ void check(U n, const std::vector<U> &expected) {
 	auto factors = factorize_count(n);
 	assert(divisors(factors) == expected);
 	std::reverse(factors.begin(), factors.end());
+	assert(divisors(factors) == expected);
 	auto reused = divisors(factors, false);
 	std::sort(reused.begin(), reused.end());
 	assert(reused == expected);

@@ -25,15 +25,16 @@ struct Operations {
 	using W = FormalPowerSeries<Work>;
 	using base = std::vector<T>;
 	using Word = NTT::U;
+	static constexpr bool is_native = std::is_same_v<T, mint>;
 
 	static W import_work(const base &a) {
 		W r(a.size());
-		for (int i = 0; i < static_cast<int>(a.size()); ++i) r[i] = mint::raw(a[i].val());
+		for (int i = 0; i < int(a.size()); ++i) r[i] = mint::raw(a[i].val());
 		return r;
 	}
 	static F export_work(const W &a) {
 		F r(a.size());
-		for (int i = 0; i < static_cast<int>(a.size()); ++i) r[i] = T::raw(a[i].val());
+		for (int i = 0; i < int(a.size()); ++i) r[i] = T::raw(a[i].val());
 		return r;
 	}
 	static NTT &transform(int n) { return ntt_plan(n); }
@@ -48,7 +49,7 @@ struct Operations {
 		assert(n && !(n & (n - 1)) && n <= (1 << 23));
 		auto &t = transform(std::max(1, n / 2));
 		t.template fft<inverse>(words(a), n);
-		if constexpr (!std::is_same_v<T, mint>) t.normalize(words(a), n);
+		if constexpr (!is_native) t.normalize(words(a), n);
 	}
 	static void ntt(base &a) { transform_inplace<false>(a); }
 	static void ntt_half(Word *a, int n) {
@@ -59,14 +60,14 @@ struct Operations {
 	static void ntt_inverse(base &a) { transform_inplace<true>(a); }
 	static void scale_words(base &a, T factor) {
 		if (a.empty()) return;
-		if constexpr (std::is_same_v<T, mint>) {
+		if constexpr (is_native) {
 			auto &t = transform(1);
 			t.scale(words(a), a.size(), factor.val());
 		} else
 			for (T &x : a) x *= factor;
 	}
 	static void geometric_scale(base &a, T first, T step) {
-		if constexpr (std::is_same_v<T, mint>) NTT::geometric(words(a), a.size(), first.v, step.v);
+		if constexpr (is_native) NTT::geometric(words(a), a.size(), first.v, step.v);
 		else
 			for (T &x : a) {
 				x *= first;
@@ -76,7 +77,7 @@ struct Operations {
 	static void batch_inverse(base &dst, const base &src) {
 		int n = src.size();
 #if CP_X86
-		if constexpr (std::is_same_v<T, mint>) {
+		if constexpr (is_native) {
 			if (n >= 128 && NTT::vectorized()) {
 				NTT::batch_inverse8(words(dst), words(src), n);
 				return;
@@ -94,7 +95,7 @@ struct Operations {
 		}
 	}
 	static void pointwise(base &r, const base &a, const base &b, int n) {
-		if constexpr (std::is_same_v<T, mint>) NTT::product(words(r), words(a), words(b), n);
+		if constexpr (is_native) NTT::product(words(r), words(a), words(b), n);
 		else
 			for (int i = 0; i < n; ++i) r[i] = a[i] * b[i];
 	}
@@ -126,12 +127,12 @@ struct Operations {
 		}
 	}
 	static void inverse_extend(F &h, const base &a, const base &cache) {
-		const int m = static_cast<int>(cache.size());
+		const int m = int(cache.size());
 		const T im = T::raw(T::mod() - (T::mod() - 1) / m);
 		base b(m);
 		pointwise(b, a, cache, m);
 		ntt_inverse(b);
-		std::fill(b.begin(), b.begin() + m / 2, T(0));
+		std::fill_n(b.begin(), m / 2, T(0));
 		ntt(b);
 		pointwise(b, b, cache, m);
 		ntt_inverse(b);
@@ -141,7 +142,7 @@ struct Operations {
 	static T dot(const T *a, const T *b, int n) {
 
 #if CP_X86
-		if constexpr (std::is_same_v<T, mint>) {
+		if constexpr (is_native) {
 			if (n >= 64 && NTT::vectorized())
 				return T::word(NTT::reverse_dot8(reinterpret_cast<const Word *>(a), reinterpret_cast<const Word *>(b), n));
 		}
@@ -159,7 +160,7 @@ struct Operations {
 
 	static void intt(base &a) {
 		ntt_inverse(a);
-		const T inv = T::raw(T::mod() - (T::mod() - 1) / static_cast<int>(a.size()));
+		const T inv = T::raw(T::mod() - (T::mod() - 1) / int(a.size()));
 		scale_words(a, inv);
 	}
 	static T mod_sqrt(T a) {
@@ -182,8 +183,8 @@ struct Operations {
 	template<bool Inverse>
 	static const base &roots(int n) {
 		static base values{1};
-		while (static_cast<int>(values.size()) < n) {
-			const int m = static_cast<int>(values.size());
+		while (int(values.size()) < n) {
+			const int m = int(values.size());
 			T step = T(3).pow((T::mod() - 1) / (2 * m));
 			if constexpr (Inverse) step = step.inv();
 			values.resize(2 * m);
@@ -197,7 +198,7 @@ struct Operations {
 		assert(unsigned(n) < unsigned(T::mod()));
 		static std::vector<T> inv{0, 1};
 #if CP_X86
-		if constexpr (std::is_same_v<T, mint>) {
+		if constexpr (is_native) {
 			int first = inv.size(), count = (n + 1 - first) / 8 * 8;
 			if (count >= 256 && NTT::vectorized()) {
 				inv.reserve(n + 1);
@@ -206,8 +207,8 @@ struct Operations {
 			}
 		}
 #endif
-		while (static_cast<int>(inv.size()) <= n) {
-			const int i = static_cast<int>(inv.size());
+		while (int(inv.size()) <= n) {
+			const int i = int(inv.size());
 			inv.push_back(-inv[T::mod() % i] * (T::mod() / i));
 		}
 		return inv;

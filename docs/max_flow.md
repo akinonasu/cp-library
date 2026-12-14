@@ -1,16 +1,18 @@
 ---
 title: 最大流
-documentation_of: //graph/max_flow.hpp
+documentation_of: //flow/max_flow.hpp
 redirect_from:
+- /graph/max_flow.hpp.html
+- /lightweight/graph/max_flow.hpp.html
 - /graph/flow/max_flow.hpp.html
 - /lightweight/graph/flow/max_flow.hpp.html
-library_category: graph/flow
+library_category: flow
 ---
 
 有向グラフで、始点から終点へ送れる最大の流量を求めます。`flow(s,t,limit)` は `limit` 以下で可能な最大の追加流量を返します。辺に下限を付ける場合や、頂点ごとに出る量と入る量の差を指定する場合は [MaxFlowLowerBound](max_flow_lower_bound.md) を使います。
 
 ```cpp
-#include "lib/graph/max_flow.hpp"
+#include "lib/flow/max_flow.hpp"
 #include <cassert>
 
 int main() {
@@ -46,8 +48,15 @@ int main() {
 | `edges()` | 全辺の情報を追加順の `vector<Edge>` で返す | $$O(M)$$ | $$O(M)$$ |
 | `change_edge(i,cap,flow)` | 容量と現在の流量を変更。`0 <= flow <= cap` が必要 | $$O(1)$$ | $$O(1)$$ |
 | `reset_flow()` | 全ての流量を 0 に戻す。頂点と辺は残す | $$O(M)$$ | $$O(1)$$ |
-| `Edge` | `int from,to`、`Cap cap,flow` をこの順に持つ | —（型） | —（型） |
+| `Edge` | 追加した有向辺の情報 | —（型） | —（型） |
 | `capacity_type` | `Cap` の別名 | —（型） | —（型） |
+
+| `Edge` のメンバー | 型 | 意味 |
+| --- | --- | --- |
+| `from` | `int` | 元の有向辺の始点 |
+| `to` | `int` | 元の有向辺の終点 |
+| `cap` | `Cap` | 元の辺の容量。`change_edge` 後は変更した容量 |
+| `flow` | `Cap` | 現在 `from` から `to` へ流れている量 |
 
 残余グラフでは、容量 `cap` の辺に流量 `f` があると、元の向きにさらに `cap - f`、逆向きに取り消すために `f` だけ流せます。
 

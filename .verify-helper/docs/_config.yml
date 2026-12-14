@@ -56,6 +56,7 @@ exclude:
 
 library_categories:
   - components
+  - construction
   - convolution
   - data_structure
   - data_structure/associative
@@ -70,18 +71,19 @@ library_categories:
   - fps
   - geometry
   - geometry/exact
+  - integer_geometry
   - graph
   - graph/connectivity
-  - graph/flow
+  - flow
   - graph/matching
   - graph/shortest_path
   - graph/spanning_tree
-  - integer_geometry
   - math
   - math/combinatorics
   - math/floor_sum
   - math/linear_algebra
   - math/number_theory
+  - math/special_numbers
   - math/util
   - sequence
   - string

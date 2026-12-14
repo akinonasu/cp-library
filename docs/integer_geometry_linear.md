@@ -30,7 +30,7 @@ int main() {
 | `parallel(l,m)`, `orthogonal(l,m)` | 直線の方向が平行／直交かを `bool` で返す |
 | `intersects(l,m)`, `intersects(l,s)`, `intersects(s,l)`, `intersects(s,t)` | 直線・線分同士に共通点があるかを `bool` で返す |
 
-直線・線分の `.a,.b` は端点です。`Line(a,b)`・`Segment(a,b)` では同じ型の点から座標型を推論できます。2端点が同じ場合は点として扱います。共通の端点や線分の重なりも交差に含めます。
+`Line<T>` の `a`・`b` は無限直線を定める 2 点、`Segment<T>` の `a`・`b` は線分に含まれる両端です。いずれも `BasicPoint<T>` で、`Line(a,b)`・`Segment(a,b)` では同じ型の点から座標型を推論できます。2 点が同じ場合は点として扱います。共通の端点や線分の重なりも交差に含めます。
 
 2端点が同じ直線の方向ベクトルは零なので、`parallel`・`orthogonal` はどちらも `true` です。判定は整数のまま行い、整数座標にならない交点を構築する操作は提供しません。
 

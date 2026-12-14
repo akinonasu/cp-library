@@ -138,4 +138,34 @@ int main() {
 		}
 	}
 
+	{
+		constexpr int groups = 25;
+		constexpr int n = groups * (groups + 1);
+		GeneralMatching g(n + 2);
+		int offset = 0;
+		for (int pairs = 1; pairs <= groups; ++pairs) {
+			int length = 2 * pairs;
+			for (int i = 1; i + 1 < length; i += 2) g.add_edge(offset + i, offset + i + 1);
+			for (int i = 0; i + 1 < length; i += 2) g.add_edge(offset + i, offset + i + 1);
+			if (length > 2) {
+				g.add_edge(offset, offset + 2);
+				g.add_edge(offset + length - 1, offset + length - 3);
+			}
+			offset += length;
+		}
+		assert(g.build() == n / 2 && g.mate[n] == -1 && g.mate[n + 1] == -1);
+		g.add_edge(n, n + 1);
+		assert(g.build() == n / 2 + 1);
+	}
+	{
+		constexpr int n = 100000;
+		GeneralMatching g(n + 2);
+		for (int v = 1; v + 1 < n; v += 2) g.add_edge(v, v + 1);
+		for (int v = 0; v + 1 < n; v += 2) g.add_edge(v, v + 1);
+		for (int v = 0; v + 2 < n; v += 3) g.add_edge(v, v + 2);
+		g.add_edge(n - 1, n - 3);
+		assert(g.build() == n / 2 && g.mate[n] == -1);
+		g.add_edge(n, n + 1);
+		assert(g.build() == n / 2 + 1);
+	}
 }

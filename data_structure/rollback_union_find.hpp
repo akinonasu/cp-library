@@ -1,6 +1,7 @@
 #ifndef ROLLBACK_UNION_FIND_HPP
 #define ROLLBACK_UNION_FIND_HPP
 
+#include "../components/union_find_groups.hpp"
 #include <cassert>
 #include <cstddef>
 #include <utility>
@@ -57,19 +58,7 @@ class RollbackUnionFind {
 		while (history_.size() > state) undo();
 	}
 	std::vector<std::vector<int>> groups() const {
-		std::vector<std::vector<int>> result;
-		result.reserve(components_);
-		std::vector<int> index(vertex_count(), -1);
-		for (int v = 0; v < vertex_count(); ++v) {
-			int r = leader(v);
-			if (index[r] == -1) {
-				index[r] = static_cast<int>(result.size());
-				result.emplace_back();
-				result.back().reserve(-parent_[r]);
-			}
-			result[index[r]].push_back(v);
-		}
-		return result;
+		return union_find_detail::groups(parent_, components_, false);
 	}
 };
 

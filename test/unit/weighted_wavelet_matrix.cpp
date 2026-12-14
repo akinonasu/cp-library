@@ -227,6 +227,19 @@ int main() {
 	check_count_width<std::int32_t>();
 	check_count_width<std::int64_t>();
 	{
+		const auto limit = std::numeric_limits<std::int64_t>::max();
+		WeightedWaveletMatrix<int> tree({7, 1, 0, 2, 3, 4, 5, 6, 7, 1}, {limit - 3, 1, 0, 0, 0, 1, 0, 0, 1, 0}, false);
+		require(tree.count(0, 10, 7) == limit - 2 && tree.rank(7, 8) == limit - 3);
+		tree.move_weight(0, 9, limit - 3);
+		require(tree.count(0, 10, 7) == 1 && tree.rank(1, 9) == 1 && tree.rank(1, 10) == limit - 2);
+		tree.move_weight(9, 2, limit - 3);
+		require(tree.count(1, 9, 0) == limit - 3 && tree.rank(1, 10) == 1);
+		tree.move_weight(2, 4, limit - 3);
+		require(tree.count(1, 9, 0) == 0 && tree.count(0, 10, 3) == limit - 3);
+		tree.move_weight(4, 8, limit - 3);
+		require(tree.rank(3, 10) == 0 && tree.count(0, 10, 7) == limit - 2);
+	}
+	{
 		using Sum = __int128_t;
 		const auto limit = std::numeric_limits<std::int64_t>::max();
 		std::vector<int> values{0, 1, 3, 9};

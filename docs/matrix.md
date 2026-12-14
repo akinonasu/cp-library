@@ -2,6 +2,7 @@
 title: 行列
 documentation_of: //math/matrix.hpp
 redirect_from:
+- /math/matrix_power_sum.hpp.html
 - /math/linear_algebra/matrix.hpp.html
 - /lightweight/math/linear_algebra/matrix.hpp.html
 library_category: math/linear_algebra
@@ -18,6 +19,8 @@ int main() {
 	auto det = a.det();
 	auto inverse = a.inverse();
 	auto power = a.pow(10);
+	auto sum = a.pow_sum(3);
+	assert(sum == Matrix<mint>({ {9, 12}, {18, 27} }));
 	std::optional<Matrix<mint>::Solution> solution = a.solve({5, 11});
 	auto polynomial = a.characteristic_polynomial();
 	assert(det == mint(-2));
@@ -53,6 +56,7 @@ int main() {
 | `a == b` / `a != b` | 形と全要素を比較 | $$O(nm)$$ |
 | `a * vector<T>` | 行列と列ベクトルの積。ベクトル長は列数 | $$O(nm)$$ |
 | `pow(k)` | 正方行列の非負整数乗。`k` は `uint64_t`、0 乗は単位行列 | 固定の素数 modint で分解成功時: $$O(n^3+n^2\log k)$$、その他・最悪: $$O(n^3\log k)$$ |
+| `pow_sum(k)` | 正方行列の累乗和 $$\displaystyle\sum_{i=0}^{k-1} A^i$$ を同じ型で返す。`k` は `uint64_t`、0 なら零行列、1 なら単位行列 | 固定の素数 modint で分解成功時: $$O(n^3+n^2\log k)$$、その他・最悪: $$O(n^3\log k)$$ |
 | `pow(k,normalize)` | 単位行列・入力行列・各積の結果に `normalize(Matrix&)` を適用して累乗 | $$O(n^3\log k)$$ ＋ `normalize` の処理時間 |
 | `trace()` | 正方行列の対角成分の和 | $$O(n)$$ |
 | `det(eps = default_epsilon)` | 行列式。特異なら 0、0 行 0 列なら 1 | $$O(n^3)$$ |
@@ -65,6 +69,8 @@ int main() {
 | `characteristic_polynomial(eps = default_epsilon)` | $$\det(xI-A)$$ の係数を定数項から返す | $$O(n^3)$$ |
 | `adjugate(eps = default_epsilon)` | 余因子行列の転置。特異行列にも対応 | $$O(n^3)$$ |
 | `Matrix<T>::Solution` | `LinearSolution<T>` の型別名 | 実行時処理・追加空間なし |
+
+`pow_sum(k)` は $$A-I$$ が正則でない場合も使えます。空の正方行列には空の正方行列を返します。`k <= 2` のときは行列積を行わず、$$O(n^2)$$ 時間です。
 
 `solve` は `optional<Matrix<T>::Solution>` を返します。`Matrix<T>::Solution` は `LinearSolution<T>` と同じ型です。`b` の長さは行数とします。
 
@@ -87,6 +93,6 @@ int main() {
 
 FPS も要素型にでき、`Matrix<fps>` の単位行列の対角成分は定数 FPS の `{1}` になります。$$x^D$$ を法として計算するときは、`pow(k,normalize)` のコールバックで各要素を先頭 `D` 項に打ち切ってください。この累乗は繰り返し二乗法を使います。例は [軽量版の行列](matrix_light.md) にあります。FPS と行列を組み合わせて 64 KiB 制限で使う場合は、軽量版の FPS と行列のヘッダーを include し、同じ `Matrix<fps>` を使います。
 
-$$n\times m$$ 行列について、構築・加減算・全要素の定数倍や除算・転置は $$O(nm)$$、行列積 $$n\times k$$ と $$k\times m$$ は $$O(nkm)$$、行列とベクトルの積は $$O(nm)$$、trace は $$O(n)$$ です。正方行列の累乗は固定の素数 modint で分解に成功すれば $$O(n^3+n^2\log k)$$、最悪や他の型で $$O(n^3\log k)$$、行列式・逆行列・特性多項式・余因子行列は $$O(n^3)$$ です。長方行列の rank・掃き出し・方程式・核は、基底の出力も含めて $$O(nm\min(n,m)+m^2)$$ です。rank・掃き出しだけなら $$O(nm\min(n,m))$$ です。追加空間は行列式・rank・掃き出しが $$O(nm)$$、方程式・核は $$O(nm+m^2)$$、正方行列の各操作は $$O(n^2)$$ です。行列積は入力の変換と出力を含めて $$O(nk+km+nm)$$ です。要素の演算・コピー・破棄を $$O(1)$$ とします。
+$$n\times m$$ 行列について、構築・加減算・全要素の定数倍や除算・転置は $$O(nm)$$、行列積 $$n\times k$$ と $$k\times m$$ は $$O(nkm)$$、行列とベクトルの積は $$O(nm)$$、trace は $$O(n)$$ です。正方行列の累乗・累乗和は固定の素数 modint で分解に成功すれば $$O(n^3+n^2\log k)$$、最悪や他の型で $$O(n^3\log k)$$、行列式・逆行列・特性多項式・余因子行列は $$O(n^3)$$ です。長方行列の rank・掃き出し・方程式・核は、基底の出力も含めて $$O(nm\min(n,m)+m^2)$$ です。rank・掃き出しだけなら $$O(nm\min(n,m))$$ です。追加空間は行列式・rank・掃き出しが $$O(nm)$$、方程式・核は $$O(nm+m^2)$$、正方行列の各操作は $$O(n^2)$$ です。行列積は入力の変換と出力を含めて $$O(nk+km+nm)$$ です。要素の演算・コピー・破棄を $$O(1)$$ とします。
 
-サイズや要素列から構築する場合の保持領域と、コピー構築の時間・空間は $$O(nm)$$ です。コピー代入は代入前の要素数を $$q$$ として $$O(q+nm)$$ 時間です。小さい行列を代入しても、確保済みの領域は縮まらない場合があります。保持領域は確保済みの要素数を $$C$$ として $$O(C)$$ で、現在の行数・列数だけでは決まりません。要素参照・行の参照・寸法取得・比較・その場での加減算や定数倍の追加空間は $$O(1)$$ です。`k=0` の累乗は $$O(n^2)$$ 時間です。`pow(k,normalize)` は $$O(\log k)$$ 回の `normalize` を呼び、その時間・作業領域が別途必要です。`k=0` でも単位行列と入力行列に 1 回ずつ呼びます。
+サイズや要素列から構築する場合の保持領域と、コピー構築の時間・空間は $$O(nm)$$ です。コピー代入は代入前の要素数を $$q$$ として $$O(q+nm)$$ 時間です。小さい行列を代入しても、確保済みの領域は縮まらない場合があります。保持領域は確保済みの要素数を $$C$$ として $$O(C)$$ で、現在の行数・列数だけでは決まりません。要素参照・行の参照・寸法取得・比較・その場での加減算や定数倍の追加空間は $$O(1)$$ です。`pow(0)` と `pow(1)` はそれぞれ単位行列と入力行列のコピーを $$O(n^2)$$ 時間で返します。`pow(0,normalize)` もコールバックを除いて $$O(n^2)$$ 時間です。`pow(k,normalize)` は $$O(\log k)$$ 回の `normalize` を呼び、その時間・作業領域が別途必要です。`k=0` でも単位行列と入力行列に 1 回ずつ呼びます。

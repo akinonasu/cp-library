@@ -97,6 +97,7 @@ $$P(n,k,m)=nkW(m)+nmW(k)+kW(m)+nW(m)$$
 | `a * bits` | 長さ `m` の `DynamicBitset` を列ベクトルとして掛ける。長さ `n` の `DynamicBitset` を返す | $$O(nW(m)+W(n))$$ | $$O(W(n))$$ |
 | `a * values` | 長さ `m` の 0・1 の整数列を掛け、長さ `n` の `DynamicBitset` を返す | $$O(m+nW(m)+W(n))$$ | $$O(W(m)+W(n))$$ |
 | `pow(k)` | 正方行列の非負整数乗。`k` は `uint64_t` | $$O(P(n,n,n)\log k+nW(n))$$ | $$O(nW(n))$$ |
+| `pow_sum(k)` | 正方行列の累乗和 $$\displaystyle\sum_{i=0}^{k-1} A^i$$ を同じ型で返す。`k` は `uint64_t`、0 なら零行列、1 なら単位行列 | $$O(P(n,n,n)\log k+nW(n))$$ | $$O(nW(n))$$ |
 | `trace()` | 正方行列の対角成分の和を `bool` で返す | $$O(n)$$ | $$O(1)$$ |
 | `rank()` | 階数を `int` で返す | $$O(E(n,m,m))$$ | $$O(nW(m)+n+\min(n,m))$$ |
 | `det()` | 正方行列の行列式を `bool` で返す | $$O(E(n,n,n))$$ | $$O(nW(n)+n)$$ |
@@ -107,6 +108,8 @@ $$P(n,k,m)=nkW(m)+nmW(k)+kW(m)+nW(m)$$
 | `solve(values)` | 0・1 の整数列を右辺とする `solve`。返り値は `optional<LinearSolutionMod2>` | $$O(E(n,m,m)+nm+mW(m))$$ | $$O(nW(m)+n+mW(m))$$ |
 | `MatrixMod2::value_type` / `MatrixMod2::word_type` | それぞれ `bool`・`std::uint64_t` の別名 | —（型） | —（型） |
 | `LinearSolutionMod2` / `MatrixMod2::Solution` | `DynamicBitset particular` と `vector<DynamicBitset> basis` を持つ同じ型 | —（型） | —（型） |
+
+`pow_sum(k)` は $$A-I$$ が正則でない場合も使えます。空の正方行列には空の正方行列を返します。`k <= 2` のときは行列積を行わず、$$O(nW(n))$$ 時間です。
 
 `rows()`・`cols()`・`words_per_row()` は `int`、`empty()` は `bool` を返します。行列の複合代入演算子は `MatrixMod2&`、要素参照の代入・`flip()`・`^=` は `reference&` を返します。`auto bit = a(i,j)` は要素を参照し続けるので、値だけを保存するときは `bool bit = a(i,j)` とします。
 

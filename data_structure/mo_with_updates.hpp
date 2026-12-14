@@ -2,7 +2,8 @@
 #define MO_WITH_UPDATES_HPP
 
 #include "mo_order.hpp"
-#include <array>
+#include <bit>
+#include <tuple>
 
 class MoWithUpdates {
 public:
@@ -46,17 +47,31 @@ public:
 			return mo_order(ranges, block_size);
 		}
 		if (!block_size) block_size = std::max(1, static_cast<int>(std::min(double(n_), std::ceil(std::cbrt(double(n_) * n_ * update_count() / query_count())))));
-		struct Key { int left, right, time, id; };
+		struct Key { unsigned left, right, time; int id; };
+		const unsigned last_block = unsigned(n_ / block_size), updates = unsigned(update_count());
 		std::vector<Key> keys;
 		keys.reserve(queries_.size());
 		for (int i = 0; i < query_count(); ++i) {
 			auto q = queries_[i];
-			int left = q.l / block_size, right = q.r / block_size;
-			keys.push_back({left, left & 1 ? -right : right, (left ^ right) & 1 ? -q.time : q.time, i});
+			unsigned left = unsigned(q.l / block_size), right = unsigned(q.r / block_size);
+			keys.push_back({left, left & 1 ? last_block - right : right, (left ^ right) & 1 ? updates - unsigned(q.time) : unsigned(q.time), i});
 		}
-		std::sort(keys.begin(), keys.end(), [](const Key &a, const Key &b) {
-			return std::array{a.left, a.right, a.time, a.id} < std::array{b.left, b.right, b.time, b.id};
-		});
+		if (keys.size() < 2048) {
+			std::sort(keys.begin(), keys.end(), [](const Key &a, const Key &b) {
+				return std::tuple(a.left, a.right, a.time, a.id) < std::tuple(b.left, b.right, b.time, b.id);
+			});
+		} else {
+			const int position_bits = std::bit_width(last_block), time_bits = std::bit_width(updates);
+			if (2 * position_bits + time_bits <= 64) {
+				stable_radix_sort<11>(keys, [&](const Key &k) {
+					return (std::uint64_t(k.left) << (position_bits + time_bits)) | (std::uint64_t(k.right) << time_bits) | k.time;
+				});
+			} else {
+				stable_radix_sort<11>(keys, [](const Key &k) { return k.time; });
+				stable_radix_sort<11>(keys, [](const Key &k) { return k.right; });
+				stable_radix_sort<11>(keys, [](const Key &k) { return k.left; });
+			}
+		}
 		std::vector<int> result;
 		result.reserve(keys.size());
 		for (auto k : keys) result.push_back(k.id);

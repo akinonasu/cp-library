@@ -1,4 +1,4 @@
-#include "components/fps_convolution.hpp"
+#include "test/fixtures/fps_convolution_reference.hpp"
 #include <cstdlib>
 #include <random>
 #include <new>
@@ -89,7 +89,7 @@ int main() {
 		for (auto& x : b) x = fps_mint::word(fps_mint::mod());
 		check(a, b);
 	}
-	for (const auto& [n, m] : {std::pair{1, 1}, {32, 33}, {33, 33}, {33, 95}, {64, 64}, {64, 65}, {65, 64}, {127, 129}, {128, 128}, {128, 129}, {257, 100}, {257, 255}, {511, 512}, {512, 513}, {4096, 4096}, {4097, 2048}, {8193, 1000}, {65536, 65536}, {262144, 262144}, {300000, 220000}}) {
+	for (const auto& [n, m] : {std::pair{1, 1}, {32, 33}, {33, 33}, {33, 95}, {64, 64}, {64, 65}, {65, 64}, {127, 129}, {128, 128}, {128, 129}, {257, 100}, {257, 255}, {511, 512}, {512, 513}, {4096, 4096}, {4097, 2048}, {8193, 1000}, {65536, 65536}, {262144, 262144}, {300000, 220000}, {524288, 524288}, {700000, 700000}, {500000, 500001}}) {
 		std::vector<fps_mint> a(n), b(m);
 		for (auto& x : a) x = fps_mint::word(fps_mint::mod() + rng() % fps_mint::mod());
 		for (auto& x : b) x = fps_mint::word(fps_mint::mod() + rng() % fps_mint::mod());

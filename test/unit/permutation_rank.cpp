@@ -96,6 +96,17 @@ void labels() {
 }
 
 int main() {
+	{
+		std::vector<long long> labels(1000);
+		for (int i = 0; i < 1000; ++i) labels[i] = ((i * 37) % 1000 - 500) * (1LL << 42);
+		auto p = labels;
+		std::swap(p[998], p[999]);
+		assert(permutation_rank(p, labels) == 1);
+		assert(permutation_unrank(labels, 1) == p);
+		p[0] = p[1];
+		try { permutation_rank(p, labels); assert(false); }
+		catch (const std::invalid_argument &) {}
+	}
 	labels();
 	using namespace boost::multiprecision;
 	bounded_ranks<1, unsigned_magnitude, checked>();
@@ -144,6 +155,14 @@ int main() {
 		assert(permutation_rank<Big>(p) == factorial - 1);
 		assert(permutation_unrank(n, Big(factorial - 1)) == p);
 	}
+	for (int tail : {63, 64, 65}) {
+		std::vector<int> expected(200);
+		std::iota(expected.begin(), expected.end(), 0);
+		std::reverse(expected.end() - tail, expected.end());
+		Big factorial = 1;
+		for (int i = 2; i <= tail; ++i) factorial *= i;
+		assert(permutation_unrank(200, Big(factorial - 1)) == expected);
+	}
 	for (int n : {0, 1, 2, 19, 20, 21, 22, 63, 64, 65, 1000}) {
 		for (std::uint64_t rank : std::array<std::uint64_t, 5>{0, 1, 3628800, 2432902008176640000ULL, UINT64_MAX})
 			assert(permutation_unrank(n, rank) == permutation_unrank(n, Big(rank)));
@@ -172,11 +191,26 @@ int main() {
 		} catch (const std::overflow_error &) { caught = true; }
 		assert(caught);
 	}
+	{
+		Big maximum = UINT64_MAX;
+		assert(permutation_rank(*permutation_unrank(100, maximum)) == UINT64_MAX);
+		bool overflow = false;
+		try { (void)permutation_rank(*permutation_unrank(100, Big(maximum + 1))); }
+		catch (const std::overflow_error &) { overflow = true; }
+		assert(overflow);
+	}
 	std::vector<std::vector<int>> invalids{ {0, 0}, {-1}, {1}, {0, 2} };
 	for (int n : {22, 65}) {
 		std::vector<int> p(n);
 		std::iota(p.rbegin(), p.rend(), 0);
 		p.back() = p.front();
+		invalids.push_back(p);
+	}
+	for (int bad : {0, INT32_MIN, 100}) {
+		std::vector<int> p(100);
+		std::iota(p.begin(), p.end(), 0);
+		std::reverse(p.begin() + 60, p.end());
+		p.back() = bad;
 		invalids.push_back(p);
 	}
 	for (const auto &p : invalids) {

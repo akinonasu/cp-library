@@ -99,6 +99,23 @@ class PersistentArray {
 		while (root && p) { root = nodes[root].child[p & ((1 << Log) - 1)]; p >>= Log; }
 		return nodes[root].value;
 	}
+	std::vector<T> to_vector(root_type root) const {
+		check(root);
+		std::vector<T> result(n_, nodes[0].value);
+		if (!root) return result;
+		result[0] = nodes[root].value;
+		auto visit = [&](auto &self, root_type node, unsigned p, unsigned step) -> void {
+			for (unsigned d = 0; d < (1u << Log); ++d) {
+				auto child = nodes[node].child[d];
+				if (!child) continue;
+				unsigned next = p + d * step;
+				if (d) result[next] = nodes[child].value;
+				self(self, child, next, step << Log);
+			}
+		};
+		visit(visit, root, 0, 1);
+		return result;
+	}
 	root_type set(root_type root, int p, T value) {
 		check(root); assert(0 <= p && p < n_);
 		return update(root, static_cast<unsigned>(p), std::move(value));

@@ -29,4 +29,6 @@ auto count = bits.rank(4, 3);
 
 `rank(r, digit)` は $$[0,r)$$ にある `digit` の個数、`below(r, digit)` は `digit` 未満の個数、`ranks(r)` は 4 種類すべての個数です。`digit` は 0〜3 です。
 
+`n` は列の長さ、`blocks` は各区画の `Block` の配列です。`Block::low`・`high` は、各位置の 2 bit の値から下位・上位の bit をそれぞれ集めたマスクです。`prefix[d]` は、その区画の先頭より前にある値 `d` の要素数です。
+
 長さを $$n$$ として、構築は $$O(n)$$、クエリは $$O(1)$$、空間は $$O(n)$$ bit です。

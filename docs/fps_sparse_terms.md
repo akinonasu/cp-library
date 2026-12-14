@@ -10,4 +10,6 @@ library_category: components/fps
 
 `collect(f,size,n,limit)` は次数 `1` 以上 `min(size,n)` 未満の非零項を昇順で返します。定数項は含めず、項数が `limit` を超えた時点で走査を終了します。
 
+`stride(terms)` は `collect` で得た各項の次数の最大公約数を `int` で返します。空なら 0 です。項数を $$k$$、最大次数を $$d$$ として、時間は $$O(k+\log d)$$、追加空間は $$O(1)$$ です。
+
 走査する係数数を $$m$$、収集した項数を $$k$$ として、時間は $$O(m)$$、追加空間は $$O(k)$$ です。

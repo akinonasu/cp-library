@@ -2,15 +2,24 @@
 #define BIGINT_HPP
 
 #include "../components/bigint_magnitude.hpp"
+#include "../components/is_prime_core.hpp"
+#include "kth_root.hpp"
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <charconv>
+#include <cmath>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <functional>
 #include <ios>
 #include <istream>
 #include <limits>
 #include <ostream>
+#include <random>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -20,45 +29,416 @@
 class [[gnu::warn_unused]] BigInt {
 	using Word = bigint_detail::Word;
 	using Magnitude = bigint_detail::Magnitude;
+	using Wide = __uint128_t;
 	static constexpr Word base = bigint_detail::base;
+	static constexpr std::uint64_t double_base = std::uint64_t(base) * base;
+	static constexpr Wide compact_limit = Wide(double_base) * double_base;
+	Wide compact_ = 0;
 	Magnitude digits_;
 	int sign_ = 0;
+	static constexpr auto pairs = [] {
+		std::array<std::array<char, 2>, 100> result{};
+		for (int i = 0; i < 100; ++i) result[i] = {char('0' + i / 10), char('0' + i % 10)};
+		return result;
+	}();
 
-	BigInt(Magnitude digits, int sign) : digits_(std::move(digits)), sign_(digits_.empty() ? 0 : sign) {}
-	void add_magnitude(const Magnitude &other) { bigint_detail::add(digits_, other); }
-	void subtract_magnitude(const Magnitude &other) {
-		bigint_detail::subtract(digits_, other);
-		if (digits_.empty()) sign_ = 0;
+	static std::span<const Word> unpack(Wide value, std::array<Word, 5> &words) {
+		std::size_t count = 0;
+		while (value) {
+			words[count++] = Word(value % base);
+			value /= base;
+		}
+		return {words.data(), count};
+	}
+	void assign(Wide value, int sign) {
+		if (value < compact_limit) {
+			digits_.clear();
+			compact_ = value;
+		} else {
+			std::array<Word, 5> buffer;
+			auto words = unpack(value, buffer);
+			digits_.assign(words.begin(), words.end());
+			compact_ = 0;
+		}
+		sign_ = value ? sign : 0;
+	}
+	void compact_digits() {
+		if (digits_.size() > 4) return;
+		Wide value = 0;
+		for (std::size_t i = digits_.size(); i--;) value = value * base + digits_[i];
+		assign(value, sign_);
+	}
+	BigInt(Magnitude digits, int sign) : digits_(std::move(digits)), sign_(sign) { compact_digits(); }
+	BigInt(Wide value, int sign) { assign(value, sign); }
+	bool compact() const { return digits_.empty(); }
+	const Magnitude &magnitude(Magnitude &buffer) const {
+		if (!compact()) return digits_;
+		std::array<Word, 5> words;
+		auto used = unpack(compact_, words);
+		buffer.assign(used.begin(), used.end());
+		return buffer;
+	}
+	int compare_magnitude(const BigInt &other) const {
+		if (compact() && other.compact()) return (compact_ > other.compact_) - (compact_ < other.compact_);
+		if (compact() != other.compact()) return compact() ? -1 : 1;
+		return bigint_detail::compare(digits_, other.digits_);
 	}
 	BigInt &add(const BigInt &other, int factor) {
 		int sign = other.sign_ * factor;
 		if (!sign) return *this;
 		if (!sign_) {
-			digits_ = other.digits_;
+			*this = other;
 			sign_ = sign;
-		} else if (sign_ == sign) add_magnitude(other.digits_);
+		} else if (compact() && other.compact()) {
+			if (sign_ == sign) assign(compact_ + other.compact_, sign_);
+			else if (compact_ >= other.compact_) assign(compact_ - other.compact_, sign_);
+			else assign(other.compact_ - compact_, sign);
+		} else if (compact()) {
+			BigInt result(other);
+			result.sign_ = sign;
+			std::array<Word, 5> buffer;
+			auto words = unpack(compact_, buffer);
+			if (sign_ == sign) bigint_detail::add_words(result.digits_, words);
+			else {
+				bigint_detail::subtract_words(result.digits_, words);
+				result.compact_digits();
+			}
+			*this = std::move(result);
+		} else if (other.compact()) {
+			std::array<Word, 5> buffer;
+			auto words = unpack(other.compact_, buffer);
+			if (sign_ == sign) bigint_detail::add_words(digits_, words);
+			else {
+				bigint_detail::subtract_words(digits_, words);
+				compact_digits();
+			}
+		} else if (sign_ == sign) bigint_detail::add(digits_, other.digits_);
 		else {
 			int order = bigint_detail::compare(digits_, other.digits_);
-			if (!order) digits_.clear(), sign_ = 0;
-			else if (order > 0) subtract_magnitude(other.digits_);
-			else {
+			if (!order) assign(0, 0);
+			else if (order > 0) {
+				bigint_detail::subtract(digits_, other.digits_);
+				compact_digits();
+			} else {
 				BigInt result(other);
-				result.subtract_magnitude(digits_);
+				bigint_detail::subtract(result.digits_, digits_);
 				result.sign_ = sign;
+				result.compact_digits();
 				*this = std::move(result);
 			}
 		}
 		return *this;
 	}
+	BigInt &step(int direction) {
+		if (compact()) {
+			if (sign_ == -direction) assign(compact_ - 1, sign_);
+			else assign(compact_ + 1, direction);
+		} else if (sign_ == -direction) {
+			bigint_detail::decrement(digits_);
+			compact_digits();
+		} else bigint_detail::increment(digits_);
+		return *this;
+	}
+	[[gnu::always_inline]] static Word parse_word(const char *text, std::size_t count) {
+		std::size_t i = 0;
+		Word value = 0;
+		if constexpr (std::endian::native == std::endian::little && '0' == 48) {
+			if (count >= 8) {
+				std::uint64_t bytes;
+				std::memcpy(&bytes, text, 8);
+				if (((bytes + 0x4646464646464646ULL) | (bytes - 0x3030303030303030ULL)) & 0x8080808080808080ULL)
+					throw std::invalid_argument("BigInt decimal string");
+				bytes &= 0x0f0f0f0f0f0f0f0fULL;
+				bytes = (bytes * 10 + (bytes >> 8)) & 0x00ff00ff00ff00ffULL;
+				bytes = (bytes * 100 + (bytes >> 16)) & 0x0000ffff0000ffffULL;
+				value = Word(bytes * 10000 + (bytes >> 32));
+				i = 8;
+			}
+		}
+		for (; i < count; ++i) {
+			unsigned digit = unsigned(text[i] - '0');
+			if (digit > 9) throw std::invalid_argument("BigInt decimal string");
+			value = value * 10 + digit;
+		}
+		return value;
+	}
+	static void format_word(char *out, Word value) {
+		for (int j = 7; j > 0; j -= 2) {
+			std::memcpy(out + j, pairs[value % 100].data(), 2);
+			value /= 100;
+		}
+		out[0] = char('0' + value);
+	}
+	static Magnitude multiply_compact(Wide a, Wide b) {
+		const auto a_high = std::uint64_t(a / double_base), a_low = std::uint64_t(a % double_base);
+		const auto b_high = std::uint64_t(b / double_base), b_low = std::uint64_t(b % double_base);
+		const Wide low = Wide(a_low) * b_low;
+		const Wide middle = Wide(a_high) * b_low + Wide(a_low) * b_high + low / double_base;
+		const Wide high = Wide(a_high) * b_high + middle / double_base;
+		const std::array words{std::uint64_t(low % double_base), std::uint64_t(middle % double_base),
+			std::uint64_t(high % double_base), std::uint64_t(high / double_base)};
+		Magnitude result(8);
+		for (std::size_t i = 0; i < words.size(); ++i) {
+			result[2 * i] = Word(words[i] % base);
+			result[2 * i + 1] = Word(words[i] / base);
+		}
+		bigint_detail::trim(result);
+		return result;
+	}
+	static BigInt sum(const BigInt &a, const BigInt &b, int factor) {
+		if (a.compact() && b.compact()) {
+			const int sign = factor * b.sign_;
+			if (a.sign_ == sign || !a.sign_ || !sign) return BigInt(a.compact_ + b.compact_, a.sign_ ? a.sign_ : sign);
+			if (a.compact_ >= b.compact_) return BigInt(a.compact_ - b.compact_, a.sign_);
+			return BigInt(b.compact_ - a.compact_, sign);
+		}
+		BigInt result(a);
+		result.add(b, factor);
+		return result;
+	}
 
+	using Limb = std::uint64_t;
+	using Binary = std::vector<Limb>;
+
+	static BigInt two_power(Limb k) {
+		BigInt x(Wide(1) << (k % 119), 1);
+		if (k < 119) return x;
+		BigInt factor(Wide(1) << 119, 1);
+		for (k /= 119; k; k >>= 1) {
+			if (k & 1) x *= factor;
+			if (k > 1) factor *= factor;
+		}
+		return x;
+	}
+	Binary binary() const {
+		if (compact()) {
+			if (!compact_) return {};
+			if (compact_ <= UINT64_MAX) return {Limb(compact_)};
+			return {Limb(compact_), Limb(compact_ >> 64)};
+		}
+		if (digits_.size() > 256) {
+			std::size_t half = digits_.size() / 4;
+			auto [hi, lo] = divmod(*this, two_power(64 * half));
+			auto result = lo.binary(), upper = hi.binary();
+			result.resize(half);
+			result.insert(result.end(), upper.begin(), upper.end());
+			return result;
+		}
+		Binary result;
+		result.reserve(digits_.size() / 2 + 1);
+		for (auto i = digits_.rbegin(); i != digits_.rend(); ++i) {
+			Wide carry = *i;
+			for (auto &v : result) {
+				carry += Wide(v) * base;
+				v = Limb(carry);
+				carry >>= 64;
+			}
+			if (carry) result.push_back(Limb(carry));
+		}
+		return result;
+	}
+	static BigInt from_binary(std::span<const Limb> words) {
+		while (!words.empty() && !words.back()) words = words.first(words.size() - 1);
+		if (words.empty()) return {};
+		if (words.size() <= 2) return BigInt((Wide(words.size() == 2 ? words[1] : 0) << 64) | words[0], 1);
+		if (words.size() > 128) {
+			auto half = words.size() / 2;
+			return from_binary(words.subspan(half)) * two_power(64 * half) + from_binary(words.first(half));
+		}
+		Magnitude result;
+		result.reserve(3 * words.size());
+		for (std::size_t i = words.size(); i--;) {
+			for (int shift : {32, 0}) {
+				Limb carry = Word(words[i] >> shift);
+				for (auto &v : result) {
+					carry += Limb(v) << 32;
+					v = Word(carry % base);
+					carry /= base;
+				}
+				while (carry) {
+					result.push_back(Word(carry % base));
+					carry /= base;
+				}
+			}
+		}
+		return BigInt(std::move(result), 1);
+	}
+	template<class Op>
+	static BigInt bitwise(const BigInt &a, const BigInt &b, Op op) {
+		if (a.compact() && b.compact()) {
+			Wide x = a.sign_ < 0 ? -a.compact_ : a.compact_;
+			Wide y = b.sign_ < 0 ? -b.compact_ : b.compact_;
+			Wide z = op(x, y);
+			return z >> 127 ? BigInt(-z, -1) : BigInt(z, 1);
+		}
+		if (a.compact()) return bitwise(b, a, op);
+		if (b.compact() && b.sign_ >= 0) {
+			Wide low = 0;
+			for (auto i = std::min<std::size_t>(15, a.digits_.size()); i--;) low = low * base + a.digits_[i];
+			if (a.sign_ < 0) low = -low;
+			Wide result = op(low, b.compact_);
+			if (!op(Wide(1), Wide(0))) return BigInt(result, 1);
+			return a + (result >= low ? BigInt(result - low, 1) : BigInt(low - result, -1));
+		}
+		auto x = a.sign_ < 0 ? (a + 1).binary() : a.binary();
+		auto y = b.sign_ < 0 ? (b + 1).binary() : b.binary();
+		Limb sx = Limb(0) - (a.sign_ < 0), sy = Limb(0) - (b.sign_ < 0), sz = op(sx, sy);
+		x.resize(std::max(x.size(), y.size()));
+		y.resize(x.size());
+		for (std::size_t i = 0; i < x.size(); ++i) x[i] = op(x[i] ^ sx, y[i] ^ sy) ^ sz;
+		auto result = from_binary(x);
+		if (sz) { ++result; result.sign_ = -1; }
+		return result;
+	}
+	static bool lehmer(BigInt &a, BigInt &b) {
+		const auto n = a.digits_.size();
+		if (n > b.digits_.size() + 1) return false;
+		using I = std::int64_t;
+		I x = I(a.digits_.back()) * base + a.digits_[n - 2];
+		I y = (n == b.digits_.size() ? I(b.digits_.back()) * base : 0) + b.digits_[n - 2];
+		const int shift = std::bit_width(a.digits_.back());
+		x = I((Wide(x) * base + a.digits_[n - 3]) >> shift);
+		y = I((Wide(y) * base + b.digits_[n - 3]) >> shift);
+		I u = 1, v = 0, w = 0, z = 1;
+		while (y + w > 0 && y + z > 0) {
+			I q = (x + u) / (y + w);
+			if (q <= 0 || q != (x + v) / (y + z) || q >= base) break;
+			I r = u - q * w, s = v - q * z;
+			if (std::abs(r) >= base || std::abs(s) >= base) break;
+			u = w, v = z, w = r, z = s;
+			I next = x - q * y;
+			x = y, y = next;
+		}
+		if (!v) return false;
+		b.digits_.resize(n);
+		I first = 0, second = 0;
+		for (std::size_t i = 0; i < n; ++i) {
+			const I lhs = a.digits_[i], rhs = b.digits_[i];
+			const Limb r = Limb(first + u * lhs + v * rhs + I(double_base));
+			const Limb s = Limb(second + w * lhs + z * rhs + I(double_base));
+			a.digits_[i] = Word(r % base);
+			b.digits_[i] = Word(s % base);
+			first = I(r / base) - base;
+			second = I(s / base) - base;
+		}
+		assert(!first && !second);
+		bigint_detail::trim(a.digits_);
+		bigint_detail::trim(b.digits_);
+		a.compact_digits();
+		b.compact_digits();
+		return true;
+	}
+	static BigInt power(BigInt x, Limb k) {
+		BigInt result(1);
+		for (; k; k >>= 1) {
+			if (k & 1) result *= x;
+			if (k > 1) x *= x;
+		}
+		return result;
+	}
+	struct ModularPower {
+		Binary modulus, one, square, work;
+		Binary reciprocal, quotient, correction;
+		Limb inverse = 0;
+		explicit ModularPower(const BigInt &m) : modulus(m.binary()), work(2 * modulus.size() + 1) {
+			const auto n = modulus.size();
+			if (!(modulus[0] & 1)) {
+				one.resize(n);
+				one[0] = 1;
+				reciprocal = (two_power(128 * n) / m).binary();
+				quotient.resize(2 * n + 3);
+				correction.resize(n + 1);
+				return;
+			}
+			inverse = 1;
+			for (int i = 0; i < 6; ++i) inverse *= 2 - modulus[0] * inverse;
+			inverse = -inverse;
+			auto r = two_power(64 * n) % m;
+			one = r.binary();
+			square = (r * r % m).binary();
+			one.resize(n), square.resize(n);
+		}
+		static void product(Binary &out, std::span<const Limb> a, std::span<const Limb> b) {
+			std::fill(out.begin(), out.end(), 0);
+			for (std::size_t i = 0; i < a.size() && i < out.size(); ++i) {
+				const auto count = std::min(b.size(), out.size() - i);
+				Wide carry = 0;
+				for (std::size_t j = 0; j < count; ++j) {
+					carry = Wide(a[i]) * b[j] + out[i + j] + Limb(carry);
+					out[i + j] = Limb(carry);
+					carry >>= 64;
+				}
+				if (i + count < out.size()) out[i + count] = Limb(carry);
+			}
+		}
+		static void subtract(Binary &a, const Binary &b) {
+			Limb borrow = 0;
+			for (std::size_t i = 0; i < b.size(); ++i) {
+				Wide x = Wide(a[i]) - b[i] - borrow;
+				a[i] = Limb(x);
+				borrow = Limb(x >> 127);
+			}
+			if (a.size() > b.size()) a[b.size()] -= borrow;
+		}
+		bool at_least_modulus(const Binary &x) const {
+			return !std::lexicographical_compare(x.rbegin(), x.rend(), modulus.rbegin(), modulus.rend());
+		}
+		void barrett(Binary &a, const Binary &b) {
+			const auto n = modulus.size();
+			product(work, a, b);
+			product(quotient, std::span(work).subspan(n - 1, n + 1), reciprocal);
+			product(correction, std::span(quotient).subspan(n + 1), modulus);
+			a.assign(work.begin(), work.begin() + n + 1);
+			subtract(a, correction);
+			while (a.back()) subtract(a, modulus);
+			a.pop_back();
+			while (at_least_modulus(a)) subtract(a, modulus);
+		}
+		void multiply(Binary &a, const Binary &b) {
+			if (!inverse) return barrett(a, b);
+			const auto n = modulus.size();
+			std::fill(work.begin(), work.end(), 0);
+			for (std::size_t i = 0; i < n; ++i) {
+				auto add = [&](Limb x, const Binary &v) {
+					Wide carry = 0;
+					for (std::size_t j = 0; j < n; ++j) {
+						carry = Wide(x) * v[j] + work[i + j] + Limb(carry);
+						work[i + j] = Limb(carry);
+						carry >>= 64;
+					}
+					carry += work[i + n];
+					work[i + n] = Limb(carry);
+					work[i + n + 1] += Limb(carry >> 64);
+				};
+				add(a[i], b);
+				add(work[i] * inverse, modulus);
+			}
+			std::copy_n(work.data() + n, n, a.data());
+			if (work.back() || at_least_modulus(a)) subtract(a, modulus);
+		}
+		Binary raise(Binary a, const Binary &exponent) {
+			a.resize(modulus.size());
+			if (inverse) multiply(a, square);
+			Binary result = a;
+			for (auto i = exponent.rbegin(); i != exponent.rend(); ++i) {
+				int bits = i == exponent.rbegin() ? std::bit_width(*i) - 1 : 64;
+				while (bits--) {
+					multiply(result, result);
+					if (*i >> bits & 1) multiply(result, a);
+				}
+			}
+			return result;
+		}
+	};
 public:
 	BigInt() = default;
 	BigInt(const BigInt &) = default;
 	BigInt &operator=(const BigInt &) = default;
-	BigInt(BigInt &&other) noexcept : digits_(std::move(other.digits_)), sign_(std::exchange(other.sign_, 0)) { other.digits_.clear(); }
+	BigInt(BigInt &&other) noexcept : compact_(std::exchange(other.compact_, 0)), digits_(std::move(other.digits_)), sign_(std::exchange(other.sign_, 0)) { other.digits_.clear(); }
 	BigInt &operator=(BigInt &&other) noexcept {
 		if (this != &other) {
 			digits_ = std::move(other.digits_);
+			compact_ = std::exchange(other.compact_, 0);
 			sign_ = std::exchange(other.sign_, 0);
 			other.digits_.clear();
 		}
@@ -70,11 +450,7 @@ public:
 		U magnitude = U(value);
 		if constexpr (std::numeric_limits<T>::is_signed)
 			if (value < 0) magnitude = U(0) - magnitude, sign_ = -1;
-		while (magnitude) {
-			digits_.push_back(Word(magnitude % base));
-			magnitude /= base;
-		}
-		if (!digits_.empty() && !sign_) sign_ = 1;
+		assign(magnitude, sign_ ? sign_ : 1);
 	}
 	explicit BigInt(std::string_view text) {
 		if (text.empty()) throw std::invalid_argument("BigInt decimal string");
@@ -83,17 +459,17 @@ public:
 		bool negative = text.front() == '-';
 		while (first < text.size() && text[first] == '0') ++first;
 		if (first == text.size()) return;
-		digits_.reserve((text.size() - first - 1) / 9 + 1);
-		for (std::size_t end = text.size(); end > first;) {
-			std::size_t begin = end - first > 9 ? end - 9 : first;
-			Word value = 0;
-			for (std::size_t i = begin; i < end; ++i) {
-				unsigned digit = unsigned(text[i] - '0');
-				if (digit > 9) throw std::invalid_argument("BigInt decimal string");
-				value = value * 10 + digit;
-			}
-			digits_.push_back(value);
-			end = begin;
+		const auto length = text.size() - first;
+		const auto leading = (length - 1) % 9 + 1;
+		if (length <= 36) {
+			compact_ = parse_word(text.data() + first, leading);
+			for (std::size_t i = first + leading; i < text.size(); i += 9)
+				compact_ = compact_ * base + parse_word(text.data() + i, 9);
+		} else {
+			digits_.reserve((length - 1) / 9 + 1);
+			for (std::size_t end = text.size(); end > first + leading; end -= 9)
+				digits_.push_back(parse_word(text.data() + end - 9, 9));
+			digits_.push_back(parse_word(text.data() + first, leading));
 		}
 		sign_ = negative ? -1 : 1;
 	}
@@ -101,15 +477,38 @@ public:
 	[[nodiscard]] explicit operator bool() const { return sign_ != 0; }
 	[[nodiscard]] std::string to_string() const {
 		if (!sign_) return "0";
+		if (compact()) {
+			char output[37], *end = output;
+			if (sign_ < 0) *end++ = '-';
+			if (compact_ < base) end = std::to_chars(end, output + 37, Word(compact_)).ptr;
+			else if (compact_ < double_base) {
+				const auto value = std::uint64_t(compact_);
+				end = std::to_chars(end, output + 37, Word(value / base)).ptr;
+				format_word(end, Word(value % base));
+				end += 9;
+			} else {
+				const std::uint64_t higher = compact_ / double_base, lower = compact_ % double_base;
+				if (higher < base) end = std::to_chars(end, output + 37, Word(higher)).ptr;
+				else {
+					end = std::to_chars(end, output + 37, Word(higher / base)).ptr;
+					format_word(end, Word(higher % base));
+					end += 9;
+				}
+				format_word(end, Word(lower / base));
+				format_word(end + 9, Word(lower % base));
+				end += 18;
+			}
+			return std::string(output, end);
+		}
 		char top[10];
 		std::size_t length = std::to_chars(top, top + 10, digits_.back()).ptr - top;
 		std::string result((sign_ < 0) + length + 9 * (digits_.size() - 1), '0');
 		if (sign_ < 0) result[0] = '-';
 		std::copy_n(top, length, result.begin() + (sign_ < 0));
-		std::size_t end = result.size();
+		char *end = result.data() + result.size();
 		for (std::size_t i = 0; i + 1 < digits_.size(); ++i) {
-			Word value = digits_[i];
-			for (int j = 0; j < 9; ++j) result[--end] = char('0' + value % 10), value /= 10;
+			end -= 9;
+			format_word(end, digits_[i]);
 		}
 		return result;
 	}
@@ -123,29 +522,212 @@ public:
 	BigInt &operator-=(const BigInt &other) { return add(other, -1); }
 	BigInt &operator*=(const BigInt &other) { return *this = *this * other; }
 	BigInt &operator/=(const BigInt &other) { return *this = divmod(*this, other).first; }
-	BigInt &operator%=(const BigInt &other) { return *this = divmod(*this, other).second; }
-	BigInt &operator++() { return *this += 1; }
-	BigInt &operator--() { return *this -= 1; }
+	BigInt &operator%=(const BigInt &other) { return *this = *this % other; }
+	BigInt &operator++() { return step(1); }
+	BigInt &operator--() { return step(-1); }
 	BigInt operator++(int) { BigInt old(*this); ++*this; return old; }
 	BigInt operator--(int) { BigInt old(*this); --*this; return old; }
-	[[nodiscard]] friend BigInt operator+(BigInt a, const BigInt &b) { a += b; return a; }
-	[[nodiscard]] friend BigInt operator-(BigInt a, const BigInt &b) { a -= b; return a; }
+	[[nodiscard]] friend BigInt operator+(const BigInt &a, const BigInt &b) { return sum(a, b, 1); }
+	[[nodiscard]] friend BigInt operator-(const BigInt &a, const BigInt &b) { return sum(a, b, -1); }
+	[[nodiscard]] friend BigInt operator+(BigInt &&a, const BigInt &b) { BigInt result(std::move(a)); result += b; return result; }
+	[[nodiscard]] friend BigInt operator-(BigInt &&a, const BigInt &b) { BigInt result(std::move(a)); result -= b; return result; }
 	[[nodiscard]] friend BigInt operator*(const BigInt &a, const BigInt &b) {
 		if (!a || !b) return {};
+		if (a.compact() && b.compact()) {
+			Wide product;
+			if (!__builtin_mul_overflow(a.compact_, b.compact_, &product)) return BigInt(product, a.sign_ * b.sign_);
+			return BigInt(multiply_compact(a.compact_, b.compact_), a.sign_ * b.sign_);
+		}
+		if (a.compact() && !b.compact() && a.compact_ < base) return BigInt(bigint_detail::multiply_word(b.digits_, Word(a.compact_)), a.sign_ * b.sign_);
+		if (b.compact() && !a.compact() && b.compact_ < base) return BigInt(bigint_detail::multiply_word(a.digits_, Word(b.compact_)), a.sign_ * b.sign_);
+		if (a.compact() || b.compact()) {
+			std::array<Word, 5> a_buffer, b_buffer;
+			std::span<const Word> x = a.compact() ? unpack(a.compact_, a_buffer) : std::span<const Word>(a.digits_);
+			std::span<const Word> y = &a == &b ? x : b.compact() ? unpack(b.compact_, b_buffer) : std::span<const Word>(b.digits_);
+			return BigInt(bigint_detail::multiply_schoolbook<std::uint64_t>(x, y), a.sign_ * b.sign_);
+		}
 		return BigInt(bigint_detail::multiply(a.digits_, b.digits_), a.sign_ * b.sign_);
 	}
 	[[nodiscard]] friend BigInt operator/(const BigInt &a, const BigInt &b) { return divmod(a, b).first; }
-	[[nodiscard]] friend BigInt operator%(const BigInt &a, const BigInt &b) { return divmod(a, b).second; }
+	[[nodiscard]] friend BigInt operator%(const BigInt &a, const BigInt &b) {
+		if (!a.compact() && b.compact() && b.compact_ && b.compact_ < base) {
+			return BigInt(bigint_detail::remainder_word(a.digits_, Word(b.compact_)), a.sign_);
+		}
+		return divmod(a, b).second;
+	}
 	[[nodiscard]] friend std::pair<BigInt, BigInt> divmod(const BigInt &a, const BigInt &b) {
 		if (!b) throw std::domain_error("BigInt division by zero");
-		auto [quotient, remainder] = bigint_detail::divide(a.digits_, b.digits_);
+		if (a.compact()) {
+			if (!b.compact()) return {BigInt(), a};
+			if (a.compact_ <= UINT64_MAX) {
+				auto x = std::uint64_t(a.compact_), y = std::uint64_t(b.compact_);
+				if (b.compact_ > UINT64_MAX) return {BigInt(), a};
+				return {BigInt(Wide(x / y), a.sign_ * b.sign_), BigInt(Wide(x % y), a.sign_)};
+			}
+			return {BigInt(a.compact_ / b.compact_, a.sign_ * b.sign_), BigInt(a.compact_ % b.compact_, a.sign_)};
+		}
+		if (b.compact() && b.compact_ < base) {
+			auto quotient = a.digits_;
+			auto remainder = bigint_detail::divide_word(quotient, Word(b.compact_));
+			return {BigInt(std::move(quotient), a.sign_ * b.sign_), BigInt(remainder, a.sign_)};
+		}
+		Magnitude b_buffer;
+		auto [quotient, remainder] = bigint_detail::divide(a.digits_, b.magnitude(b_buffer));
 		return {BigInt(std::move(quotient), a.sign_ * b.sign_), BigInt(std::move(remainder), a.sign_)};
 	}
+	[[nodiscard]] friend BigInt sqrt(const BigInt &a) {
+		if (a.sign_ < 0) throw std::domain_error("BigInt square root of negative number");
+		if (a.compact()) return BigInt(bigint_detail::sqrt_compact(a.compact_), 1);
+		return BigInt(bigint_detail::sqrt_words(a.digits_), 1);
+	}
 	[[nodiscard]] friend BigInt abs(BigInt value) { if (value.sign_ < 0) value.sign_ = 1; return value; }
-	[[nodiscard]] friend bool operator==(const BigInt &a, const BigInt &b) { return a.sign_ == b.sign_ && a.digits_ == b.digits_; }
+	[[nodiscard]] friend BigInt gcd(BigInt a, BigInt b) {
+		if (a.sign_ < 0) a.sign_ = 1;
+		if (b.sign_ < 0) b.sign_ = 1;
+		if (a < b) std::swap(a, b);
+		while (b && !a.compact()) {
+			if (lehmer(a, b)) continue;
+			a %= b;
+			std::swap(a, b);
+		}
+		if (!b) return a;
+		Wide x = a.compact_, y = b.compact_;
+		while (y) { Wide t = x % y; x = y; y = t; }
+		return BigInt(x, 1);
+	}
+	[[nodiscard]] friend BigInt lcm(const BigInt &a, const BigInt &b) {
+		if (!a || !b) return {};
+		return abs((a / gcd(a, b)) * b);
+	}
+	[[nodiscard]] friend BigInt kth_root(const BigInt &a, std::uint64_t k) {
+		if (!k || a.sign_ < 0) throw std::domain_error("BigInt root");
+		if (k == 1 || !a) return a;
+		if (k == 2) return sqrt(a);
+		if (a.compact() && a.compact_ <= UINT64_MAX) return ::kth_root(Limb(a.compact_), k);
+		Magnitude buffer;
+		const auto &v = a.magnitude(buffer);
+		if (k >= 30 * v.size()) return 1;
+		const std::size_t n = v.size() - 1;
+		const long double top = v[n] + static_cast<long double>(v[n - 1]) / base;
+		const auto shift = n / k;
+		const long double fraction = (std::log(top) + (n % k) * std::log(static_cast<long double>(base))) / k;
+		const Wide leading = Wide(std::exp(fraction) * (shift ? base : 1)) + 1;
+		BigInt root(leading, 1);
+		if (shift > 1) {
+			Magnitude scale(shift);
+			scale.back() = 1;
+			root *= BigInt(std::move(scale), 1);
+		}
+		for (bool first = true;; first = false) {
+			auto q = a / power(root, k - 1);
+			if (q >= root) {
+				if (!first || power(root + 1, k) > a) return root;
+				root += (q - root) / k;
+			} else {
+				root -= (root - q + (k - 1)) / k;
+			}
+		}
+	}
+	[[nodiscard]] friend BigInt operator<<(const BigInt &a, std::uint64_t k) {
+		if (!a || !k) return a;
+		if (k >= Limb(60) * (Limb(1) << 24)) throw std::length_error("BigInt shift length");
+		if (k < 30 && !a.compact()) return BigInt(bigint_detail::multiply_word(a.digits_, Word(1) << k), a.sign_);
+		return a * two_power(k);
+	}
+	[[nodiscard]] friend BigInt operator>>(const BigInt &a, std::uint64_t k) {
+		if (!a || !k) return a;
+		if (k >= (a.compact() ? 128 : 30 * a.digits_.size())) return a.sign_ < 0 ? -1 : 0;
+		if (a.compact()) return BigInt(a.sign_ < 0 ? ((a.compact_ - 1) >> k) + 1 : a.compact_ >> k, a.sign_);
+		auto [q, r] = divmod(a, two_power(k));
+		if (r.sign_ < 0) --q;
+		return q;
+	}
+	[[nodiscard]] friend BigInt operator&(const BigInt &a, const BigInt &b) { return bitwise(a, b, std::bit_and<>{}); }
+	[[nodiscard]] friend BigInt operator|(const BigInt &a, const BigInt &b) { return bitwise(a, b, std::bit_or<>{}); }
+	[[nodiscard]] friend BigInt operator^(const BigInt &a, const BigInt &b) { return bitwise(a, b, std::bit_xor<>{}); }
+	BigInt &operator<<=(std::uint64_t k) { return *this = *this << k; }
+	BigInt &operator>>=(std::uint64_t k) { return *this = *this >> k; }
+	BigInt &operator&=(const BigInt &b) { return *this = *this & b; }
+	BigInt &operator|=(const BigInt &b) { return *this = *this | b; }
+	BigInt &operator^=(const BigInt &b) { return *this = *this ^ b; }
+	[[nodiscard]] friend BigInt pow_mod(BigInt a, const BigInt &e, const BigInt &m) {
+		if (m.sign_ <= 0 || e.sign_ < 0) throw std::domain_error("BigInt modular power");
+		if (m == 1) return 0;
+		if (!e) return 1;
+		a %= m;
+		if (a.sign_ < 0) a += m;
+		if (!a || a == 1 || e == 1) return a;
+		auto exponent = e.binary();
+		if (m.compact() && m.compact_ <= UINT64_MAX) {
+			Limb r = 1, p = Limb(m.compact_), x = Limb(a.compact_);
+			for (auto i = exponent.rbegin(); i != exponent.rend(); ++i)
+				for (int j = i == exponent.rbegin() ? std::bit_width(*i) : 64; j--;) {
+					r = Wide(r) * r % p;
+					if (*i >> j & 1) r = Wide(r) * x % p;
+				}
+			return r;
+		}
+		if ((e.compact() && e.compact_ < 8) || (m.digits_.size() >= 96 && (!(m.digits_.front() & 1) || m.digits_.size() >= 192))) {
+			BigInt result = a;
+			for (auto i = exponent.rbegin(); i != exponent.rend(); ++i) {
+				int bits = i == exponent.rbegin() ? std::bit_width(*i) - 1 : 64;
+				while (bits--) {
+					result = result * result % m;
+					if (*i >> bits & 1) result = result * a % m;
+				}
+			}
+			return result;
+		}
+		ModularPower ring(m);
+		auto result = ring.raise(a.binary(), exponent);
+		if (ring.inverse) {
+			Binary unit(result.size());
+			unit[0] = 1;
+			ring.multiply(result, unit);
+		}
+		return from_binary(result);
+	}
+	[[nodiscard]] friend bool is_prime(const BigInt &a, int rounds = 32) {
+		if (rounds <= 0) throw std::invalid_argument("BigInt primality rounds");
+		if (a.sign_ <= 0) return false;
+		if (a.compact() && a.compact_ <= UINT64_MAX)
+			return is_prime_detail::check(Limb(a.compact_), [](const auto &m) { return is_prime_detail::prime(m); });
+		for (auto p : is_prime_detail::small_primes) if (!(a % p)) return false;
+		ModularPower ring(a);
+		const auto minus_one = a - 1;
+		const auto words = minus_one.binary();
+		std::size_t s = 0;
+		while (!words[s / 64]) s += 64;
+		s += std::countr_zero(words[s / 64]);
+		const auto exponent = (minus_one >> s).binary();
+		auto negative = (a - from_binary(ring.one)).binary();
+		negative.resize(ring.one.size());
+		std::random_device random;
+		std::uniform_int_distribution<Limb> sample;
+		const auto mask = UINT64_MAX >> std::countl_zero(words.back());
+		Binary base(words.size());
+		auto upper = (a - 2).binary();
+		upper.resize(words.size());
+		for (int i = 0; i < rounds; ++i) {
+			do {
+				for (auto &x : base) x = sample(random);
+				base.back() &= mask;
+			} while (std::lexicographical_compare(upper.rbegin(), upper.rend(), base.rbegin(), base.rend()) ||
+				(base[0] < 2 && std::all_of(base.begin() + 1, base.end(), [](Limb x) { return !x; })));
+			auto x = ring.raise(base, exponent);
+			if (x == ring.one || x == negative) continue;
+			for (std::size_t j = 1; j < s; ++j) {
+				ring.multiply(x, x);
+				if (x == negative || x == ring.one) break;
+			}
+			if (x != negative) return false;
+		}
+		return true;
+	}
+	[[nodiscard]] friend bool operator==(const BigInt &a, const BigInt &b) { return a.sign_ == b.sign_ && a.compact_ == b.compact_ && a.digits_ == b.digits_; }
 	[[nodiscard]] friend std::strong_ordering operator<=>(const BigInt &a, const BigInt &b) {
 		if (a.sign_ != b.sign_) return a.sign_ <=> b.sign_;
-		return (a.sign_ * bigint_detail::compare(a.digits_, b.digits_)) <=> 0;
+		return (a.sign_ * a.compare_magnitude(b)) <=> 0;
 	}
 	friend std::ostream &operator<<(std::ostream &out, const BigInt &value) { return out << value.to_string(); }
 	friend std::istream &operator>>(std::istream &in, BigInt &value) {

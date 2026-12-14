@@ -53,6 +53,8 @@ int main() {
 | `result.distance[v]` | 始点からの距離。到達不能なら `infinity` | $$O(1)$$ |
 | `result.parent[v]` | 最短路上の直前の頂点。始点は自身、到達不能は `-1` | $$O(1)$$ |
 | `result.parent_edge[v]` | 直前の頂点の隣接リスト内の辺番号。始点・到達不能は `size_t(-1)` | $$O(1)$$ |
+| `result.infinity` | 到達不能を表す `Distance` の最大値 | $$O(1)$$ |
+| `result.source` | 計算に指定した始点の頂点番号（`int`） | $$O(1)$$ |
 | `result.path(t)` / `result.path_edges(t)` | 最短路の頂点列 / 各辺の隣接リスト内の添字。到達不能なら空配列 | $$O(L)$$ |
 | `result.negative_cycle` / `result.negative_cycle_edges` | 負閉路の頂点列 / 各辺の隣接リスト内の添字。負閉路がなければ空配列 | 参照 $$O(1)$$、走査 $$O(L)$$ |
 | `result.source` / `result.infinity` | 指定した始点 / 到達不能を表す値 | $$O(1)$$ |

@@ -39,7 +39,7 @@ int main() {
 | `add_to_range(from,l,r,weight=1)` | `from` から `[l,r)` の各頂点への辺を追加 |
 | `add_from_range(l,r,to,weight=1)` | `[l,r)` の各頂点から `to` への辺を追加 |
 | `add_range_to_range(l1,r1,l2,r2,weight=1)` | `[l1,r1)` の各頂点から `[l2,r2)` の各頂点への辺を追加 |
-| `edges()` | 圧縮後の全辺を `const std::vector<Edge>&` で返す。`Edge` は `int from,to; Cost weight;` を持つ |
+| `edges()` | 圧縮後の全辺を `const std::vector<Edge>&` で返す。`Edge` の `from`・`to` は圧縮後のグラフでの始点・終点（`int`）、`weight` はその辺の重み（`Cost`） |
 | `build()` | 圧縮後のグラフを `DirectedCSR<Cost>` で返す |
 | `adjacency_list()` | 圧縮後のグラフを `std::vector<std::vector<std::pair<int,Cost>>>` で返す。各辺は `(行き先,重み)` |
 | `original_path(path)` | 圧縮後の頂点列から補助頂点を取り除き、元の頂点列を `std::vector<int>` で返す |

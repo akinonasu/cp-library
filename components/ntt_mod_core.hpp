@@ -6,12 +6,33 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 #if defined(__x86_64__) || defined(__i386__)
 #include <immintrin.h>
 #endif
 
 namespace ntt_mod_detail {
+inline constexpr std::size_t naive_limit = 32;
+
+struct ConvolutionShape {
+	std::size_t length, n, block;
+	bool blocked;
+	ConvolutionShape(std::size_t small, std::size_t large) : length(small + large - 1) {
+		blocked = small > naive_limit && large / small >= 8;
+		n = std::bit_ceil(blocked ? 2 * small - 1 : length);
+		block = n - small + 1;
+	}
+};
+
+template <class T>
+constexpr std::uint32_t residue(T value, std::uint32_t mod) {
+	if constexpr (std::numeric_limits<T>::is_signed) {
+		auto r = std::int64_t(value) % mod;
+		return r < 0 ? r + mod : r;
+	} else return value % mod;
+}
+
 #if defined(__x86_64__) || defined(__i386__)
 __attribute__((target("avx2"), always_inline))
 inline __m256i load256(const void *p) { return _mm256_loadu_si256(static_cast<const __m256i *>(p)); }
@@ -23,45 +44,12 @@ inline void store256(void *p, __m256i x) { _mm256_storeu_si256(static_cast<__m25
 template <std::uint32_t mod> struct Vector;
 
 template <std::uint32_t mod>
-std::uint32_t power(std::uint32_t a, std::uint32_t k) {
+constexpr std::uint32_t power(std::uint32_t a, std::uint32_t k) {
 	std::uint32_t result = 1;
 	for (; k; k >>= 1, a = std::uint64_t(a) * a % mod)
 		if (k & 1) result = std::uint64_t(result) * a % mod;
 	return result;
 }
-
-template <std::uint32_t mod>
-void butterfly(std::uint32_t *a, std::size_t n, std::size_t half,
-			   const std::uint32_t *roots, const std::uint32_t *quotients) {
-	for (std::size_t start = 0; start < n; start += 2 * half)
-		for (std::size_t j = 0; j < half; ++j) {
-			std::uint32_t x = a[start + j], v = a[start + j + half];
-			std::uint32_t q = std::uint64_t(v) * quotients[j] >> 32;
-			std::uint32_t y = v * roots[j] - q * mod;
-			if (y >= mod) y -= mod;
-			a[start + j] = x + y < mod ? x + y : x + y - mod;
-			a[start + j + half] = x >= y ? x - y : x + mod - y;
-		}
-}
-
-#if defined(__x86_64__) || defined(__i386__)
-template <std::uint32_t mod>
-[[gnu::target("avx2")]]
-void butterfly_avx2(std::uint32_t *a, std::size_t n, std::size_t half,
-					const std::uint32_t *roots, const std::uint32_t *quotients) {
-	using V = Vector<mod>;
-	for (std::size_t start = 0; start < n; start += 2 * half)
-		for (std::size_t j = 0; j < half; j += 8) {
-			auto x = load256(a + start + j);
-			auto y = load256(a + start + j + half);
-			auto r = load256(roots + j);
-			auto q = load256(quotients + j);
-			y = V::multiply(y, r, q);
-			store256(a + start + j, V::add(x, y));
-			store256(a + start + j + half, V::subtract(x, y));
-		}
-}
-#endif
 
 template <std::uint32_t mod>
 std::uint32_t shoup(std::uint32_t value, std::uint32_t factor, std::uint32_t quotient) {
@@ -70,22 +58,24 @@ std::uint32_t shoup(std::uint32_t value, std::uint32_t factor, std::uint32_t quo
 	return result < mod ? result : result - mod;
 }
 
-template <std::uint32_t mod>
-void forward_stage(std::uint32_t *a, std::size_t n, std::size_t half,
+template <std::uint32_t mod, bool inverse = true>
+void butterfly(std::uint32_t *a, std::size_t n, std::size_t half,
 		const std::uint32_t *roots, const std::uint32_t *quotients) {
 	for (std::size_t start = 0; start < n; start += 2 * half)
 		for (std::size_t j = 0; j < half; ++j) {
 			std::uint32_t x = a[start + j], y = a[start + j + half];
+			if constexpr (inverse) y = shoup<mod>(y, roots[j], quotients[j]);
 			a[start + j] = x + y < mod ? x + y : x + y - mod;
 			std::uint32_t difference = x >= y ? x - y : x + mod - y;
-			a[start + j + half] = shoup<mod>(difference, roots[j], quotients[j]);
+			if constexpr (!inverse) difference = shoup<mod>(difference, roots[j], quotients[j]);
+			a[start + j + half] = difference;
 		}
 }
 
 #if defined(__x86_64__) || defined(__i386__)
-template <std::uint32_t mod>
+template <std::uint32_t mod, bool inverse = true>
 [[gnu::target("avx2")]]
-void forward_stage_avx2(std::uint32_t *a, std::size_t n, std::size_t half,
+void butterfly_avx2(std::uint32_t *a, std::size_t n, std::size_t half,
 		const std::uint32_t *roots, const std::uint32_t *quotients) {
 	using V = Vector<mod>;
 	for (std::size_t start = 0; start < n; start += 2 * half)
@@ -94,8 +84,10 @@ void forward_stage_avx2(std::uint32_t *a, std::size_t n, std::size_t half,
 			auto y = load256(a + start + j + half);
 			auto r = load256(roots + j);
 			auto q = load256(quotients + j);
-			auto difference = V::multiply(V::subtract(x, y), r, q);
+			if constexpr (inverse) y = V::multiply(y, r, q);
 			store256(a + start + j, V::add(x, y));
+			auto difference = V::subtract(x, y);
+			if constexpr (!inverse) difference = V::multiply(difference, r, q);
 			store256(a + start + j + half, difference);
 		}
 }
@@ -243,12 +235,12 @@ void forward(std::vector<std::uint32_t> &a, const Plan<mod, root> &plan, [[maybe
 #if defined(__x86_64__) || defined(__i386__)
 	if (vectorized && a.size() >= 8) {
 		for (; half >= 16; half /= 4) pair_avx2<mod, false>(a.data(), a.size(), half / 2, plan.roots.data(), plan.quotients.data());
-		if (half == 8) forward_stage_avx2<mod>(a.data(), a.size(), half, plan.roots.data() + half, plan.quotients.data() + half);
+		if (half == 8) butterfly_avx2<mod, false>(a.data(), a.size(), half, plan.roots.data() + half, plan.quotients.data() + half);
 		leaf_avx2<mod, false>(a.data(), a.size(), plan.roots.data(), plan.quotients.data());
 		return;
 	}
 #endif
-	for (; half; half /= 2) forward_stage<mod>(a.data(), a.size(), half, plan.roots.data() + half, plan.quotients.data() + half);
+	for (; half; half /= 2) butterfly<mod, false>(a.data(), a.size(), half, plan.roots.data() + half, plan.quotients.data() + half);
 }
 
 template <std::uint32_t mod, std::uint32_t root>

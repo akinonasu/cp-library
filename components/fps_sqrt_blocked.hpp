@@ -14,8 +14,7 @@ namespace detail {
 inline constexpr size_t kSqrtBase = 64;
 
 inline void sqrt_direct(ConstWords f, Word c, Words g, Word inverse = 0) {
-	using blocked_ntt::detail::multiply_mod;
-	if (!inverse) inverse = blocked_ntt::detail::power(multiply_mod(2, c), kP - 2);
+	if (!inverse) inverse = ntt::power(multiply_mod(2, c), kP - 2);
 	g[0] = c;
 	for (size_t i = 1; i < g.size(); ++i) {
 		const size_t half = (i - 1) / 2;
@@ -108,7 +107,7 @@ struct InverseSquareBottom {
 	}
 };
 
-inline bool radix4(size_t nv) { return std::countr_zero(nv) % 2 == 0; }
+inline bool radix4(size_t nv) { return countr_zero(nv) % 2 == 0; }
 
 template <class Bottom>
 void subtrees(const Recursion<Bottom>& recursion, Word* a, size_t nv) {
@@ -175,7 +174,7 @@ inline Factor top_root(const Transform& t) { return Factor(t.roots()[1], t.roots
 
 inline Vec* vectors(Words a) { return reinterpret_cast<Vec*>(a.data()); }
 
-inline Word product_scale(size_t n) { return kInverseScales[1][std::countr_zero(n)]; }
+inline Word product_scale(size_t n) { return kInverseScales[1][countr_zero(n)]; }
 
 inline Vec half_residual(ConstWords f, size_t m, size_t at, Vec s) {
 	const Factor half((kP + 1) / 2);
@@ -232,7 +231,7 @@ inline void sqrt_step(const Transform& t, ConstWords f, size_t m, Word* g,
 }
 
 inline int sqrt_log(size_t n) {
-	return std::max(Transform::kMinLog, int(std::bit_width(std::max<size_t>(n, 2) - 1)) - 1);
+	return max(Transform::kMinLog, int(std::bit_width(max<size_t>(n, 2) - 1)) - 1);
 }
 
 inline size_t sqrt_scratch(size_t n) {
@@ -244,9 +243,9 @@ inline void sqrt_steps(const Transform& t, ConstWords f, Word c, Words a,
 					Words b, Words ht) {
 	using namespace detail;
 	const size_t len = a.size();
-	if (f.empty() || f[0] == 0 || blocked_ntt::detail::multiply_mod(c, c) != f[0] || len < kSqrtBase) std::abort();
-	const Word inv0 = blocked_ntt::detail::power(c, kP - 2);
-	sqrt_direct(f, c, a.first(kSqrtBase), blocked_ntt::detail::multiply_mod(inv0, (kP + 1) / 2));
+	if (f.empty() || f[0] == 0 || multiply_mod(c, c) != f[0] || len < kSqrtBase) std::abort();
+	const Word inv0 = ntt::power(c, kP - 2);
+	sqrt_direct(f, c, a.first(kSqrtBase), multiply_mod(inv0, (kP + 1) / 2));
 	Word* const h = a.data() + len / 2;
 	alignas(32) Word h0[kSqrtBase / 2];
 	inverse_direct(a.first(kSqrtBase / 2), h0, inv0);
@@ -284,7 +283,7 @@ inline void sqrt_last_step(const Transform& t, ConstWords f, ConstWords gt,
 			work.data(), nv);
 	const bool split = rest > half;
 	inverse_top(t, v, nv, split ? Half::kBoth : Half::kLower, scale);
-	half_residual(f, m, 0, work.data(), work.data(), std::min(rest, half));
+	half_residual(f, m, 0, work.data(), work.data(), min(rest, half));
 	const size_t count = split ? rest - half : 0;
 	Word* const upper = hi.data() + (rest - count);
 	half_residual(f, m, half, work.data() + half, upper, count);
@@ -308,7 +307,7 @@ inline void sqrt_last_step(const Transform& t, ConstWords f, ConstWords gt,
 	inverse_columns<Half::kUpper>(t, v, nv, scale, [&](auto radix4, size_t j, size_t q, const Vec*, const Vec* x) {
 		source(radix4, j, q, [&](int k, size_t p) {
 			const size_t at = 8 * p;
-			return canonical(add(x[k], load_first(upper + std::min(at, count), at < count ? count - at : 0)));
+			return canonical(add(x[k], load_first(upper + min(at, count), at < count ? count - at : 0)));
 		});
 	});
 	from_lower_source(t, product_h, work.data(), nv);
@@ -321,7 +320,7 @@ inline void sqrt(const Transform& t, ConstWords f, Word c, Words g,
 				Words scratch) {
 	using namespace detail;
 	const size_t n = g.size();
-	if (f.empty() || f[0] == 0 || blocked_ntt::detail::multiply_mod(c, c) != f[0]) std::abort();
+	if (f.empty() || f[0] == 0 || multiply_mod(c, c) != f[0]) std::abort();
 	if (n <= kSqrtBase) return sqrt_direct(f, c, g);
 	const size_t m = size_t(1) << sqrt_log(n), words = Arena::footprint(m);
 	const Words b = scratch.first(m), ht = scratch.subspan(words, m), work = scratch.subspan(2 * words, m);
@@ -332,15 +331,15 @@ inline void sqrt(const Transform& t, ConstWords f, Word c, Words g,
 
 }
 namespace fps_detail::blocked_poly {
-inline void native_sqrt(const mint *in, size_t input, std::vector<mint> &out, size_t n, mint constant) {
+inline void native_sqrt(const mint *in, size_t input, vector<mint> &out, size_t n, mint constant) {
 	const int lg = sqrt_log(n);
-	const size_t c = std::min(input, n);
+	const size_t c = min(input, n);
 	Arena arena(Transform::words(lg) + Arena::footprint(c) + Arena::footprint(n) + Arena::footprint(sqrt_scratch(n)));
 	const Transform t(arena, lg);
 	auto f = arena.take(c), g = arena.take(n), scratch = arena.take(sqrt_scratch(n));
 	copy_coefficients(in, f);
-	const Word ct = blocked_ntt::detail::multiply_mod(std::min(constant.v, constant.v - mint::mod()),
-		blocked_ntt::detail::power(65536, mint::mod() - 2));
+	const Word ct = multiply_mod(min(constant.v, constant.v - mint::mod()),
+		ntt::power(65536, mint::mod() - 2));
 	sqrt(t, f, ct, g, scratch);
 	append_scaled(g, out, 65536);
 }

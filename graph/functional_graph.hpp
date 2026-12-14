@@ -1,6 +1,7 @@
 #ifndef FUNCTIONAL_GRAPH_HPP
 #define FUNCTIONAL_GRAPH_HPP
 
+#include "../components/level_ancestor.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
@@ -13,6 +14,7 @@
 #include <vector>
 
 class FunctionalGraph {
+	tree_detail::LevelAncestor ancestors_;
 	std::vector<int> head_, in_, order_, cycle_vertices_, cycle_offsets_;
 	void check([[maybe_unused]] int v) const { assert(0 <= v && v < size()); }
 
@@ -76,7 +78,13 @@ class FunctionalGraph {
 			else in_[v] = order_[p] -= subtree_size[v], head_[v] = v;
 			order_[v] = in_[v] + subtree_size[v];
 		}
-		for (int v = 0; v < n; ++v) order_[in_[v]] = v;
+		bool need_ancestors = false;
+		for (int v = 0; v < n; ++v) {
+			order_[in_[v]] = v;
+			if (depth[v] > tree_detail::LevelAncestor::min_jump && depth[head_[v]] > 1) need_ancestors = true;
+		}
+		if (need_ancestors) ancestors_.build(parent, depth, order_);
+		else ancestors_ = {};
 	}
 	int size() const { return static_cast<int>(to.size()); }
 	bool empty() const { return to.empty(); }
@@ -107,7 +115,11 @@ class FunctionalGraph {
 		check(v);
 		if (k < std::uint64_t(depth[v])) {
 			int target = depth[v] - static_cast<int>(k);
-			while (depth[head_[v]] > target) v = to[head_[v]];
+			if (depth[head_[v]] > target) {
+				if (k >= tree_detail::LevelAncestor::min_jump)
+					return ancestors_.ancestor(in_[v], depth[v], static_cast<unsigned>(k));
+				do { v = to[head_[v]]; } while (depth[head_[v]] > target);
+			}
 			return order_[in_[v] - (depth[v] - target)];
 		}
 		k -= depth[v];

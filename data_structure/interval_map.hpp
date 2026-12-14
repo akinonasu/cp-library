@@ -1,6 +1,7 @@
 #ifndef INTERVAL_MAP_HPP
 #define INTERVAL_MAP_HPP
 
+#include "../components/interval_tree.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
@@ -9,7 +10,6 @@
 #include <initializer_list>
 #include <iterator>
 #include <limits>
-#include <map>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -29,23 +29,19 @@ public:
 	using value_equal = Equal;
 	struct interval_type { T left, right; V value; };
 	struct segment_type { T right; V value; };
-	using const_iterator = typename std::map<T, segment_type>::const_iterator;
-	using const_reverse_iterator = typename std::map<T, segment_type>::const_reverse_iterator;
+private:
+	using Tree = interval_detail::Tree<T, segment_type, Size, true>;
+public:
+	using const_iterator = typename Tree::const_iterator;
+	using const_reverse_iterator = typename Tree::const_reverse_iterator;
 
 private:
-	std::map<T, segment_type> ranges;
-	Size total = 0;
+	Tree ranges;
 	[[no_unique_address]] Equal equal;
-	static Size length(const T &l, const T &r) { return static_cast<Size>(r) - static_cast<Size>(l); }
-	auto split(const T &x) {
-		auto it = ranges.lower_bound(x);
-		if (it != ranges.end() && it->first == x) return it;
-		if (it == ranges.begin()) return it;
-		auto previous = std::prev(it);
-		if (previous->second.right <= x) return it;
-		auto next = ranges.emplace_hint(it, x, segment_type{previous->second.right, previous->second.value});
-		previous->second.right = x;
-		return next;
+	const_iterator end_of_overlap(const_iterator first, const T &r) const {
+		if (first == end() || r <= first->first) return first;
+		auto next = std::next(first);
+		return next != end() && next->first < r ? ranges.lower_bound(r) : next;
 	}
 
 public:
@@ -60,26 +56,34 @@ public:
 
 	void assign(T l, T r, const V &value) {
 		assert(l <= r);
-		if (l == r || contains(l, r, value)) return;
-		V stored(value);
-		auto last = split(r), first = split(l);
-		for (auto it = first; it != last; ++it) total -= length(it->first, it->second.right);
-		ranges.erase(first, last);
-		auto it = ranges.emplace_hint(last, l, segment_type{r, std::move(stored)});
-		total += length(l, r);
-		if (it != ranges.begin()) {
-			auto previous = std::prev(it);
-			if (previous->second.right == l && equal(previous->second.value, it->second.value)) {
-				previous->second.right = r;
-				ranges.erase(it);
-				it = previous;
+		if (l == r) return;
+		auto first = lower_bound(l);
+		if (first != end() && first->first <= l && r <= first->second.right && equal(first->second.value, value)) return;
+		auto last = end_of_overlap(first, r);
+		typename Tree::Replacement entries;
+		const V *stored = &value;
+		T left = l, right = r;
+		if (first != end() && first->first < l) {
+			if (equal(first->second.value, value)) { left = first->first; stored = &first->second.value; }
+			else entries[0].emplace(first->first, segment_type{l, first->second.value});
+		} else if (first != begin()) {
+			auto previous = std::prev(first);
+			if (previous->second.right == l && equal(previous->second.value, value)) {
+				first = previous;
+				left = first->first;
+				stored = &first->second.value;
 			}
 		}
-		auto next = std::next(it);
-		if (next != ranges.end() && it->second.right == next->first && equal(it->second.value, next->second.value)) {
-			it->second.right = next->second.right;
-			ranges.erase(next);
+		if (first != last && r < std::prev(last)->second.right) {
+			const auto &tail = std::prev(last)->second;
+			if (equal(*stored, tail.value)) right = tail.right;
+			else entries[2].emplace(r, tail);
+		} else if (last != end() && last->first == r && equal(*stored, last->second.value)) {
+			right = last->second.right;
+			++last;
 		}
+		entries[1].emplace(std::move(left), segment_type{std::move(right), *stored});
+		ranges.replace(first, last, std::move(entries));
 	}
 	void assign(std::vector<interval_type> intervals) {
 		IntervalMap next(equal);
@@ -93,12 +97,15 @@ public:
 	size_type erase(T l, T r) {
 		assert(l <= r);
 		if (l == r) return 0;
-		auto last = split(r), first = split(l);
-		size_type removed = 0;
-		for (auto it = first; it != last; ++it) removed += length(it->first, it->second.right);
-		ranges.erase(first, last);
-		total -= removed;
-		return removed;
+		auto first = lower_bound(l), last = end_of_overlap(first, r);
+		if (first == last) return 0;
+		Size before = size();
+		typename Tree::Replacement entries;
+		if (first->first < l) entries[0].emplace(first->first, segment_type{l, first->second.value});
+		const auto &tail = std::prev(last)->second;
+		if (r < tail.right) entries[2].emplace(r, tail);
+		ranges.replace(first, last, std::move(entries));
+		return before - size();
 	}
 	size_type erase(T x) {
 		if constexpr (std::numeric_limits<T>::is_bounded) if (x == (std::numeric_limits<T>::max)()) return 0;
@@ -123,16 +130,7 @@ public:
 	bool contains(T x) const { return find(x) != end(); }
 	bool contains(T l, T r) const {
 		assert(l <= r);
-		if (l == r) return true;
-		auto it = find(l);
-		if (it == end()) return false;
-		T right = it->second.right;
-		while (right < r) {
-			++it;
-			if (it == end() || right != it->first) return false;
-			right = it->second.right;
-		}
-		return true;
+		return ranges.covers(l, r);
 	}
 	bool contains(T l, T r, const V &value) const {
 		assert(l <= r);
@@ -153,26 +151,25 @@ public:
 			std::invoke(visit, (std::max)(l, it->first), (std::min)(r, it->second.right), it->second.value);
 	}
 	size_type count(T l, T r) const {
-		size_type result = 0;
-		for_each(l, r, [&](const T &a, const T &b, const V &) { result += length(a, b); });
-		return result;
+		assert(l <= r);
+		return ranges.covered_count(l, r);
 	}
-	size_type size() const { return total; }
+	size_type size() const { return ranges.covered_size(); }
 	std::size_t interval_count() const { return ranges.size(); }
 	bool empty() const { return ranges.empty(); }
 	const_iterator begin() const { return ranges.begin(); }
 	const_iterator end() const { return ranges.end(); }
-	const_iterator cbegin() const { return ranges.cbegin(); }
-	const_iterator cend() const { return ranges.cend(); }
+	const_iterator cbegin() const { return begin(); }
+	const_iterator cend() const { return end(); }
 	const_reverse_iterator rbegin() const { return ranges.rbegin(); }
 	const_reverse_iterator rend() const { return ranges.rend(); }
-	const_reverse_iterator crbegin() const { return ranges.crbegin(); }
-	const_reverse_iterator crend() const { return ranges.crend(); }
-	void clear() { ranges.clear(); total = 0; }
+	const_reverse_iterator crbegin() const { return rbegin(); }
+	const_reverse_iterator crend() const { return rend(); }
+	void clear() { ranges.clear(); }
 	void swap(IntervalMap &other) noexcept(std::is_nothrow_swappable_v<Size> && std::is_nothrow_swappable_v<Equal>) {
 		ranges.swap(other.ranges);
 		using std::swap;
-		swap(total, other.total); swap(equal, other.equal);
+		swap(equal, other.equal);
 	}
 	friend void swap(IntervalMap &a, IntervalMap &b) noexcept(noexcept(a.swap(b))) { a.swap(b); }
 };

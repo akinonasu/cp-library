@@ -4,6 +4,7 @@
 #include "../components/fenwick_sum.hpp"
 #include "../components/radix_sort.hpp"
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstdint>
 #include <limits>
@@ -59,13 +60,33 @@ public:
 			p.rank = int(ys.size() - 1);
 		}
 		radix_sort_detail::sort_by_key(ordered, [](const Point &p) -> const X & { return p.x; });
+		std::vector<std::array<int, 2>> ranks;
+		if constexpr (std::is_integral_v<Y> && sizeof(Y) <= 8 && !std::is_same_v<Y, bool>) {
+			if (queries.size() >= 4096 && ys.size() >= 256) {
+				ranks.resize(queries.size());
+				std::vector<std::pair<Y, std::size_t>> bounds;
+				bounds.reserve(2 * queries.size());
+				for (std::size_t i = 0; i < queries.size(); ++i) {
+					const auto &q = queries[i];
+					if (!(q.left < q.right) || !(q.down < q.up)) continue;
+					bounds.emplace_back(q.down, 2 * i);
+					bounds.emplace_back(q.up, 2 * i + 1);
+				}
+				radix_sort_detail::sort_by_key<11>(bounds, [](const auto &bound) { return bound.first; });
+				std::size_t p = 0;
+				for (const auto &[value, id] : bounds) {
+					while (p < ys.size() && ys[p] < value) ++p;
+					ranks[id / 2][id % 2] = static_cast<int>(p);
+				}
+			}
+		}
 		std::vector<Event> events;
 		events.reserve(2 * queries.size());
 		for (int i = 0; i < int(queries.size()); ++i) {
 			const auto &q = queries[i];
 			if (!(q.left < q.right) || !(q.down < q.up)) continue;
-			int down = std::lower_bound(ys.begin(), ys.end(), q.down) - ys.begin();
-			int up = std::lower_bound(ys.begin(), ys.end(), q.up) - ys.begin();
+			int down = ranks.empty() ? int(std::lower_bound(ys.begin(), ys.end(), q.down) - ys.begin()) : ranks[i][0];
+			int up = ranks.empty() ? int(std::lower_bound(ys.begin(), ys.end(), q.up) - ys.begin()) : ranks[i][1];
 			if (down == up) continue;
 			events.push_back({q.left, down, up, i, true});
 			events.push_back({q.right, down, up, i, false});

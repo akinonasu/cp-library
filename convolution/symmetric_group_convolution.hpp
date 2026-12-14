@@ -8,12 +8,14 @@
 
 template <class Mint>
 std::vector<Mint> symmetric_group_convolution(const SymmetricGroupFFT<Mint> &fft, const std::vector<Mint> &a, const std::vector<Mint> &b) {
-	auto x = fft.forward(a), y = fft.forward(b);
+	const bool square = &a == &b;
+	auto x = fft.forward(a), y = square ? std::vector<Mint>{} : fft.forward(b);
 	for (const auto &block : fft.blocks()) {
 		int d = block.dimension, offset = block.offset, length = d * d;
 		std::vector<Mint> left(x.begin() + offset, x.begin() + offset + length);
-		std::vector<Mint> right(y.begin() + offset, y.begin() + offset + length);
-		auto product = matrix_detail::multiply(left, right, d, d, d);
+		std::vector<Mint> right;
+		if (!square) right.assign(y.begin() + offset, y.begin() + offset + length);
+		auto product = matrix_detail::multiply(left, square ? left : right, d, d, d);
 		std::copy(product.begin(), product.end(), x.begin() + offset);
 	}
 	return fft.inverse(x);

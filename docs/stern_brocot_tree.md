@@ -30,7 +30,7 @@ auto [low, high] = Tree::approximate(5, 3, 2); // 1/1, 2/1
 | `value_type` | `pair<Int,Int>`。分子・分母の順 | —（型・定数） |
 | `count_type` | `Int` に対応する符号なし整数型。深さと移動回数に使う | —（型・定数） |
 | `distance_type` | `Int` が 32 bit 以下なら `uint64_t`、それ以外なら `__uint128_t` | —（型・定数） |
-| `Run` / `path_type` | `Run{direction,count}` / `vector<Run>`。方向は `'L'` または `'R'`。`Run` は等値比較可能 | —（型・定数） |
+| `Run` / `path_type` | 同方向への移動／その列 `vector<Run>`。`Run::direction` は `'L'` または `'R'`、`Run::count` はその方向に続けて進む回数。`Run` は等値比較可能 | —（型・定数） |
 | `SternBrocotTree()` | 根 `1/1` を構築 | $$O(1)$$ |
 | `SternBrocotTree(numerator,denominator)` / `SternBrocotTree(value)` | 正の分子・分母から構築。約分されていなくてもよい | $$O(\log M)$$ |
 | `numerator()` / `denominator()` / `value()` | 現在の既約分数の分子・分母・組 | $$O(1)$$ |

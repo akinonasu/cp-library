@@ -18,6 +18,7 @@ auto value = m.reduce(m.mul(a, b));
 | 操作 | 内容・返り値 | 計算量 |
 | --- | --- | --- |
 | `Montgomery64(mod)` | 64 bit の奇数法を指定して構築 | $$O(1)$$ |
+| `mod` / `inverse` / `r2` / `one` | 法／法の $$R$$ に対する逆元／$$R^2\bmod m$$／Montgomery 表現の 1 | $$O(1)$$ |
 | `in(x)` | 通常の整数を Montgomery 表現に変換 | $$O(1)$$ |
 | `reduce(x)` | Montgomery 縮約。`reduce(in(a))` で通常の整数に戻す | $$O(1)$$ |
 | `add(a,b)` / `mul(a,b)` | Montgomery 表現で加算／乗算 | $$O(1)$$ |

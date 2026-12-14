@@ -2,6 +2,8 @@
 #define POINT_SET_WAVELET_MATRIX_HPP
 
 #include "weighted_wavelet_matrix.hpp"
+#include "../components/radix_sort.hpp"
+#include <numeric>
 
 template <class T = std::int64_t, class Sum = std::conditional_t<(sizeof(T) < 8), std::int64_t, __int128_t>>
 class PointSetWaveletMatrix {
@@ -22,27 +24,48 @@ class PointSetWaveletMatrix {
 	explicit PointSetWaveletMatrix(const std::vector<T> &a, const std::vector<std::pair<int, T>> &candidates = {}) { build(a, candidates); }
 	void build(const std::vector<T> &a, const std::vector<std::pair<int, T>> &candidates = {}) {
 		assert(a.size() <= std::size_t(std::numeric_limits<int>::max()));
+		if (candidates.empty()) {
+			keys.clear();
+			keys.reserve(a.size());
+			for (const T &x : a) keys.push_back(x);
+			offsets.resize(a.size() + 1);
+			current.resize(a.size());
+			std::iota(offsets.begin(), offsets.end(), 0U);
+			std::iota(current.begin(), current.end(), 0U);
+			wm.build(keys, std::vector<int>(a.size(), 1));
+			return;
+		}
 		std::vector<std::pair<int, T>> points = candidates;
 		points.reserve(a.size() + candidates.size());
 		for (int i = 0; i < static_cast<int>(a.size()); ++i) points.emplace_back(i, a[i]);
-		std::sort(points.begin(), points.end());
+		if constexpr (supports_sum && !std::is_same_v<T, bool>) {
+			if (points.size() < 4096) std::sort(points.begin(), points.end());
+			else {
+				radix_sort_detail::sort_by_key<11>(points, [](const auto &point) { return point.second; });
+				stable_radix_sort<11>(points, [](const auto &point) { return unsigned(point.first); });
+			}
+		} else std::sort(points.begin(), points.end());
 		if constexpr (std::is_integral_v<T>) points.erase(std::unique(points.begin(), points.end()), points.end());
 		else points.erase(std::unique(points.begin(), points.end(), [](const auto &a, const auto &b) {
 			return a.first == b.first && wavelet_detail::equivalent(a.second, b.second);
 		}), points.end());
 		assert(points.size() <= std::size_t(std::numeric_limits<int>::max()));
 		offsets.assign(a.size() + 1, 0);
+		current.assign(a.size(), -1);
+		std::vector<int> weights(points.size());
 		keys.clear();
 		keys.reserve(points.size());
 		for (const auto &[p, x] : points) {
 			assert(0 <= p && p < static_cast<int>(a.size()));
 			++offsets[p + 1];
+			if constexpr (supports_sum) {
+				if (x == a[p]) weights[current[p] = static_cast<int>(keys.size())] = 1;
+			}
 			keys.push_back(x);
 		}
 		for (int i = 0; i < static_cast<int>(a.size()); ++i) offsets[i + 1] += offsets[i];
-		current.resize(a.size());
-		std::vector<int> weights(points.size());
-		for (int i = 0; i < size(); ++i) weights[current[i] = find(i, a[i])] = 1;
+		if constexpr (!supports_sum)
+			for (int i = 0; i < size(); ++i) weights[current[i] = find(i, a[i])] = 1;
 		wm.build(keys, weights);
 	}
 	int size() const { return static_cast<int>(current.size()); }

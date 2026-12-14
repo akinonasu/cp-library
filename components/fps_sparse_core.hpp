@@ -44,8 +44,7 @@ template <class E> struct SparseBase : SparseTerms {
 				return out;
 			}
 		}
-		int stride = 0;
-		for (auto term : terms) stride = std::gcd(stride, term.first);
+		const int stride = SparseTerms::stride(terms);
 		int count = (n - 1) / stride + 1;
 		for (auto &term : terms) term.first /= stride;
 		if constexpr (kind == Kind::power) {

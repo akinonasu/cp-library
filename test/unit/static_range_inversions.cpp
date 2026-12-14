@@ -63,12 +63,14 @@ int main() {
 		}
 		check(a, queries);
 		check(a, queries, std::greater<>{});
+		if (trial < 80) check(a, queries, [](int a, int b) { return a / 3 < b / 3; });
 	}
 	check_all(std::array<std::int64_t, 6>{std::numeric_limits<std::int64_t>::min(), 0,
 		std::numeric_limits<std::int64_t>::max(), 0, -1, std::numeric_limits<std::int64_t>::min()});
 	check_all(std::array<std::uint64_t, 6>{std::numeric_limits<std::uint64_t>::max(), 0, 1, 0, 1, 2});
 	check_all(std::vector<bool>{true, true, false, true, false});
 	check_all(std::string("banana"));
+	check_all(std::array<std::string, 6>{"pear", "apple", "lime", "pear", "apple", "lime"});
 	check_all(std::deque<int>{3, 1, 2, 1});
 	const int array[]{3, 1, 2, 1};
 	check_all(array);
@@ -87,11 +89,22 @@ int main() {
 	check(keys, queries, [](const Key &a, const Key &b) { return a.value < b.value; });
 	check(keys, queries, [](const Key &a, const Key &b) { return a.value / 2 < b.value / 2; });
 	check(pointers, queries, [](const auto &a, const auto &b) { return *a < *b; });
+	check(std::array{6, 7, 4, 5, 2, 3, 0, 1}, { {0, 8}, {1, 7}, {2, 4}, {4, 7}, {8, 8} },
+		[](int a, int b) { return a / 2 < b / 2; });
 	assert(static_range_inversion_counts(std::vector<int>(1000), {}).empty());
 	std::vector<int> reversed(100000);
 	std::iota(reversed.rbegin(), reversed.rend(), 0);
-	const auto answer = static_range_inversion_counts(reversed, { {0, 100000}, {1, 99999}, {50000, 50000} });
+	const std::vector<std::pair<int, int>> long_queries{ {0, 100000}, {1, 99999}, {50000, 50000} };
+	const auto answer = static_range_inversion_counts(reversed, long_queries);
 	assert(answer[0] == std::int64_t(100000) * 99999 / 2);
 	assert(answer[1] == std::int64_t(99998) * 99997 / 2);
 	assert(answer[2] == 0);
+	int comparisons = 0;
+	auto counted_less = [&](int a, int b) { ++comparisons; return a < b; };
+	assert(static_range_inversion_counts(reversed, long_queries, counted_less) == answer);
+	assert(comparisons == 99999);
+	std::reverse(reversed.begin(), reversed.end());
+	comparisons = 0;
+	assert(static_range_inversion_counts(reversed, long_queries, counted_less) == std::vector<std::int64_t>(3));
+	assert(comparisons == 99999);
 }

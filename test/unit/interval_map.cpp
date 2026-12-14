@@ -190,5 +190,23 @@ int main() {
 	assert(other.interval_count() == 1);
 	moved.assign(0, 1, Value(2)); moved.assign(1, 2, Value(5));
 	assert(moved.interval_count() == 1);
+	IntervalMap<int, int> segmented;
+	constexpr int n = 4096;
+	for (int i = 0; i < n; ++i) segmented.set(i, i & 1);
+	auto first = segmented.begin(), last = std::prev(segmented.end());
+	const int *last_value = &last->second.value;
+	assert(segmented.contains(1, n - 1) && segmented.count(1, n - 1) == n - 2);
+	assert(segmented.erase(n / 2, n / 2 + 1) == 1);
+	assert(!segmented.contains(1, n - 1) && segmented.count(1, n - 1) == n - 3);
+	assert(segmented.contains(1, n / 2) && segmented.contains(n / 2 + 1, n - 1));
+	segmented.assign(1, n - 1, 2);
+	assert(segmented.contains(0, n) && segmented.interval_count() == 3);
+	assert(first == segmented.begin() && &segmented.at(n - 1) == last_value);
+	assert(++last == segmented.end());
+	IntervalMap<std::int64_t, int, std::uint32_t> sparse;
+	constexpr auto gap = std::int64_t(1) << 40;
+	sparse.assign(-gap, -gap + 2, 1);
+	sparse.assign(gap, gap + 3, 1);
+	assert(!sparse.contains(-gap, gap + 3) && sparse.count(-gap, gap + 3) == 5);
 	randomized();
 }

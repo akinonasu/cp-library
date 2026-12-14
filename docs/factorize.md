@@ -18,13 +18,15 @@ auto unsorted = divisors(12, false); // 順序を指定せず列挙
 auto reused = divisors(counts); // 360 の約数。再度の素因数分解は不要
 ```
 
+約数の個数を $$d$$ とします。
+
 | 操作 | 内容・返り値 | 計算量 |
 | --- | --- | --- |
 | `is_prime(n)` | 素数かを判定 | $$O(\log n)$$ |
 | `factorize(n)` | 素因数を重複込み・昇順で返す。`n >= 1` | 期待 $$O(n^{1/4}\log n)$$ |
 | `factorize_count(n)` | `{素因数, 指数}` の昇順列を返す。`n >= 1` | 期待 $$O(n^{1/4}\log n)$$ |
-| `divisors(n, sorted = true)` | 正の約数を `vector<uint64_t>` で返す。`n >= 1` | 素因数分解に加え、昇順は $$O(d\log d)$$、`false` は $$O(d)$$ |
-| `divisors(factors, sorted = true)` | `factorize_count` 形式の分解結果から正の約数を返す | 昇順は $$O(d\log d)$$、`false` は $$O(d)$$ |
+| `divisors(n, sorted = true)` | 正の約数を `vector<uint64_t>` で返す。`n >= 1` | 素因数分解に加え $$O(d)$$ |
+| `divisors(factors, sorted = true)` | `factorize_count` 形式の分解結果から正の約数を返す | $$O(d)$$ |
 
 引数は `uint64_t` です。`factorize(n)` は素因数の昇順列、`factorize_count(n)` は `{素因数, 指数}` の昇順列を返します。素因数分解は $$n \ge 1$$ とします。
 
@@ -38,4 +40,4 @@ auto reused = divisors(counts); // 360 の約数。再度の素因数分解は�
 
 64 bit 整数演算を $$O(1)$$ として、`is_prime(n)` は $$O(\log n)$$ 時間、$$O(1)$$ 空間です。`factorize(n)`・`factorize_count(n)` は Pollard Rho の期待計算量で $$O(n^{1/4} \log n)$$ 時間、$$O(\log n)$$ 空間です。
 
-約数の個数を $$d$$ とすると、`divisors(n)` は期待 $$O(n^{1/4}\log n+d\log d)$$ 時間、`divisors(n,false)` は期待 $$O(n^{1/4}\log n+d)$$ 時間、いずれも返り値を含めて $$O(d+\log n)$$ 空間です。分解結果を渡す版は素因数分解を省き、$$O(d)$$ 空間です。
+`divisors(n, sorted)` は期待 $$O(n^{1/4}\log n+d)$$ 時間、返り値を含めて $$O(d+\log n)$$ 空間です。`divisors(factors, sorted)` は最悪 $$O(d)$$ 時間、返り値を含めて $$O(d)$$ 空間です。

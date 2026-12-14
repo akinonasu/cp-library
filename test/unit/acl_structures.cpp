@@ -125,8 +125,8 @@ void lazy() {
 	std::mt19937 rng(721561);
 	Tree empty;
 	assert(empty.prod(0, 0).value == 0 && empty.all_prod().length == 0);
-	assert(empty.max_right(0, [](Sum) { return true; }) == 0);
-	assert(empty.min_left(0, [](Sum) { return true; }) == 0);
+	assert(empty.max_right<[](Sum x) { return x.value == 0; }>(0) == 0);
+	assert(empty.min_left<[](Sum x) { return x.value == 0; }>(0) == 0);
 	for (int n : {1, 2, 3, 7, 8, 9, 31, 32, 33, 100}) {
 		std::vector<U> a(n);
 		std::vector<Sum> values(n);

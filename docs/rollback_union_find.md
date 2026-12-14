@@ -45,7 +45,7 @@ int main() {
 | `snapshot()` | 現在の履歴の長さを `size_t` で返す | $$O(1)$$ |
 | `undo()` | 直前の `merge` 1回を取り消す。履歴が1つ以上必要 | $$O(1)$$ |
 | `rollback(state=0)` | `snapshot()` で保存した状態へ戻す。省略時は全ての `merge` を取り消す | $$O(k)$$ |
-| `groups()` | 現在の成分を `vector<vector<int>>` で返す | $$O(n\log n)$$ |
+| `groups()` | 現在の成分を `vector<vector<int>>` で返す | $$O(n)$$ |
 
 頂点番号は `[0,n)` です。`merge` は成分の小さい根を大きい根へ付け、経路圧縮はしません。`leader`・`same`・`size`・`groups` は読み取りだけで、履歴を増やしません。代表元の番号に特別な意味はありませんが、巻き戻すと元の代表元も復元します。
 
@@ -61,4 +61,4 @@ int main() {
 
 利用例：[Persistent Unionfind の検証コード](../test/rollback_union_find.test.cpp)。クエリを先読みしてバージョンの木を作り、併合して下の状態を調べ、戻るときに `undo` します。このドライバーも再帰を使いません。Rollback Union Find 単体の利用では、クエリの先読みは不要です。
 
-構築は $$O(n)$$ 時間、使用中のデータは $$O(n+H)$$ 空間です。`leader`・`same`・`size`・`merge` は $$O(\log n)$$ 時間で、`merge` の履歴確保だけは償却です。`undo` は $$O(1)$$、`rollback` は $$O(k)$$ 時間、`snapshot` は $$O(1)$$ 時間・追加空間です。`groups` は $$O(n\log n)$$ 時間・$$O(n)$$ 追加空間です。空の状態の構築や何もしない巻き戻しにも定数時間かかります。
+構築は $$O(n)$$ 時間、使用中のデータは $$O(n+H)$$ 空間です。`leader`・`same`・`size`・`merge` は $$O(\log n)$$ 時間で、`merge` の履歴確保だけは償却です。`undo` は $$O(1)$$、`rollback` は $$O(k)$$ 時間、`snapshot` は $$O(1)$$ 時間・追加空間です。`groups` は $$O(n)$$ 時間・$$O(n)$$ 追加空間です。空の状態の構築や何もしない巻き戻しにも定数時間かかります。

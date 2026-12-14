@@ -9,6 +9,9 @@ using namespace std;
 
 int main() {
 	constexpr int64_t mod = 998244353;
+	const mint two = 2;
+	assert(two.pow(-1).val() == (mod + 1) / 2);
+	assert(two.pow(std::numeric_limits<long long>::min()) * two.pow(std::numeric_limits<long long>::max()) * two == mint(1));
 	auto normalize = [](int64_t x) { x %= mod; return x < 0 ? x + mod : x; };
 	for (int64_t x : {int64_t(0), int64_t(-1), mod, std::numeric_limits<int64_t>::min(), std::numeric_limits<int64_t>::max()})
 		assert(mint(x).val() == normalize(x));
@@ -21,5 +24,6 @@ int main() {
 		if (b) assert((mint(a) / mint(b) * mint(b)) == mint(a));
 		assert(mint(a).pow(0) == mint(1));
 		assert(mint(a).pow(3) == mint(a) * mint(a) * mint(a));
+		if (a) assert(mint(a).pow(-3) * mint(a).pow(3) == mint(1));
 	}
 }

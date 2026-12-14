@@ -24,7 +24,7 @@ auto inverse = polynomial_inv_mod(fps{1, 1}, fps{1, 0, 1});
 | `polynomial_extended_gcd(a,b)` | `a*x+b*y=gcd` を満たす `PolynomialExtendedGCD<T>{gcd,x,y}` | $$O(n\log^2 n)$$ |
 | `polynomial_inv_mod(a,modulus)` | `a*h ≡ 1 mod modulus` を満たす `optional<FormalPowerSeries<T>>`。逆元がなければ `nullopt` | $$O(n\log^2 n)$$ |
 
-`PolynomialExtendedGCD<T>` の `gcd`・`x`・`y` は `FormalPowerSeries<T>` で、構造化束縛が可能です。結果の保持には $$O(n)$$ 空間を使います。
+`PolynomialExtendedGCD<T>` の `gcd` は最大公約多項式、`x`・`y` はそれぞれ入力 `a`・`b` に掛ける多項式です。全て `FormalPowerSeries<T>` で、構造化束縛が可能です。結果の保持には $$O(n)$$ 空間を使います。
 
 入力は変更しません。入力・出力とも不要な末尾の 0 を除き、零多項式は空配列とします。`gcd(0,0)` は零多項式、拡張 GCD は三つの空配列を返します。片方だけが 0 なら、もう片方の全係数を最高次係数で割り、最高次係数を 1 にそろえます。
 

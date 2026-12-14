@@ -12,7 +12,7 @@ _Pragma("GCC target(\"avx2\")")
 namespace fps_detail::blocked_poly {
 
 inline size_t quotient_size(size_t n, size_t m) { return n >= m ? n - m + 1 : 0; }
-inline size_t remainder_size(size_t n, size_t m) { return std::min(n, m - 1); }
+inline size_t remainder_size(size_t n, size_t m) { return min(n, m - 1); }
 
 namespace division_detail {
 using namespace detail;
@@ -23,15 +23,15 @@ inline constexpr size_t kLongDivision = size_t(1) << 12;
 
 inline constexpr size_t kDirectRemainder = 64;
 
-inline constexpr std::array<double, 26> kTransformNs = {0,    0,    0,    0,    0,    0,    0.45, 0.48, 0.51,
+inline constexpr array<double, 26> kTransformNs = {0,    0,    0,    0,    0,    0,    0.45, 0.48, 0.51,
 														0.55, 0.6,  0.65, 0.7,  0.76, 0.81, 0.88, 0.95, 1.02,
 														1.09, 1.17, 1.23, 1.3,  1.37, 1.44, 1.51, 1.58};
 inline constexpr double kLeafProductNs = 0.92, kDirectTermNs = 0.04, kFoldNs = 0.25;
 
-inline size_t transform_length(size_t n) { return std::max<size_t>(64, std::bit_ceil(n)); }
+inline size_t transform_length(size_t n) { return max<size_t>(64, std::bit_ceil(n)); }
 
 inline double transform_ns(size_t len) {
-	const auto lg = std::countr_zero(len);
+	const auto lg = countr_zero(len);
 	return size_t(lg) < kTransformNs.size() ? kTransformNs[lg] * double(len) : std::numeric_limits<double>::infinity();
 }
 inline double cyclic_ns(size_t len) { return 2 * transform_ns(len) + kLeafProductNs * double(len); }
@@ -60,13 +60,13 @@ struct QuotientPlan {
 			return;
 		}
 		const size_t reach = d / s + 1;
-		windows = std::min(reach, blocks - 1);
+		windows = min(reach, blocks - 1);
 		if (windows > kDivisionTerms) {
 			ns = std::numeric_limits<double>::infinity();
 			return;
 		}
 		double terms = 0;
-		for (size_t j = 1; j < blocks; ++j) terms += double(std::min(j, reach));
+		for (size_t j = 1; j < blocks; ++j) terms += double(min(j, reach));
 		ns += double(windows + 2 * (blocks - 1)) * transform_ns(len) + terms * kLeafProductNs * double(len);
 	}
 
@@ -76,7 +76,7 @@ struct QuotientPlan {
 		size_t later = Arena::footprint(blocks * s + s);
 		if (use_tail) later += 2 * Arena::footprint(tail);
 		if (windows) later += (2 * windows + 1) * Arena::footprint(2 * s);
-		return std::max(inverse_scratch(precision(blocks * s - pad)), later);
+		return max(inverse_scratch(precision(blocks * s - pad)), later);
 	}
 };
 
@@ -143,11 +143,11 @@ struct DivisionPlan {
 
 	bool tails() const { return quotient.tails && (quotient.blocks > 1 || remainder.method == Remainder::kTail); }
 
-	void set_log() { lg = std::countr_zero(std::max({2 * quotient.s, tails() ? quotient.tail : 0, remainder.length})); }
+	void set_log() { lg = countr_zero(max({2 * quotient.s, tails() ? quotient.tail : 0, remainder.length})); }
 
 	size_t divisor() const {
 		const QuotientPlan& p = quotient;
-		return tails() ? m : std::min(m, std::max(p.precision(k), (p.windows + 1) * p.s));
+		return tails() ? m : min(m, max(p.precision(k), (p.windows + 1) * p.s));
 	}
 
 	size_t quotient_words() const {
@@ -155,7 +155,7 @@ struct DivisionPlan {
 		return Arena::footprint(divisor()) + Arena::footprint(2 * p.s) + p.scratch(tails());
 	}
 
-	size_t scratch() const { return std::max(quotient_words(), remainder.buffers() * Arena::footprint(remainder.length)); }
+	size_t scratch() const { return max(quotient_words(), remainder.buffers() * Arena::footprint(remainder.length)); }
 
 	size_t words() const {
 		return long_division ? Arena::footprint(n) : Transform::words(lg) + Arena::footprint(scratch());
@@ -194,37 +194,8 @@ inline Vec load_any(const mint* p) {
 inline void store_any(Word* p, Vec x) { store_unaligned(p, x); }
 inline Vec reversed(Vec x) { return _mm256_permutevar8x32_epi32(x, _mm256_setr_epi32(7, 6, 5, 4, 3, 2, 1, 0)); }
 
-inline void append_words(std::vector<mint>& out, const Word* values, size_t n, Word factor = 1) {
-	const Factor scale(factor);
-	size_t i = 0;
-	for (; i + 8 <= n; i += 8) {
-		Vec word = load_any(values + i);
-		if (factor != 1) word = times(word, scale);
-		mint block[8];
-		static_assert(sizeof(block) == sizeof(word) && std::is_trivially_copyable_v<mint>);
-		std::memcpy(static_cast<void*>(block), &word, sizeof(block));
-		out.insert(out.end(), block, block + 8);
-	}
-	for (; i < n; ++i) out.emplace_back(mint::word(factor == 1 ? values[i] : blocked_ntt::detail::multiply_mod(values[i], factor)));
-}
-
-inline void append_division_words(std::vector<mint>& out, const Word* values, size_t n, Word factor = 1) {
-	static_assert(sizeof(mint) == sizeof(Word) && std::is_trivially_copyable_v<mint>);
-	const Factor scale(factor);
-	std::array<mint, 64> batch;
-	size_t i = 0;
-	for (; i + 64 <= n; i += 64) {
-		if (factor == 1) std::memcpy(static_cast<void*>(batch.data()), values + i, sizeof(batch));
-		else {
-#pragma GCC unroll 8
-			for (size_t j = 0; j < 64; j += 8) {
-				const Vec word = times(load_any(values + i + j), scale);
-				std::memcpy(static_cast<void*>(batch.data() + j), &word, sizeof(word));
-			}
-		}
-		out.insert(out.end(), batch.begin(), batch.end());
-	}
-	if (i < n) append_words(out, values + i, n - i, factor);
+inline void append_words(vector<mint>& out, const Word* values, size_t n, Word factor = 1) {
+	append_scaled<false>({values, n}, out, factor);
 }
 
 template<class T>
@@ -235,7 +206,7 @@ inline void subtract(const T* a, const Word* b, Word* out, size_t count) {
 }
 
 template<class T>
-inline void reverse_difference(std::span<T> a, std::ptrdiff_t top, Word* out, size_t count,
+inline void reverse_difference(span<T> a, std::ptrdiff_t top, Word* out, size_t count,
 							   const Word* sub = nullptr) {
 	const std::ptrdiff_t size = std::ptrdiff_t(a.size());
 	const auto value = [&](size_t i) {
@@ -243,7 +214,7 @@ inline void reverse_difference(std::span<T> a, std::ptrdiff_t top, Word* out, si
 		const Word x = p >= 0 && p < size ? mint_scalar(a[size_t(p)]) : 0;
 		return sub ? (x + kP - sub[i]) % kP : x;
 	};
-	size_t i = top >= size ? std::min(count, size_t(top - size + 1)) : 0;
+	size_t i = top >= size ? min(count, size_t(top - size + 1)) : 0;
 	if (sub) {
 		for (size_t j = 0; j < i; ++j) out[j] = value(j);
 	} else {
@@ -257,11 +228,11 @@ inline void reverse_difference(std::span<T> a, std::ptrdiff_t top, Word* out, si
 }
 
 template<class T>
-inline void fold(std::span<T> a, Words out) {
+inline void fold(span<T> a, Words out) {
 	const size_t len = out.size();
 	std::fill(out.begin(), out.end(), 0);
 	for (size_t from = 0; from < a.size(); from += len) {
-		const size_t count = std::min(len, a.size() - from), full = count / 8 * 8;
+		const size_t count = min(len, a.size() - from), full = count / 8 * 8;
 		const T* x = a.data() + from;
 		for (size_t j = 0; j < full; j += 8) {
 			store(out.data() + j, reduce(add(load(out.data() + j), load_any(x + j)), kP));
@@ -271,13 +242,12 @@ inline void fold(std::span<T> a, Words out) {
 }
 
 template<class T>
-inline void long_division(std::span<const T> f, ConstWords g, Words q,
+inline void long_division(span<const T> f, ConstWords g, Words q,
 						  Words r, Words rest) {
-	using blocked_ntt::detail::multiply_mod;
 	const size_t d = g.size() - 1;
 	if constexpr (std::is_same_v<T, Word>) std::copy(f.begin(), f.end(), rest.begin());
 	else for (size_t i = 0; i < f.size(); ++i) rest[i] = mint_scalar(f[i]);
-	const Word lead = blocked_ntt::detail::power(g[d], kP - 2);
+	const Word lead = ntt::power(g[d], kP - 2);
 	for (size_t i = q.size(); i-- > 0;) {
 		const Word c = multiply_mod(rest[i + d], lead);
 		q[i] = c;
@@ -287,23 +257,23 @@ inline void long_division(std::span<const T> f, ConstWords g, Words q,
 }
 
 template<class T>
-inline void remainder_direct(std::span<const T> f, ConstWords g,
+inline void remainder_direct(span<const T> f, ConstWords g,
 							 ConstWords q, Words r) {
 	const size_t d = r.size(), k = q.size();
 	Vec factor[kDirectRemainder];
 	for (size_t i = 0; i < k; ++i) factor[i] = _mm256_set1_epi64x(std::int64_t((std::uint64_t(q[i]) << 32) % kP));
 	const auto scalar = [&](size_t j) {
 		std::uint64_t sum = 0;
-		for (size_t i = 0; i <= std::min(j, k - 1); ++i) sum = (sum + std::uint64_t(q[i]) * g[j - i]) % kP;
+		for (size_t i = 0; i <= min(j, k - 1); ++i) sum = (sum + std::uint64_t(q[i]) * g[j - i]) % kP;
 		r[j] = Word((mint_scalar(f[j]) + kP - sum) % kP);
 	};
 	size_t j = 0;
-	for (; j < std::min(d, k); ++j) scalar(j);
+	for (; j < min(d, k); ++j) scalar(j);
 	for (; j + 8 <= d; j += 8) {
 		Vec total = load_any(f.data() + j);
 		for (size_t i = 0; i < k; i += 4) {
 			Vec even = _mm256_setzero_si256(), odd = _mm256_setzero_si256();
-			for (size_t t = i; t < std::min(k, i + 4); ++t) {
+			for (size_t t = i; t < min(k, i + 4); ++t) {
 				const Vec x = load_any(g.data() + (j - t));
 				even = _mm256_add_epi64(even, _mm256_mul_epu32(x, factor[t]));
 				odd = _mm256_add_epi64(odd, _mm256_mul_epu32(_mm256_srli_epi64(x, 32), factor[t]));
@@ -316,7 +286,7 @@ inline void remainder_direct(std::span<const T> f, ConstWords g,
 }
 
 template<class T>
-inline void remainder_wrap(const Transform& t, std::span<const T> f, ConstWords g,
+inline void remainder_wrap(const Transform& t, span<const T> f, ConstWords g,
 						   ConstWords q, Words r, Words a,
 						   Words b) {
 	const size_t len = a.size();
@@ -338,7 +308,7 @@ inline void remainder_wrap(const Transform& t, std::span<const T> f, ConstWords 
 }
 
 template<class T>
-inline void remainder_split(const Transform& t, std::span<const T> f, ConstWords g,
+inline void remainder_split(const Transform& t, span<const T> f, ConstWords g,
 							ConstWords q, Words r, Words a,
 							Words b, Words c) {
 	const size_t len = a.size(), k = q.size(), e = r.size() - len;
@@ -353,14 +323,14 @@ inline void remainder_split(const Transform& t, std::span<const T> f, ConstWords
 }
 
 template <size_t K>
-void residual_sum(const Transform& t, std::span<const Transform::Pair> pairs, Words out) {
+void residual_sum(const Transform& t, span<const Transform::Pair> pairs, Words out) {
 	InverseProductSumBottom<K> bottom{};
 	for (size_t i = 0; i < K; ++i)
 		bottom.terms[i] = {{t.roots(), t.inverse_roots(), pairs[i].b.data()}, pairs[i].a.data()};
 	t.inverse_with(bottom, out, Half::kUpper);
 }
 
-inline void residual_sum(const Transform& t, std::span<const Transform::Pair> pairs, Words out) {
+inline void residual_sum(const Transform& t, span<const Transform::Pair> pairs, Words out) {
 	switch (pairs.size()) {
 		case 1:
 		case 2:
@@ -382,7 +352,7 @@ inline void subtract_reversed(const T* a, const Word* b, Word* out, size_t count
 }
 
 template<class T>
-inline void divide_blocks(const Transform& t, const DivisionPlan& plan, std::span<const T> f,
+inline void divide_blocks(const Transform& t, const DivisionPlan& plan, span<const T> f,
 						  ConstWords g, Words q, Words r,
 						  Words scratch) {
 	const QuotientPlan& p = plan.quotient;
@@ -392,12 +362,12 @@ inline void divide_blocks(const Transform& t, const DivisionPlan& plan, std::spa
 	const Words G = bump.take(plan.divisor()), ht = bump.take(len);
 	std::reverse_copy(g.end() - std::ptrdiff_t(G.size()), g.end(), G.begin());
 	const size_t precision = p.precision(k);
-	inverse(t, G.first(std::min(G.size(), precision)), ht.first(precision), bump.rest());
+	inverse(t, G.first(min(G.size(), precision)), ht.first(precision), bump.rest());
 	t.forward(ht.first(precision), 0, ht);
 
 	const Words qs = bump.take(p.blocks * s + s);
 	Words gt, mp, work;
-	std::array<Words, kDivisionTerms> windows{}, ring{};
+	array<Words, kDivisionTerms> windows{}, ring{};
 	if (plan.tails()) {
 		gt = bump.take(p.tail), mp = bump.take(p.tail);
 		t.forward(G, 0, gt);
@@ -406,7 +376,7 @@ inline void divide_blocks(const Transform& t, const DivisionPlan& plan, std::spa
 		work = bump.take(len);
 		for (size_t i = 0; i < p.windows; ++i) {
 			windows[i] = bump.take(len), ring[i] = bump.take(len);
-			t.forward(G.subspan(i * s, std::min(len, G.size() - i * s)), 0, windows[i]);
+			t.forward(G.subspan(i * s, min(len, G.size() - i * s)), 0, windows[i]);
 		}
 	}
 
@@ -423,10 +393,10 @@ inline void divide_blocks(const Transform& t, const DivisionPlan& plan, std::spa
 			reverse_difference(f, from, block, d, tail_product(j));
 			reverse_difference(f, from - std::ptrdiff_t(d), block + d, s - d);
 		} else {
-			const size_t terms = std::min(j, d / s + 1);
-			std::array<Transform::Pair, kDivisionTerms> pairs;
+			const size_t terms = min(j, d / s + 1);
+			array<Transform::Pair, kDivisionTerms> pairs;
 			for (size_t i = 0; i < terms; ++i) pairs[i] = {windows[i], ring[(j - 1 - i) % p.windows]};
-			residual_sum(t, std::span<const Transform::Pair>(pairs.data(), terms), work);
+			residual_sum(t, span<const Transform::Pair>(pairs.data(), terms), work);
 			reverse_difference(f, from, block, s, work.data() + s);
 		}
 		t.cyclic_product(qs.subspan(j * s, s), 0, qs.subspan(j * s, len), ht, Half::kLower);
@@ -440,7 +410,7 @@ inline void divide_blocks(const Transform& t, const DivisionPlan& plan, std::spa
 }
 
 template<class T>
-inline void divide(Arena& arena, const DivisionPlan& plan, std::span<const T> f, ConstWords g,
+inline void divide(Arena& arena, const DivisionPlan& plan, span<const T> f, ConstWords g,
 				   Words q, Words r) {
 	if (plan.long_division) return long_division(f, g, q, r, arena.take(f.size()));
 	const Transform t(arena, plan.lg);
@@ -474,23 +444,23 @@ inline void divide(Arena& arena, ConstWords f, ConstWords g,
 
 namespace fps_detail::blocked_poly {
 inline void native_divide(const mint* a, size_t n, const mint* b, size_t m,
-						  std::vector<mint>& quotient, std::vector<mint>& remainder) {
+						  vector<mint>& quotient, vector<mint>& remainder) {
 	const division_detail::DivisionPlan plan(n, m);
 	const size_t k = quotient_size(n, m), d = remainder_size(n, m);
 	Arena arena(plan.words() + Arena::footprint(m) + Arena::footprint(k) + Arena::footprint(d));
-	const std::span<const mint> f(a, n);
+	const span<const mint> f(a, n);
 	auto g = arena.take(m), q = arena.take(k), r = arena.take(d);
 	copy_coefficients(b, g);
 	division_detail::divide(arena, plan, f, g, q, r);
 	prepare_fps_output(quotient, k), prepare_fps_output(remainder, d);
-	division_detail::append_division_words(quotient, q.data(), q.size(), blocked_ntt::detail::kR);
-	division_detail::append_division_words(remainder, r.data(), r.size());
+	division_detail::append_words(quotient, q.data(), q.size(), ntt::kR);
+	division_detail::append_words(remainder, r.data(), r.size());
 }
 
 inline void native_div_series(const mint* a, size_t input, const mint* b, size_t divisor,
-							  std::vector<mint>& out, size_t n) {
+							  vector<mint>& out, size_t n) {
 	using namespace division_detail;
-	const size_t count = std::min(divisor, n), degree = count - 1;
+	const size_t count = min(divisor, n), degree = count - 1;
 	QuotientPlan plan;
 	for (size_t s = 32;; s *= 2) {
 		QuotientPlan candidate(n, degree, s);
@@ -499,8 +469,8 @@ inline void native_div_series(const mint* a, size_t input, const mint* b, size_t
 	}
 	const size_t s = plan.s, len = 2 * s;
 	const bool tails = plan.tails && plan.blocks > 1;
-	const size_t precision = plan.precision(n), numerator = std::min(input, n);
-	const int lg = std::countr_zero(std::max(len, tails ? plan.tail : 0));
+	const size_t precision = plan.precision(n), numerator = min(input, n);
+	const int lg = countr_zero(max(len, tails ? plan.tail : 0));
 	const size_t workspace = plan.scratch(tails);
 	Arena arena(Transform::words(lg) + Arena::footprint(numerator) + Arena::footprint(count) +
 		Arena::footprint(len) + Arena::footprint(workspace));
@@ -509,12 +479,12 @@ inline void native_div_series(const mint* a, size_t input, const mint* b, size_t
 	copy_coefficients(a, f);
 	copy_coefficients(b, g);
 	auto scratch = arena.take(workspace);
-	inverse(t, g.first(std::min(count, precision)), ht.first(precision), scratch);
+	inverse(t, g.first(min(count, precision)), ht.first(precision), scratch);
 	t.forward(ht.first(precision), 0, ht);
 	Bump bump(scratch);
 	auto qs = bump.take(plan.blocks * s + s);
 	Words gt, mp, work;
-	std::array<Words, kDivisionTerms> windows{}, ring{};
+	array<Words, kDivisionTerms> windows{}, ring{};
 	if (tails) {
 		gt = bump.take(plan.tail), mp = bump.take(plan.tail);
 		t.forward(g, 0, gt);
@@ -523,28 +493,28 @@ inline void native_div_series(const mint* a, size_t input, const mint* b, size_t
 		work = bump.take(len);
 		for (size_t i = 0; i < plan.windows; ++i) {
 			windows[i] = bump.take(len), ring[i] = bump.take(len);
-			t.forward(g.subspan(i * s, std::min(len, count - i * s)), 0, windows[i]);
+			t.forward(g.subspan(i * s, min(len, count - i * s)), 0, windows[i]);
 		}
 	}
 	prepare_fps_output(out, n);
 	for (size_t j = 0; j < plan.blocks; ++j) {
 		auto block = qs.subspan(j * s, len);
-		const size_t from = j * s, available = from < numerator ? std::min(s, numerator - from) : 0;
+		const size_t from = j * s, available = from < numerator ? min(s, numerator - from) : 0;
 		if (available) std::copy_n(f.data() + from, available, block.data());
 		std::fill(block.begin() + available, block.begin() + s, 0u);
 		if (j && tails) {
 			t.cyclic_product(qs.subspan(j * s - degree, degree), plan.tail - 2 * degree, mp, gt, Half::kUpper);
 			subtract(block.data(), mp.data() + plan.tail - degree, block.data(), degree);
 		} else if (j) {
-			const size_t terms = std::min(j, degree / s + 1);
-			std::array<Transform::Pair, kDivisionTerms> pairs;
+			const size_t terms = min(j, degree / s + 1);
+			array<Transform::Pair, kDivisionTerms> pairs;
 			for (size_t i = 0; i < terms; ++i) pairs[i] = {windows[i], ring[(j - 1 - i) % plan.windows]};
-			residual_sum(t, std::span<const Transform::Pair>(pairs.data(), terms), work);
+			residual_sum(t, span<const Transform::Pair>(pairs.data(), terms), work);
 			subtract(block.data(), work.data() + s, block.data(), s);
 		}
 		t.cyclic_product(block.first(s), 0, block, ht, Half::kLower);
 		if (plan.windows && j + 1 < plan.blocks) t.forward(block.first(s), 0, ring[j % plan.windows]);
-		append_division_words(out, block.data(), std::min(s, n - from), blocked_ntt::detail::kR);
+		append_words(out, block.data(), min(s, n - from), ntt::kR);
 	}
 }
 }

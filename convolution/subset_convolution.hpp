@@ -16,6 +16,13 @@ template <class T>
 std::vector<T> subset_convolution(const std::vector<T> &a, const std::vector<T> &b) {
 	if (a.empty() || b.empty()) return {};
 	std::size_t n = std::bit_ceil(std::max(a.size(), b.size()));
+	if (n <= 128) {
+		std::vector<T> result(n, T(0));
+		for (std::size_t i = 0; i < a.size(); ++i)
+			for (std::size_t j = 0; j < b.size(); j = (j + i + 1) & ~i)
+				result[i | j] += a[i] * b[j];
+		return result;
+	}
 #if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
 	if constexpr (subset_convolution_detail::SmallModint<T>::value)
 		if (n >= 256 && n <= (std::size_t(1) << 20) && subset_convolution_detail::avx2()) {

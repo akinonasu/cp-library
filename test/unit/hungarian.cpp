@@ -1,15 +1,17 @@
 #include "graph/hungarian.hpp"
+#include "graph/jonker_volgenant.hpp"
 #include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <numeric>
 #include <random>
 #include <vector>
 
-template <class Cost, class T>
-void check(const Hungarian<Cost> &res, const std::vector<std::vector<T>> &a, int m, Cost expected) {
+template <class Result, class Cost, class T>
+void check(const Result &res, const std::vector<std::vector<T>> &a, int m, Cost expected) {
 	int n = int(a.size());
 	assert(res.cost == expected);
 	assert(int(res.row_to_col.size()) == n && int(res.col_to_row.size()) == m);
@@ -61,7 +63,47 @@ void test(const std::vector<std::vector<T>> &a, int m) {
 	}
 }
 
+void test_jonker_volgenant() {
+	std::vector<std::vector<unsigned int>> a;
+	check(JonkerVolgenant(a), a, 0, __int128_t(0));
+	check(JonkerVolgenant(0, static_cast<const int *>(nullptr)), a, 0, __int128_t(0));
+	for (int n = 1; n <= 4; ++n) {
+		a.assign(n, std::vector<unsigned int>(n));
+		for (unsigned mask = 0; mask < (1U << (n * n)); ++mask) {
+			for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) a[i][j] = (mask >> (i * n + j)) & 1;
+			check(JonkerVolgenant(a), a, n, brute<__int128_t>(a, n, false));
+		}
+	}
+	std::mt19937 rng(20261208);
+	for (int n = 2; n <= 8; ++n) {
+		a.assign(n, std::vector<unsigned int>(n));
+		std::vector<unsigned int> flat(n * (n + 3));
+		for (int trial = 0; trial < 200; ++trial) {
+			for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j)
+				flat[i * (n + 3) + j] = a[i][j] = trial % 3 ? rng() : rng() % 5;
+			long long expected = brute<long long>(a, n, false);
+			check(JonkerVolgenant<long long>(n, flat.data(), n + 3), a, n, expected);
+		}
+	}
+	const auto max = std::numeric_limits<std::uint64_t>::max();
+	std::vector<std::vector<std::uint64_t>> wide{ {max, max - 3, max - 11}, {max - 4, max - 13, max}, {max - 2, max - 6, max - 3} };
+	check(JonkerVolgenant(wide), wide, 3, brute<__int128_t>(wide, 3, false));
+	const auto limit = std::uint64_t(std::numeric_limits<std::int64_t>::max() / 5);
+	for (auto high : {limit, limit + 1}) {
+		std::vector<std::vector<std::uint64_t>> mixed(6, std::vector<std::uint64_t>(6));
+		for (int trial = 0; trial < 120; ++trial) {
+			for (auto &row : mixed) for (auto &w : row) w = rng() % 2 ? high - rng() : rng();
+			mixed[0][0] = high;
+			check(JonkerVolgenant(mixed), mixed, 6, brute<__int128_t>(mixed, 6, false));
+		}
+	}
+	std::array<std::array<int, 3>, 3> fixed{{{{4, 1, 3}}, {{2, 0, 5}}, {{3, 2, 2}}}};
+	JonkerVolgenant result(fixed);
+	assert(result.cost == 5 && (result.row_to_col == std::vector<int>{1, 0, 2}));
+}
+
 int main() {
+	test_jonker_volgenant();
 	std::mt19937 rng(612991);
 	for (int m = 0; m <= 8; ++m) for (int n = 0; n <= m; ++n)
 		for (int trial = 0; trial < 160; ++trial) {

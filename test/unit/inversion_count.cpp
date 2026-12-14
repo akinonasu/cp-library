@@ -3,8 +3,10 @@
 #include <cassert>
 #include <deque>
 #include <limits>
+#include <map>
 #include <memory>
 #include <numeric>
+#include <queue>
 #include <random>
 #include <span>
 #include <string>
@@ -35,7 +37,53 @@ struct Large {
 	std::array<int, 32> padding{};
 };
 
+void check_adjacent_swaps() {
+	assert(inversion_count(std::vector<int>{}, std::array<int, 0>{}) == 0);
+	assert(inversion_count(std::vector<int>{}, std::array{1}) == -1);
+	assert(inversion_count(std::vector<bool>{false, true, false}, std::array{false, false, true}) == 1);
+	const std::int64_t a[]{INT64_MAX, INT64_MIN, 0, INT64_MIN};
+	const std::deque<std::int64_t> b{INT64_MIN, INT64_MIN, INT64_MAX, 0};
+	assert(inversion_count(a, b) == 3);
+
+	std::vector<std::vector<int>> words(1);
+	for (int n = 1; n <= 5; ++n) {
+		std::vector<std::vector<int>> longer;
+		for (auto word : words) {
+			word.push_back(0);
+			for (int x : {-1, 0, 1}) {
+				word.back() = x;
+				longer.push_back(word);
+			}
+		}
+		words.swap(longer);
+		for (const auto &from : words) {
+			std::map<std::vector<int>, int> distance{{from, 0}};
+			std::queue<std::vector<int>> queue;
+			queue.push(from);
+			while (!queue.empty()) {
+				auto current = queue.front();
+				queue.pop();
+				int next = distance.at(current) + 1;
+				for (int i = 1; i < n; ++i) {
+					std::swap(current[i - 1], current[i]);
+					if (distance.emplace(current, next).second) queue.push(current);
+					std::swap(current[i - 1], current[i]);
+				}
+			}
+			for (const auto &to : words) {
+				auto it = distance.find(to);
+				assert(inversion_count(from, to) == (it == distance.end() ? -1 : it->second));
+			}
+		}
+	}
+	constexpr int n = 70000;
+	std::vector<int> descending(n);
+	std::iota(descending.rbegin(), descending.rend(), 0);
+	assert(inversion_count(std::views::iota(0, n), descending) == std::int64_t(n) * (n - 1) / 2);
+}
+
 int main() {
+	check_adjacent_swaps();
 	static_assert(std::is_same_v<decltype(inversion_count(std::vector<int>{})), std::int64_t>);
 	for (int n = 0; n <= 8; ++n) {
 		std::vector<int> a(n);
@@ -92,6 +140,14 @@ int main() {
 	check(grouped, [](const Key &a, const Key &b) { return a.value / 7 < b.value / 7; });
 	check(grouped, [](const Key &a, const Key &b) { return a.value / 7 > b.value / 7; });
 	check(waves, [](const Key &a, const Key &b) { return a.value < b.value; });
+	int comparisons = 0;
+	auto counted_less = [&](const Key &a, const Key &b) { ++comparisons; return a.value < b.value; };
+	assert(inversion_count(grouped, counted_less) == 257 * 256 / 2);
+	assert(comparisons == 256);
+	std::reverse(grouped.begin(), grouped.end());
+	comparisons = 0;
+	assert(inversion_count(grouped, counted_less) == 0);
+	assert(comparisons == 256);
 	std::vector<int> big(1000000);
 	std::iota(big.begin(), big.end(), 0);
 	const std::int64_t maximum = std::int64_t(big.size()) * (big.size() - 1) / 2;

@@ -63,6 +63,20 @@ void exhaustive(int bound) {
 }
 
 template <class T>
+void compare_fast_path(int n) {
+	using Ops = field_detail::ModularField<T>;
+	std::mt19937_64 random(113363);
+	std::vector<typename Ops::V> words(n);
+	for (int i = n / 5; i < n * 4 / 5; ++i) words[i] = random() % T::mod();
+	std::vector<T> a;
+	for (auto word : words) a.push_back(T::raw(word));
+	auto reference = *berlekamp_massey_detail::restore<Ops>(words);
+	auto actual = berlekamp_massey(a);
+	assert(actual.size() == reference.size());
+	for (std::size_t i = 0; i < actual.size(); ++i) assert(actual[i].val() == reference[i]);
+}
+
+template <class T>
 void random_cases() {
 	std::mt19937_64 random(9982);
 	for (int n : {0, 1, 2, 3, 4, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 511})
@@ -114,6 +128,8 @@ int main() {
 	random_cases<RecurrenceModint<1000000007>>();
 	random_cases<RecurrenceModint<1073741789>>();
 	random_cases<RecurrenceModint<2147483647>>();
+	compare_fast_path<mint>(16385);
+	compare_fast_path<RecurrenceModint<1000000007>>(16386);
 	using Rational = Fraction<>;
 	for (const auto &a : std::vector<std::vector<Rational>>{
 		{}, {0}, {1, 0, 0}, {Rational(1, 2), Rational(1, 4), Rational(1, 8), Rational(1, 16)},

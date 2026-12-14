@@ -14,9 +14,11 @@ std::vector<mint> a{0, 1, 1, 2, 3, 5, 8, 13};
 auto c = berlekamp_massey(a); // {1,1}
 ```
 
-| 操作 | 内容・返り値 | 計算量 |
-| --- | --- | --- |
-| `berlekamp_massey(a)` | 最小位数の漸化式の係数を `vector<T>` で返す | $$O(N^2)$$ |
+入力長を $$N$$ とします。
+
+| 操作 | 内容・返り値 | 最悪時間 | 追加空間 |
+| --- | --- | --- | --- |
+| `berlekamp_massey(a)` | 最小位数の漸化式の係数を `vector<T>` で返す | 高速経路 $$O(N\log^2 N)$$、一般経路 $$O(N^2)$$ | $$O(N)$$ |
 
 返り値の長さを $$d$$ とすると、入力の全ての $$d\le i<N$$ について次が成り立ちます。
 
@@ -37,6 +39,8 @@ auto value = linear_recurrence(initial, c, 10); // 55
 
 解が複数ある場合はそのうち 1 つを返します。元の無限数列の位数が $$D$$ 以下と分かっていれば、先頭 $$2D$$ 項以上から後続項も定まります。
 
-入力長を $$N$$、返す位数を $$d$$ とし、体の演算を $$O(1)$$ とすると、時間は $$O(Nd)$$、最悪 $$O(N^2)$$、追加空間は $$O(N)$$ です。全て 0 の数列は $$O(N)$$ 時間です。
+法がコンパイル時に決まる $$2^{31}$$ 未満の素数で、`val()` と `T::raw(x)` を持つ modint では、$$N\le 2^{23}$$ のとき高速経路を使えます。分割統治で Berlekamp–Massey の更新をまとめ、[任意 mod の畳み込み](convolution_mod.md)で計算します。小規模な更新は直接計算します。
+
+ほかの型や長さでは一般経路を使います。返す位数を $$d$$ とし、$$d>0$$ かつ体の演算が定数時間なら、一般経路は $$O(Nd)$$ 時間です。全て 0 の数列は $$O(N)$$ 時間、空の入力は定数時間です。
 
 参考：[AtCoder Algorithm Lectures：線形漸化式の復元](https://info.atcoder.jp/entry/algorithm_lectures/linearly_recurrent_sequence_reconstruction)

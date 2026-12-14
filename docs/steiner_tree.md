@@ -34,7 +34,7 @@ int main() {
 | `minimum_cost(terminals,inf = numeric_limits<Sum>::max())` | `optional<Sum>`。採用辺が不要な場合の最小コスト |
 | `result.cost` | 採用辺の重みの総和（`Sum`） |
 | `result.edges` | 採用した辺 ID の `vector<int>`。順序は未規定 |
-| `get_edge(id)` | 入力した辺を `Edge{from,to,cost}` として取得 |
+| `get_edge(id)` | 入力した辺を `Edge` として取得。`from`・`to` は登録時の順序で並ぶ両端の頂点（`int`）、`cost` は辺の重み（`Cost`） |
 | `edges()` | 入力順の辺一覧を `const vector<Edge>&` で取得 |
 | `size()` / `edge_count()` | 頂点数／辺数を `int` で取得 |
 | `reserve(m)` | 辺 `m` 本分の領域を予約 |

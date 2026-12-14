@@ -49,17 +49,17 @@ int main() {
 
 `prev_value`・`next_value` は現在の配列を対象にし、代入候補として登録しただけの値は含めません。空区間では `std::nullopt` を返します。
 
-初期配列の長さと登録候補の数の合計を $$m$$（重複候補も数えます）、異なる値の数を $$\sigma$$ とします。要素の比較・コピーを定数時間として、以下の計算量を表します。文字列などを使う場合は、実際の比較・コピーにかかる時間も含めて考えてください。異なる値が 0 個または 1 個の場合、対数の項は定数として扱います。
+初期配列の長さを $$n$$、重複も含む登録候補数と $$n$$ の合計を $$m$$、異なる値の数を $$\sigma$$ とします。要素の比較・コピーを定数時間として、以下の計算量を表します。文字列などを使う場合は、実際の比較・コピーにかかる時間も含めて考えてください。異なる値が 0 個または 1 個の場合、対数の項は定数として扱います。
 
 | 操作 | 内容・返り値 | 計算量 |
 | --- | --- | --- |
 | `PointSetWaveletMatrix()` | 空で構築 | $$O(1)$$ |
-| `PointSetWaveletMatrix(a,candidates = {})` / `build(a,candidates = {})` | 初期配列と代入候補から構築／再構築 | $$O(m\log m)$$ |
+| `PointSetWaveletMatrix(a,candidates = {})` / `build(a,candidates = {})` | 初期配列と代入候補から構築／再構築 | `bool` を除く 64 bit 以下の整数なら $$O(m\log\sigma)$$、その他は $$O(m\log m)$$ |
 | `size()` / `empty()` | 配列の長さ／空判定 | $$O(1)$$ |
 | `access(i)` / `operator[](i)` | 現在の値 | $$O(1)$$ |
 | `contains(i,x)` | 位置 `i` に値 `x` を代入できるか | $$O(\log m)$$ |
 | `set(i,x)` | 一点代入。未登録なら false を返し、内容を保持 | $$O(\log m\log\sigma)$$ |
-| `count(l,r,x)` / `rank(x,r)` | 区間／$$[0,r)$$ の `x` の個数 | $$O(\log m\log\sigma)$$ |
+| `count(l,r,x)` / `rank(x,r)` | 区間／$$[0,r)$$ の `x` の個数 | $$O(\log n+\log\sigma)$$ |
 | `range_freq(l,r,upper)` | `upper` 未満の個数 | $$O(\log m\log\sigma)$$ |
 | `range_freq(l,r,lower,upper)` | `lower` 以上 `upper` 未満の個数 | $$O(\log m\log\sigma)$$ |
 | `range_sum(l,r)` | 区間和 | $$O(\log m)$$ |
@@ -79,4 +79,4 @@ int main() {
 
 和の境界探索 `min_count_*`・`max_count_*` には初期値と登録した候補全てが非負であることが必要です。前者は `target <= 0` なら 0、後者は `budget < 0` なら -1 を返します。その他のクエリは負の値も扱えます。
 
-構築は $$O(m\log m)$$ 時間、空間は $$O(m\log\sigma)$$ です。更新と区間の順位・和の探索は $$O(\log m\log\sigma)$$、値域を指定しない区間和は $$O(\log m)$$、候補の確認は $$O(\log m)$$、サイズと要素取得は $$O(1)$$ です。要素自身が持つ文字列などの格納領域は別途必要です。
+構築は `bool` を除く 64 bit 以下の整数なら $$O(m\log\sigma)$$、その他は $$O(m\log m)$$ 時間、空間は $$O(m\log\sigma)$$ です。更新と区間の順位・和の探索は $$O(\log m\log\sigma)$$、値域を指定しない区間和と候補の確認は $$O(\log m)$$、サイズと要素取得は $$O(1)$$ です。値を 1 つ指定する `count`・`rank` では、重複を除いた `(位置,値)` が最大 $$n\sigma$$ 個なので、時間は $$O(\log n+\log\sigma)$$ です。要素自身が持つ文字列などの格納領域は別途必要です。

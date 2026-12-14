@@ -31,7 +31,7 @@ int main() {
 | `BinomialPrefixSum<Mint>(max_n,block_size=0)` | `0 <= n <= max_n` のクエリを前計算。`Mint` の既定は `mint`、`max_n` の既定は 0 | $$O(N+N^2/B)$$ |
 | `build(max_n,block_size=0)` | 範囲とブロック幅を変更して前計算を作り直す。返り値は `void` | $$O(N+N^2/B)$$ |
 | `query(n,k)` | $$S(n,k)$$ を `Mint` で返す。`k` は `std::int64_t` | $$O(B)$$ |
-| `prod(n,l,r)` | $$\displaystyle \sum_{i=l}^{r-1}\binom ni$$ を `Mint` で返す。`l`・`r` は `std::int64_t`、`l <= r` が必要。空区間は 0、範囲外の添字の項も 0 | $$O(B)$$ |
+| `prod(n,l,r)` | $$\displaystyle \sum_{i=l}^{r-1}\binom ni$$ を `Mint` で返す。`l`・`r` は `std::int64_t`、`l <= r` が必要。空区間は 0、範囲外の添字の項も 0 | $$O(1+\min(B,r-l))$$ |
 | `max_n()` | 前計算した $$n$$ の上限を `int` で返す | $$O(1)$$ |
 | `block_size()` | 使用中のブロック幅を `int` で返す | $$O(1)$$ |
 | `table_size()` | 前計算表に保存した `Mint` の個数を `std::size_t` で返す。階乗などの配列は含まない | $$O(1)$$ |
@@ -42,7 +42,7 @@ int main() {
 
 `Mint` は素数 mod の modint です。`mod()`・`inv()`・整数からの構築・加減乗算に対応し、既定構築で 0 になる型を指定できます。使用中に法を変更しないでください。等値比較は不要です。既存の `init_comb` や `COMB_MAX` は使いません。既定の `mint` では、残りの項の積を 128 bit 整数にまとめて加算します。
 
-`max_n` を $$N$$、ブロック幅を $$B$$、クエリ数を $$Q$$ とします。構築・`build` は $$O(N+N^2/B)$$ 時間、$$O(N+N^2/B^2)$$ 空間、`query`・`prod` は $$O(B)$$、その他のクエリは $$O(1)$$ です。既定の幅では構築が $$\displaystyle O(N\sqrt N)$$ 時間、空間が $$O(N)$$、クエリが $$\displaystyle O(\sqrt N)$$ です。クエリ $$Q$$ 個を処理する合計時間は $$O(N+N^2/B+QB)$$ です。法上の演算を定数時間とし、前計算には定数回の逆元計算を含みます。
+`max_n` を $$N$$、ブロック幅を $$B$$、クエリ数を $$Q$$ とします。構築・`build` は $$O(N+N^2/B)$$ 時間、$$O(N+N^2/B^2)$$ 空間、`query` は $$O(B)$$、`prod` は $$O(1+\min(B,r-l))$$、その他のクエリは $$O(1)$$ です。既定の幅では構築が $$\displaystyle O(N\sqrt N)$$ 時間、空間が $$O(N)$$、クエリが $$\displaystyle O(\sqrt N)$$ です。クエリ $$Q$$ 個を処理する合計時間は $$O(N+N^2/B+QB)$$ です。法上の演算を定数時間とし、前計算には定数回の逆元計算を含みます。
 
 クエリ数 $$Q>0$$ が事前に分かる場合、ブロック幅の目安は $$\displaystyle B=\max(1,\lfloor N/\sqrt Q\rfloor)$$ です。クエリが少ないときは幅を大きくすることで前計算を軽くできます。次の例は独立したプログラムです。
 

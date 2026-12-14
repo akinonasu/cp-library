@@ -36,4 +36,6 @@ auto vertices = graph.articulation; // {1}
 
 `build()` 後に `articulation` から関節点、`bridges` から橋の辺 ID、`edges[id]` から辺の両端を取得できます。`is_bridge(id)` で橋か判定できます。辺を追加した後は `build()` を再実行します。
 
+`LowLink::Frame` は DFS の走査位置を表します。`v` は現在の頂点番号、`parent` は親から入った辺の ID（DFS の根では `-1`）、`next` は次に調べる隣接辺の CSR 配列内の添字です。
+
 $$n$$ 頂点・$$m$$ 辺として、`build()` は時間・空間ともに $$O(n+m)$$、`add_edge` は償却 $$O(1)$$、`is_bridge` は $$O(1)$$ です。

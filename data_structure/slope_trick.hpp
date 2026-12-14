@@ -2,6 +2,7 @@
 #define SLOPE_TRICK_HPP
 
 #include "../components/d_ary_heap.hpp"
+#include "../components/ordered_sum_tree.hpp"
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -14,10 +15,20 @@ template <class T = std::int64_t, class Sum = T>
 class SlopeTrick {
 	static_assert((std::is_arithmetic_v<T> && std::is_signed_v<T>) || std::is_same_v<T, __int128_t>);
 	static_assert((std::is_arithmetic_v<Sum> && std::is_signed_v<Sum>) || std::is_same_v<Sum, __int128_t>);
-	DaryHeap<T> left;
-	DaryHeap<T, std::greater<T>> right;
+	static constexpr bool integral = !std::is_floating_point_v<T> && !std::is_floating_point_v<Sum>;
+	using Acc = std::conditional_t<(sizeof(Sum) > sizeof(std::uint64_t)), __uint128_t, std::uint64_t>;
+	template <class Compare>
+	using Breakpoints = std::conditional_t<integral, ordered_sum_detail::Tree<T, Acc, Compare>, DaryHeap<T, Compare>>;
+	Breakpoints<std::less<T>> left;
+	Breakpoints<std::greater<T>> right;
 	T offset_left = 0, offset_right = 0;
 	Sum minimum = 0;
+
+	template <class Tree, class F>
+	static void for_each(const Tree &tree, F visit) {
+		if constexpr (integral) tree.for_each(visit);
+		else for (T a : tree.values()) visit(a);
+	}
 
   public:
 	SlopeTrick() = default;
@@ -92,12 +103,20 @@ class SlopeTrick {
 	}
 	void shift(T a) { shift(a, a); }
 	Sum eval(T x) const {
-		Sum value = minimum;
-		for (T a : left.values())
-			if (x < a + offset_left) value += Sum(a + offset_left) - Sum(x);
-		for (T a : right.values())
-			if (a + offset_right < x) value += Sum(x) - Sum(a + offset_right);
-		return value;
+		if constexpr (integral) {
+			auto [left_count, left_sum] = left.prefix([&](T a) { return x < a + offset_left; });
+			auto [right_count, right_sum] = right.prefix([&](T a) { return a + offset_right < x; });
+			Acc left_delta = left_sum - Acc(left_count) * (Acc(x) - Acc(offset_left));
+			Acc right_delta = Acc(right_count) * (Acc(x) - Acc(offset_right)) - right_sum;
+			return Sum(Acc(minimum) + left_delta + right_delta);
+		} else {
+			Sum value = minimum;
+			for (T a : left.values())
+				if (x < a + offset_left) value += Sum(a + offset_left) - Sum(x);
+			for (T a : right.values())
+				if (a + offset_right < x) value += Sum(x) - Sum(a + offset_right);
+			return value;
+		}
 	}
 	void swap(SlopeTrick &other) noexcept {
 		left.swap(other.left);
@@ -114,8 +133,8 @@ class SlopeTrick {
 		}
 		if (size() < other.size()) swap(other);
 		minimum += other.minimum;
-		for (T a : other.left.values()) add_a_minus_x(a + other.offset_left);
-		for (T a : other.right.values()) add_x_minus_a(a + other.offset_right);
+		for_each(other.left, [&](T a) { add_a_minus_x(a + other.offset_left); });
+		for_each(other.right, [&](T a) { add_x_minus_a(a + other.offset_right); });
 		other = SlopeTrick{};
 	}
 	void merge(SlopeTrick &&other) { merge(other); }

@@ -53,12 +53,16 @@ public:
 	[[nodiscard]] friend Modint operator/(Modint a, Modint b) { return a /= b; }
 	[[nodiscard]] friend constexpr bool operator==(Modint, Modint) = default;
 	[[nodiscard]] constexpr Modint pow(std::int64_t n) const {
-		if (n < 0) throw std::invalid_argument("modint exponent");
+		std::uint64_t k = n;
 		Modint result(1), x = *this;
-		for (; n; n >>= 1, x *= x) if (n & 1) result *= x;
+		if (n < 0) {
+			x = inv();
+			k = -k;
+		}
+		for (; k; k >>= 1, x *= x) if (k & 1) result *= x;
 		return result;
 	}
-	[[nodiscard]] Modint inv() const { return raw(std::uint32_t(inv_mod(value_, mod()))); }
+	[[nodiscard]] constexpr Modint inv() const { return raw(std::uint32_t(inv_mod(value_, mod()))); }
 	friend std::istream &operator>>(std::istream &in, Modint &x) { std::int64_t value; if (in >> value) x = value; return in; }
 	friend std::ostream &operator<<(std::ostream &out, Modint x) { return out << x.val(); }
 };

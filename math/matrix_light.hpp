@@ -9,14 +9,37 @@ template <class T>
 struct PlainMatrixArithmetic {
 	static constexpr bool modular = false;
 	template <class F>
-	static auto field(std::vector<T> &a, F &&f) {
+	static auto field(vector<T> &a, F &&f) {
 		static_assert(!integer<T>);
 		return f.template operator()<Field<T>>(a);
 	}
-	static std::vector<T> multiply(const std::vector<T> &a, const std::vector<T> &b, int n, int inner, int m) {
+	static vector<T> multiply(const vector<T> &a, const vector<T> &b, int n, int inner, int m) {
+		if constexpr (std::is_same_v<T, mint_detail::Mint>) if (m >= 8 && inner >= 4) {
+			constexpr uint64_t residue = (uint64_t(1) << 32) % T::mod();
+			constexpr uint64_t limit = 2 * T::mod() - 1;
+			static_assert(4 * limit * limit <= UINT64_MAX - UINT32_MAX * (residue + 1));
+			static_assert(residue + 1 < T::mod());
+			vector<T> c(size_t(n) * m);
+			for (int i = 0; i < n; ++i) for (int j = 0; j < m;) {
+				int width = std::min(32, m - j);
+				uint64_t sums[32]{};
+				for (int k = 0; k < inner;) {
+					int end = k + std::min(4, inner - k);
+					for (; k < end; ++k) {
+						uint64_t x = a[size_t(i) * inner + k].v;
+						const T *row = b.data() + size_t(k) * m + j;
+						for (int t = 0; t < width; ++t) sums[t] += x * row[t].v;
+					}
+					for (int t = 0; t < width; ++t) sums[t] = (sums[t] >> 32) * residue + uint32_t(sums[t]);
+				}
+				for (int t = 0; t < width; ++t) c[size_t(i) * m + j + t] = T::word(T::reduce(sums[t]));
+				j += width;
+			}
+			return c;
+		}
 		return basic_multiply(a, b, n, inner, m);
 	}
-	static std::optional<std::vector<T>> power(const std::vector<T> &, int, std::uint64_t) { return std::nullopt; }
+	static std::optional<vector<T>> power(const vector<T> &, int, uint64_t, bool = false) { return std::nullopt; }
 };
 }
 

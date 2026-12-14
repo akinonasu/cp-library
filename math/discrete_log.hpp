@@ -19,33 +19,48 @@ inline std::uint32_t inverse(std::uint32_t x, std::uint32_t mod) {
 	return std::uint32_t(u < 0 ? u + mod : u);
 }
 
-inline std::optional<std::uint32_t> search(std::uint32_t a, std::uint32_t b, const Barrett32 &m, std::uint32_t order) {
+struct BabySteps {
+	std::vector<std::uint64_t> table;
+	std::uint32_t step = 0, mask = 0, filled = 0, next = 1, stride = 0;
+	int shift = 0;
+	int digits;
+	explicit BabySteps(int digits) : digits(digits) {}
+	std::uint32_t hash(std::uint32_t x) const { return std::uint32_t((x * 11995408973635179863ULL) >> shift); }
+	std::uint64_t lookup(std::uint32_t x) const {
+		auto slot = hash(x);
+		while (table[slot] && std::uint32_t(table[slot] >> 32) != x) slot = (slot + 1) & mask;
+		return table[slot];
+	}
+};
+
+inline std::optional<std::uint32_t> search(std::uint32_t a, std::uint32_t b, const Barrett32 &m, std::uint32_t order, BabySteps &steps) {
 	std::uint32_t value = 1;
 	for (std::uint32_t j = 0; j < 32; ++j, value = m.mul(value, a)) {
 		if (value == b) return j;
 		if (j && value == 1) return std::nullopt;
 	}
-	std::uint32_t step = std::sqrt(double(order));
-	step += std::uint64_t(step) * step < order;
-	std::uint32_t capacity = std::bit_ceil(2 * step), mask = capacity - 1;
-	int shift = 64 - std::countr_zero(capacity);
-	std::vector<std::uint64_t> table(capacity);
-	auto hash = [&](std::uint32_t x) { return std::uint32_t((x * 11995408973635179863ULL) >> shift); };
-	value = 1;
-	for (std::uint32_t j = 0; j < step; ++j, value = m.mul(value, a)) {
-		if (value == b) return j;
-		if (j && value == 1) return std::nullopt;
-		auto slot = hash(value);
-		while (table[slot]) slot = (slot + 1) & mask;
-		table[slot] = (std::uint64_t(value) << 32) | j;
+	if (steps.table.empty()) {
+		const std::uint64_t work = std::uint64_t(order) * steps.digits;
+		steps.step = std::sqrt(double(work));
+		steps.step = std::min(order, steps.step + (std::uint64_t(steps.step) * steps.step < work));
+		std::uint32_t capacity = std::bit_ceil(2 * steps.step);
+		steps.mask = capacity - 1;
+		steps.shift = 64 - std::countr_zero(capacity);
+		steps.table.resize(capacity);
+	} else if (auto entry = steps.lookup(b)) return std::uint32_t(entry);
+	for (; steps.filled < steps.step; ++steps.filled, steps.next = m.mul(steps.next, a)) {
+		if (steps.next == b) return steps.filled;
+		if (steps.filled && steps.next == 1) return std::nullopt;
+		auto slot = steps.hash(steps.next);
+		while (steps.table[slot]) slot = (slot + 1) & steps.mask;
+		steps.table[slot] = (std::uint64_t(steps.next) << 32) | steps.filled;
 	}
-	std::uint32_t stride = inverse(value, m.mod), target = b;
-	for (std::uint64_t i = step; i < order; i += step) {
-		target = m.mul(target, stride);
-		auto slot = hash(target);
-		while (table[slot] && std::uint32_t(table[slot] >> 32) != target) slot = (slot + 1) & mask;
-		if (table[slot]) {
-			std::uint64_t answer = i + std::uint32_t(table[slot]);
+	if (!steps.stride) steps.stride = inverse(steps.next, m.mod);
+	std::uint32_t target = b;
+	for (std::uint64_t i = steps.step; i < order; i += steps.step) {
+		target = m.mul(target, steps.stride);
+		if (auto entry = steps.lookup(target)) {
+			std::uint64_t answer = i + std::uint32_t(entry);
 			if (answer < order) return std::uint32_t(answer);
 			break;
 		}
@@ -83,10 +98,11 @@ inline std::optional<std::uint32_t> discrete_log(std::uint64_t a, std::uint64_t 
 	std::uint64_t answer = 0, period = 1;
 	std::uint32_t inverse_a = m.pow(a, order - 1);
 	for (auto [p, e] : factors) if (e) {
+		discrete_log_detail::BabySteps steps(e);
 		std::uint32_t base = m.pow(a, order / p), target = b, residue = 0, power = 1, exponent = order;
 		for (int i = 0; i < e; ++i) {
 			exponent /= p;
-			auto digit = discrete_log_detail::search(base, m.pow(target, exponent), m, p);
+			auto digit = discrete_log_detail::search(base, m.pow(target, exponent), m, p, steps);
 			if (!digit) return std::nullopt;
 			std::uint32_t term = *digit * power;
 			residue += term, power *= p;

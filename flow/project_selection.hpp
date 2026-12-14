@@ -169,19 +169,25 @@ template<class Cost = std::int64_t> class ProjectSelection {
 			if (cost < 0) base += cost;
 		}
 		assert(bound < Wide(std::numeric_limits<Cap>::max()));
+		if (edges_.empty() && hard_.empty()) {
+			std::vector<bool> selected(n_);
+			for (int v = 0; v < n_; ++v) selected[v] = (unary_[v] < 0) != orientation(v);
+			return Result{base, std::move(selected)};
+		}
 		const Cap infinity = capacity(bound + 1);
 		const int source = static_cast<int>(unary_.size()), sink = source + 1;
 		MaxFlow<Cap> graph(source + 2);
 		graph.reserve(count);
 		auto endpoint = [&](int v) { return v == -1 ? source : v == -2 ? sink : v; };
 		for (auto [u, v] : hard_) graph.add_edge(endpoint(u), endpoint(v), infinity);
-		if (!hard_.empty() && graph.min_cut(source)[sink]) return std::nullopt;
 		for (const auto &edge : edges_) graph.add_edge(edge.from, edge.to, edge.cost);
 		for (int v = 0; v < source; ++v) {
 			if (unary_[v] < 0) graph.add_edge(source, v, capacity(-unary_[v]));
 			else if (unary_[v] > 0) graph.add_edge(v, sink, capacity(unary_[v]));
 		}
-		Wide cost = base + Wide(graph.flow(source, sink));
+		Cap cut = graph.flow(source, sink, infinity);
+		if (cut == infinity) return std::nullopt;
+		Wide cost = base + Wide(cut);
 		auto selected = graph.min_cut(source);
 		selected.resize(n_);
 		if (!flipped_.empty()) for (int v = 0; v < n_; ++v) selected[v] = selected[v] != flipped_[v];

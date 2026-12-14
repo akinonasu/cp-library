@@ -1,6 +1,7 @@
 #ifndef LI_CHAO_TREE_HPP
 #define LI_CHAO_TREE_HPP
 
+#include "../components/radix_sort.hpp"
 #include <algorithm>
 #include <bit>
 #include <cassert>
@@ -123,7 +124,10 @@ class LiChaoTree {
 	using value_type = R;
 	explicit LiChaoTree(std::vector<T> coordinates = {}) { build(std::move(coordinates)); }
 	void build(std::vector<T> coordinates) {
-		if (!std::is_sorted(coordinates.begin(), coordinates.end())) std::sort(coordinates.begin(), coordinates.end());
+		if (!std::is_sorted(coordinates.begin(), coordinates.end())) {
+			if (coordinates.size() < 2048) std::sort(coordinates.begin(), coordinates.end());
+			else radix_sort_detail::sort_by_key<11>(coordinates, [](T value) { return value; });
+		}
 		coordinates.erase(std::unique(coordinates.begin(), coordinates.end()), coordinates.end());
 		assert(coordinates.size() <= std::size_t(1) << 29);
 		n = static_cast<int>(coordinates.size());

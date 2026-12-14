@@ -1,4 +1,5 @@
 #include "data_structure/mo_with_updates.hpp"
+#include <array>
 #include <map>
 #include <random>
 #include <set>
@@ -65,4 +66,20 @@ int main() {
 	wide.add_update(INT32_MAX - 1);
 	wide.add_query(INT32_MAX, INT32_MAX);
 	assert(wide.order() == std::vector<int>{0});
+	for (int block : {1, 8192}) {
+		MoWithUpdates large(INT32_MAX);
+		std::vector<std::array<int, 4>> reference;
+		for (int i = 0; i < 4096; ++i) {
+			if (i % 9 == 0) large.add_update(i);
+			int l = rng() & INT32_MAX, r = rng() & INT32_MAX;
+			if (l > r) std::swap(l, r);
+			large.add_query(l, r);
+			l /= block, r /= block;
+			const int time = large.update_count();
+			reference.push_back({l, l & 1 ? -r : r, (l ^ r) & 1 ? -time : time, i});
+		}
+		std::sort(reference.begin(), reference.end());
+		auto order = large.order(block);
+		for (std::size_t i = 0; i < order.size(); ++i) assert(order[i] == reference[i][3]);
+	}
 }

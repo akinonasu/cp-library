@@ -20,7 +20,7 @@ if (bound) {
 }
 ```
 
-`geometry` 名前空間を使います。`Circle` は中心 `center` と半径 `radius` を持ち、どちらも `Real = long double` で計算します。
+`geometry` 名前空間を使います。`Circle::center` は円の中心を表す `FPoint`、`Circle::radius` は非負の半径を表す `Real` です。中心の各座標と半径は `long double` です。
 中心は `FPoint`、半径は非負とします。既定構築した円は原点を中心とする半径 0 の円です。
 点・直線・線分・多角形の座標には符号付き整数型も渡せますが、円の計算結果は実数です。
 

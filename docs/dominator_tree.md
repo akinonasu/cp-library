@@ -39,7 +39,7 @@ int main() {
 | `solve(root = 0)` | 始点を指定して `Result` を返す | $$O((n+m)\log n)$$ |
 | `idom(root = 0)` | 直接支配頂点の配列だけを `std::vector<int>` で返す | $$O((n+m)\log n)$$ |
 | `size()` / `edge_count()` | 頂点数／辺数を `int` で取得 | $$O(1)$$ |
-| `get_edge(id)` | `Edge{from,to}` を取得 | $$O(1)$$ |
+| `get_edge(id)` | `Edge` を取得。`from`・`to` は有向辺の始点・終点で、どちらも `int` | $$O(1)$$ |
 | `edges()` | 入力順の辺一覧を `const std::vector<Edge>&` で取得 | $$O(1)$$ |
 | `reserve(m)` | 辺 `m` 本分の領域を予約 | $$O(m)$$ |
 | `clear()` | 全ての辺を削除。頂点数は維持し、辺 ID は0から再開 | $$O(m)$$ |
