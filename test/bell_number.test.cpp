@@ -1,12 +1,11 @@
 #define PROBLEM "https://judge.yosupo.jp/problem/bell_number"
-#include "../math/bell_number.hpp"
-#include <iostream>
+#include "math/bell_number.hpp"
+#include "components/fps_write.hpp"
 
 int main() {
-	std::ios::sync_with_stdio(false);
-	std::cin.tie(nullptr);
-	int n; std::cin >> n;
+	FastInput input;
+	FastOutput output;
+	int n; input.read(n);
 	const auto result = bell_number(n);
-	for (int i = 0; i < int(result.size()); ++i)
-		std::cout << result[i].val() << (i + 1 == int(result.size()) ? '\n' : ' ');
+	fps_detail::write_coefficients(output, result.data(), result.size());
 }

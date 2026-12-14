@@ -1,6 +1,5 @@
 #define PROBLEM "https://judge.yosupo.jp/problem/find_linear_recurrence"
-#include "../fps/berlekamp_massey.hpp"
-#include "../math/mint.hpp"
+#include "../fps/berlekamp_massey_mint.hpp"
 #include "../components/fast_io.hpp"
 
 int main() {

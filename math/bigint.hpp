@@ -475,11 +475,14 @@ public:
 	}
 	[[nodiscard]] int sign() const { return sign_; }
 	[[nodiscard]] explicit operator bool() const { return sign_ != 0; }
-	[[nodiscard]] std::string to_string() const {
-		if (!sign_) return "0";
+	[[nodiscard]] std::size_t decimal_capacity() const {
+		return compact() ? 37 : 1 + 9 * digits_.size();
+	}
+	[[nodiscard]] char *to_chars(char *output) const {
+		char *end = output;
+		if (!sign_) { *end++ = '0'; return end; }
+		if (sign_ < 0) *end++ = '-';
 		if (compact()) {
-			char output[37], *end = output;
-			if (sign_ < 0) *end++ = '-';
 			if (compact_ < base) end = std::to_chars(end, output + 37, Word(compact_)).ptr;
 			else if (compact_ < double_base) {
 				const auto value = std::uint64_t(compact_);
@@ -498,18 +501,22 @@ public:
 				format_word(end + 9, Word(lower % base));
 				end += 18;
 			}
-			return std::string(output, end);
+			return end;
 		}
-		char top[10];
-		std::size_t length = std::to_chars(top, top + 10, digits_.back()).ptr - top;
-		std::string result((sign_ < 0) + length + 9 * (digits_.size() - 1), '0');
-		if (sign_ < 0) result[0] = '-';
-		std::copy_n(top, length, result.begin() + (sign_ < 0));
-		char *end = result.data() + result.size();
-		for (std::size_t i = 0; i + 1 < digits_.size(); ++i) {
-			end -= 9;
-			format_word(end, digits_[i]);
+		end = std::to_chars(end, end + 9, digits_.back()).ptr;
+		for (std::size_t i = digits_.size() - 1; i; --i) {
+			format_word(end, digits_[i - 1]);
+			end += 9;
 		}
+		return end;
+	}
+	[[nodiscard]] std::string to_string() const {
+		if (compact()) {
+			char output[37];
+			return std::string(output, to_chars(output));
+		}
+		std::string result(decimal_capacity(), '0');
+		result.resize(to_chars(result.data()) - result.data());
 		return result;
 	}
 	[[nodiscard]] BigInt operator+() const { return *this; }

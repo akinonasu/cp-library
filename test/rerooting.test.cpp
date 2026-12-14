@@ -1,6 +1,7 @@
 #define PROBLEM "https://judge.yosupo.jp/problem/tree_path_composite_sum"
 #include "tree/rerooting.hpp"
-#include "components/fast_io.hpp"
+#include "components/fast_io_bulk.hpp"
+#include "components/fast_io_output_values.hpp"
 #include "math/mint.hpp"
 
 using Data = std::pair<mint, mint>;
@@ -17,15 +18,15 @@ int main() {
 	input.read(n);
 	RerootingDP<Data, Data, merge, e, put_edge, put_vertex> tree(n);
 	a.resize(n), b.resize(n - 1), c.resize(n - 1);
-	for (auto &x : a) { unsigned value = 0; input.read(value); x = value; }
-	for (int id = 0; id < n - 1; ++id) {
-		int u = 0, v = 0;
-		unsigned x = 0, y = 0;
-		input.read(u), input.read(v), input.read(x), input.read(y);
-		b[id] = x, c[id] = y;
+	int vtx = 0;
+	read_unsigned_records<1>(input, n, [&](unsigned x) { a[vtx++] = mint::raw(x); });
+	int id = 0;
+	read_unsigned_records<4>(input, n - 1, [&](unsigned u, unsigned v, unsigned x, unsigned y) {
+		b[id] = mint::raw(x), c[id] = mint::raw(y);
 		tree.add_edge(u, v, id, id);
-	}
+		++id;
+	});
 	tree.build();
-	for (auto x : tree.reroot()) output.write(x.first.val()), output.write(' ');
-	output.write('\n');
+	auto answer = tree.reroot();
+	write_unsigned_values<unsigned>(output, answer.size(), [&](std::size_t i) { return answer[i].first.val(); });
 }

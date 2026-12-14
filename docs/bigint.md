@@ -41,6 +41,8 @@ assert((a + 10).to_string() == "123456789012345678901234567900");
 | `BigInt(value)` | 128 bit 以下の組み込み整数から正確に作る。暗黙変換可 |
 | `BigInt(text)` | `std::string_view` の 10 進整数から作る。明示的な変換 |
 | `a.to_string()` | 符号付き 10 進表記の `std::string` を返す |
+| `a.decimal_capacity()` | 符号込みの必要バイト数の上限を `std::size_t` で返す。時間・追加空間ともに $$O(1)$$ |
+| `a.to_chars(output)` | `a.decimal_capacity()` バイト以上書ける `char *output` に終端文字なしで 10 進表記を書き、末尾の次を指す `char *` を返す。出力長に対して線形時間、追加空間 $$O(1)$$ |
 | `a.sign()` | 負・零・正について、それぞれ `-1`・`0`・`1` を `int` で返す |
 | `bool(a)` | `a != 0` を返す。`bool` への変換は明示的 |
 | `sqrt(a)` | 非負の `BigInt` の整数平方根 $$\lfloor\sqrt{a}\rfloor$$ を `BigInt` で返す |

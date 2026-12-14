@@ -1,14 +1,13 @@
 #define PROBLEM "https://judge.yosupo.jp/problem/sharp_p_subset_sum"
-#include "../math/subset_sum_count.hpp"
-#include <iostream>
+#include "math/subset_sum_count.hpp"
+#include "components/fps_write.hpp"
 
 int main() {
-	std::ios::sync_with_stdio(false);
-	std::cin.tie(nullptr);
-	int n, t; std::cin >> n >> t;
+	FastInput input;
+	FastOutput output;
+	int n, t; input.read(n), input.read(t);
 	std::vector<int> a(n);
-	for (auto &x : a) std::cin >> x;
+	for (auto &x : a) input.read(x);
 	const auto result = subset_sum_count(a, t);
-	for (int i = 1; i < int(result.size()); ++i)
-		std::cout << result[i].val() << (i + 1 == int(result.size()) ? '\n' : ' ');
+	fps_detail::write_coefficients(output, result.data() + 1, result.size() - 1);
 }
