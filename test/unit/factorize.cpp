@@ -57,15 +57,26 @@ int main() {
 	for (U n : {1ULL, 1ULL << 63, 12157665459056928801ULL, 7450580596923828125ULL,
 				1000000014000000049ULL, 18446744030759878681ULL,
 				18446743979220271189ULL, 9223372036854775807ULL}) check(n);
-	for (U p : {41ULL, 43ULL, 65537ULL, 1000000007ULL, 1073741789ULL, 2147483647ULL}) {
-		U lower = ((U(1) << 61) / p) | 1;
+	for (int bit : {50, 54, 60, 61}) for (U p : {41ULL, 43ULL, 65537ULL, 1000000007ULL, 1073741789ULL, 2147483647ULL}) {
+		U lower = ((U(1) << bit) / p) | 1;
 		while (!is_prime(lower)) lower -= 2;
-		U upper = (((U(1) << 61) / p) + 1) | 1;
+		U upper = (((U(1) << bit) / p) + 1) | 1;
 		while (!is_prime(upper)) upper += 2;
 		for (U q : {lower, upper}) {
 			check(p * q);
 			assert((factorize(p * q) == vector<U>{min(p, q), max(p, q)}));
 		}
+	}
+	{
+		using F = factorize_detail::Factorizer;
+		Montgomery64 carmichael(550177ULL * 1100353 * 1650529);
+		U d = F::root_factor(carmichael);
+		assert(d > 1 && d < carmichael.mod && carmichael.mod % d == 0);
+		Montgomery64 smooth(602183201ULL * 906611119);
+		assert(F::smooth_factor(F::RhoArithmetic(smooth)) == 602183201);
+		Montgomery64 semiprime(519997903ULL * 631502941);
+		d = F::elliptic_factor(F::RhoArithmetic(semiprime));
+		assert(d == 519997903 || d == 631502941);
 	}
 	for (U p : {65537ULL, 1000003ULL, 1000033ULL}) check(p * p * p);
 	mt19937_64 random(123);
@@ -94,14 +105,18 @@ int main() {
 		}
 	}
 	for (int repeat_index = 0; repeat_index < 1000; ++repeat_index) check(random() % 1000000000000ULL + 1);
-	for (int repeat_index = 0; repeat_index < 50; ++repeat_index) {
-		U p = (random() % 1000000000 + 3000000000) | 1;
-		U q = (random() % 1000000000 + 3000000000) | 1;
-		while (!is_prime(p)) p += 2;
-		while (!is_prime(q)) q += 2;
-		check(p * q);
-		assert((factorize(p * q) == vector<U>{min(p, q), max(p, q)}));
-	}
+	auto semiprimes = [&](int count, U first, U width) {
+		for (int i = 0; i < count; ++i) {
+			U p = (random() % width + first) | 1;
+			U q = (random() % width + first) | 1;
+			while (!is_prime(p)) p += 2;
+			while (!is_prime(q)) q += 2;
+			check(p * q);
+			assert((factorize(p * q) == vector<U>{min(p, q), max(p, q)}));
+		}
+	};
+	semiprimes(512, 150000000, 900000000);
+	semiprimes(50, 3000000000, 1000000000);
 	assert((factorize(18446743979220271189ULL) == vector<U>{4294967279ULL, 4294967291ULL}));
 	assert((factorize_count(360) == vector<pair<U, int>>{{2, 3}, {3, 2}, {5, 1}}));
 }
