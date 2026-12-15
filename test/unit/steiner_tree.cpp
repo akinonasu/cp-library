@@ -69,6 +69,36 @@ int main() {
 	check(5, { {0, 4, 1}, {1, 4, 1}, {2, 4, 1}, {3, 4, 1} }, {0, 1, 2, 3});
 	check(8, { {0, 4, 0}, {4, 5, 0}, {5, 6, 0}, {4, 6, 0}, {6, 1, 7}, {5, 2, 8},
 		{6, 7, 1}, {7, 3, 2}, {3, 0, 30}, {6, 0, 0}, {3, 7, 10} }, {0, 1, 2, 3});
+	for (int n : {12, 10000}) {
+		Graph g(n);
+		g.add_edge(0, 1, 4);
+		g.add_edge(1, n - 1, 7);
+		g.add_edge(0, n - 1, 12);
+		std::vector<int> terminals(600, n - 1);
+		assert(g.solve(terminals)->edges.empty());
+		terminals[5] = 0;
+		terminals[9] = 1;
+		assert(!g.solve(terminals, 11));
+		auto expected = g.solve({0, 1, n - 1});
+		auto result = g.solve(terminals, 12);
+		assert(result && result->cost == 11 && result->edges == expected->edges);
+	}
+	{
+		Graph g(90);
+		for (int i = 0; i < 90; ++i) g.add_edge(i, (i + 1) % 90, i % 10 == 9);
+		auto result = g.solve({0, 10, 30, 50, 80});
+		assert(result && result->cost == 6);
+		dsu uf(90);
+		int sum = 0;
+		for (int id : result->edges) {
+			auto [a, b, cost] = g.get_edge(id);
+			assert(!uf.same(a, b));
+			uf.merge(a, b);
+			sum += cost;
+		}
+		assert(sum == 6);
+		for (int v : {10, 30, 50, 80}) assert(uf.same(0, v));
+	}
 	std::mt19937 random(391754);
 	for (int trial = 0; trial < 1000; ++trial) {
 		int n = 1 + random() % 7, m = random() % 13;
