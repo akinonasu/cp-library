@@ -8,7 +8,7 @@
 
 #include "mint_convolution.hpp"
 #include "../convolution/convolution_fft.hpp"
-#include "../convolution/convolution_mod.hpp"
+#include "convolution_mod_backend.hpp"
 #include "../convolution/convolution_ring.hpp"
 
 #ifndef CP_CONVOLUTION_API

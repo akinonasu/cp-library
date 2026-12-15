@@ -1,0 +1,62 @@
+#include "components/fast_io_residue_input.hpp"
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <span>
+#include <string>
+#include <vector>
+
+static void require(bool value) { if (!value) std::abort(); }
+
+static void check(const std::vector<unsigned> &values, std::size_t split, bool irregular = false) {
+	std::string text = "#21\n";
+	for (std::size_t i = 0; i < values.size(); ++i) {
+		if (irregular && i == 20000) text += "\r\n\t 000000000000";
+		text += std::to_string(values[i]) + " ";
+	}
+	text += "42";
+	auto run = [&](FILE *file) {
+		require(std::fseek(file, 1, SEEK_SET) == 0);
+		fast_io_detail::ResidueInput input(file);
+		unsigned x;
+		require(input.read(x) && x == 21);
+		std::vector<unsigned> actual(values.size(), 37);
+		read_unsigned(input, std::span(actual).first(split));
+		require(std::equal(actual.begin(), actual.begin() + split, values.begin()));
+		if (split < actual.size()) require(actual[split] == 37);
+		read_unsigned(input, std::span(actual).subspan(split));
+		require(actual == values);
+		require(input.read(x) && x == 42 && !input.read(x));
+	};
+	FILE *file = std::tmpfile();
+	require(file && std::fwrite(text.data(), 1, text.size(), file) == text.size());
+	run(file);
+	std::fclose(file);
+#if defined(__linux__)
+	file = fmemopen(text.data(), text.size(), "r");
+	require(file);
+	run(file);
+	std::fclose(file);
+#endif
+}
+
+int main() {
+	std::vector<unsigned> values;
+	for (unsigned i = 0; i < 17; ++i) values.push_back(i % 10);
+	for (unsigned i = 0; i < 17; ++i) values.push_back(100000000 + i);
+	for (unsigned i = 1000000000; i <= 1000000006; ++i) values.push_back(i);
+	values.push_back(UINT32_MAX);
+	for (int split : {0, 15, 16, 17, 42}) check(values, split);
+
+	values.clear();
+	const unsigned base[] = {1000000, 10000000, 100000000};
+	for (int i = 0; i < 17000; ++i)
+		for (int j = 0, code = i % 81; j < 4; ++j, code /= 3)
+			values.push_back(base[code % 3] + 4 * i + j);
+	values[777] = 0;
+	values[12345] = 1000000006;
+	values[32768] = UINT32_MAX;
+	for (int split : {1023, 1024, 1025, 65537}) check(values, split);
+	check(values, 65537, true);
+}

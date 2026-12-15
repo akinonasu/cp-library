@@ -1,7 +1,7 @@
 #ifndef CONVOLUTION_NTT_HPP
 #define CONVOLUTION_NTT_HPP
 
-#include "convolution_mod.hpp"
+#include "../components/convolution_mod_backend.hpp"
 #include <concepts>
 #include <type_traits>
 

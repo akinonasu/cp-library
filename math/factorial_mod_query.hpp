@@ -2,7 +2,7 @@
 #define FACTORIAL_MOD_QUERY_HPP
 
 #include "../components/barrett32.hpp"
-#include "../convolution/convolution_mod.hpp"
+#include "../components/convolution_mod_backend.hpp"
 #include <bit>
 #include <cstdint>
 #include <stdexcept>

@@ -4014,7 +4014,7 @@ std::vector<Real> convolution_fft(const std::vector<Real> &a, const std::vector<
 }
 
 
-#line 1 "convolution/convolution_mod.hpp"
+#line 1 "components/convolution_mod_backend.hpp"
 
 
 
@@ -4844,6 +4844,7 @@ class Blocked {
 	Word *roots_, *inverse_;
 	struct Lazy;
 public:
+	void multiply_halves(Word *out, Word *work, const Word *a, const Word *b) const;
 	void multiply_lazy(const Word *left, const Word *right, Word *out, Word *work, Word factor, bool full) const {
 		Lazy{roots_, inverse_}.run(left, right, out, work, n_, factor, full);
 	}
@@ -5061,7 +5062,8 @@ struct Blocked<P, Root>::Lazy {
 #if defined(__linux__) && defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
 namespace convolution_mod_detail {
 
-class CrtProduct {
+template <class Hybrid>
+class DenseProduct {
 	static constexpr Word P = 132120577, Q = 130809857, R = 127795201;
 	static constexpr std::size_t limit = 1 << 20;
 	static constexpr Word mod = 1000000007;
@@ -5085,16 +5087,21 @@ class CrtProduct {
 		constexpr Word factor = ntt_mod_detail::power<A>(std::uint64_t(B) * C % A, A - 2);
 		ntt_mod_detail::Blocked<A, Root>(length, table).multiply_lazy(large(), small(), out, work, factor, extra != 0);
 	}
+	static bool mixed(std::size_t n, std::size_t len) {
+		if constexpr (!std::is_void_v<Hybrid>) return n <= len / 2 && Hybrid::enabled(len / 2);
+		return false;
+	}
 public:
 	static bool fits(std::size_t n, std::size_t m) {
 		const auto size = n + m - 1;
 		return size > (1 << 13) && size <= limit &&
 			std::max(n, m) / 8 < std::min(n, m) && __builtin_cpu_supports("avx2");
 	}
-	CrtProduct(std::size_t a, std::size_t b)
+	DenseProduct(std::size_t a, std::size_t b)
 		: n(std::max(a, b)), m(std::min(a, b)), length(std::bit_ceil(n + m - 1)),
-		  stride(length + 16), extra(n > length / 2 ? length / 2 : 0),
-		  storage(fps_detail::allocate_fps_words(4 * stride + extra + ntt_mod_detail::Blocked<P, 5>::table_words(length))) {
+		  stride(mixed(n, length) ? length : length + 16), extra(n > length / 2 ? length / 2 : 0),
+		  storage(fps_detail::allocate_fps_words(mixed(n, length) ? 5 * stride :
+			4 * stride + extra + ntt_mod_detail::Blocked<P, 5>::table_words(length))) {
 		assert(fits(n, m));
 		std::fill(large() + n, small(), 0);
 		std::fill(small() + m, small() + length / 2, 0);
@@ -5107,6 +5114,8 @@ public:
 			constant_product(x, std::uint64_t(large()[0]) * small()[0] % mod);
 			return x;
 		}
+		if constexpr (!std::is_void_v<Hybrid>)
+			if (mixed(n, length) && Hybrid::multiply(large(), small(), x, work, length / 2)) return x;
 		product<P, 5, Q, R>(x, work, table);
 		product<Q, 3, P, R>(y, work, table);
 		product<R, 11, P, Q>(z, work, table);
@@ -5116,7 +5125,7 @@ public:
 	template <class T>
 	static std::vector<Word> run(const std::vector<T> &a, const std::vector<T> &b) {
 		assert(a.size() >= b.size());
-		CrtProduct plan(a.size(), b.size());
+		DenseProduct plan(a.size(), b.size());
 		for (std::size_t i = 0; i < a.size(); ++i) plan.large()[i] = ntt_mod_detail::residue<T>(a[i], mod);
 		for (std::size_t i = 0; i < b.size(); ++i) plan.small()[i] = ntt_mod_detail::residue<T>(b[i], mod);
 		const auto *values = plan.multiply();
@@ -5124,10 +5133,12 @@ public:
 	}
 };
 
+using CrtProduct = DenseProduct<void>;
+
 }
 #endif
 
-#line 13 "convolution/convolution_mod.hpp"
+#line 13 "components/convolution_mod_backend.hpp"
 
 namespace convolution_mod_detail {
 struct FullBackend {

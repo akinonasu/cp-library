@@ -205,6 +205,7 @@ class Blocked {
 	Word *roots_, *inverse_;
 	struct Lazy;
 public:
+	void multiply_halves(Word *out, Word *work, const Word *a, const Word *b) const;
 	void multiply_lazy(const Word *left, const Word *right, Word *out, Word *work, Word factor, bool full) const {
 		Lazy{roots_, inverse_}.run(left, right, out, work, n_, factor, full);
 	}
