@@ -117,6 +117,28 @@ std::vector<Distance> k_shortest_walk(const G &g, int start, int target, int k,
 		functional &= degree <= 1;
 	}
 	if (functional) return orbit(g);
+	std::vector<int> order;
+	order.reserve(n);
+	if (start != target) {
+		std::vector<unsigned char> seen(n);
+		seen[start] = 1;
+		order.push_back(start);
+		std::size_t head = 0, budget = m / 16;
+		while (head < order.size() && !seen[target]) {
+			const auto &row = g[order[head]];
+			if (row.size() > budget) break;
+			budget -= row.size();
+			++head;
+			for (const auto &[to, weight] : row) {
+				assert(0 <= to && to < n && weight >= 0);
+				if (seen[to]) continue;
+				seen[to] = 1;
+				order.push_back(to);
+			}
+		}
+		if (head == order.size() && !seen[target]) return {};
+		order.clear();
+	}
 	DirectedCSR<W> reverse(n, m, [&](auto emit) {
 		for (int v = 0; v < n; ++v)
 			for (const auto &[to, weight] : g[v]) {
@@ -125,8 +147,7 @@ std::vector<Distance> k_shortest_walk(const G &g, int start, int target, int k,
 			}
 	});
 	std::vector<T> distance(n, inf);
-	std::vector<int> parent(n, -1), order;
-	order.reserve(n);
+	std::vector<int> parent(n, -1);
 	distance[target] = 0;
 	{
 		shortest_path_detail::DistanceQueue<T> queue;
@@ -150,7 +171,7 @@ std::vector<Distance> k_shortest_walk(const G &g, int start, int target, int k,
 	std::vector<T> answer{distance[start]};
 	if (k == 1) return answer;
 	k_shortest_walk_detail::SidetrackHeap<T> heap;
-	if (m < std::size_t(std::numeric_limits<int>::max())) heap.nodes.reserve(m + 1);
+	if (m < std::size_t(std::numeric_limits<int>::max())) heap.nodes.reserve(m + 1 + m / 8);
 	std::vector<int> roots(n);
 	using Compare = std::common_type_t<T, W>;
 	for (int v : order) {
@@ -182,6 +203,7 @@ std::vector<Distance> k_shortest_walk(const G &g, int start, int target, int k,
 		if (id && heap.nodes[id].cost < inf - cost) queue.push(cost + heap.nodes[id].cost, id);
 	};
 	push(distance[start], roots[start]);
+	if (!queue.empty()) answer.reserve(std::min(std::size_t(k), m));
 	while (int(answer.size()) < k && !queue.empty()) {
 		auto [cost, id] = queue.pop();
 		answer.push_back(cost);
