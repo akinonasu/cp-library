@@ -150,6 +150,11 @@ void narrow_distance_cases(std::array<int, 4> endpoint) {
 		range_check(tree, points, endpoint, upper);
 		range_check(tree, points, upper, endpoint);
 	}
+	std::vector<Point> far(257, endpoint);
+	far.back() = {};
+	Tree tree(far, 257);
+	nearest_check(tree, far, {}, 0, 33);
+	nearest_check(tree, far, {}, 256, 128);
 }
 
 int main() {
@@ -187,6 +192,20 @@ int main() {
 		for (int k : {0, 1, 2, 33, 4095, 5000}) nearest_check(duplicates, identical, {7, -9}, excluded, k);
 	range_check(duplicates, identical, {7, -9}, {8, -8});
 	range_check(duplicates, identical, {6, -10}, {7, -9});
+
+	std::vector<Point> periodic(4097);
+	for (int i = 0; i < int(periodic.size()); ++i) periodic[i] = {i % 256, 0};
+	for (int leaf : {1, 16, 4097}) {
+		Tree tree(periodic, leaf);
+		for (int i = 0; i < int(periodic.size()); ++i) assert(tree.point(i) == periodic[i]);
+		for (int k : {32, 33, 128, 2048, 2049, 4095, 4096, 4097})
+			nearest_check(tree, periodic, {255, 0}, 255, k);
+		range_check(tree, periodic, {8, 0}, {128, 1});
+	}
+	std::vector<Point> descending(2049);
+	for (int i = 0; i < int(descending.size()); ++i) descending[i] = {2048 - i, i};
+	Tree one_leaf(descending, 2049);
+	for (int k : {33, 127, 257}) nearest_check(one_leaf, descending, {0, 2048}, 2047, k);
 
 	constexpr std::int64_t limit = 1000000000000000000LL;
 	std::vector<Point> wide{ {-limit, -limit}, {limit, limit}, {-limit, limit}, {limit, -limit}, {0, 0} };

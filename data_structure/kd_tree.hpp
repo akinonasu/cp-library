@@ -73,6 +73,64 @@ class KDTree {
 		}
 		return result;
 	}
+	template<class Compare>
+	static void partition_blocks(Entry*& left, Entry*& right, const Entry& pivot, Compare less) {
+		while (left < right && less(*left, pivot)) ++left;
+		while (left < right && !less(right[-1], pivot)) --right;
+		constexpr int block = 64;
+		unsigned char a[block], b[block];
+		int na = 0, nb = 0;
+		while (right - left >= 2 * block) {
+			if (!na)
+				for (int i = 0; i < block; ++i) a[na] = i, na += !less(left[i], pivot);
+			if (!nb)
+				for (int i = 0; i < block; ++i) b[nb] = i, nb += less(right[-1 - i], pivot);
+			while (na && nb) std::iter_swap(left + a[--na], right - 1 - b[--nb]);
+			if (!na) left += block;
+			if (!nb) right -= block;
+		}
+	}
+	template<class E, class Compare>
+	static void select_nth(E* first, E* nth, E* last, Compare less, bool fallback = false) {
+		std::int64_t budget = fallback ? 0 : 4LL * (last - first);
+		while (last - first > 24) {
+			auto n = last - first;
+			E* pivot;
+			if (budget >= n) {
+				budget -= n;
+				auto median = [&](E* a, E* b, E* c) {
+					if (less(*b, *a)) std::swap(a, b);
+					return less(*c, *b) ? (less(*c, *a) ? a : c) : b;
+				};
+				auto* mid = first + n / 2;
+				if (n < 128) pivot = median(first, mid, last - 1);
+				else {
+					auto s = n / 8;
+					pivot = median(median(first, first + s, first + 2 * s), median(mid - s, mid, mid + s),
+						median(last - 1 - 2 * s, last - 1 - s, last - 1));
+				}
+			} else {
+				budget = 0;
+				auto* end = first;
+				for (auto* p = first; last - p >= 5; p += 5) {
+					std::sort(p, p + 5, less);
+					std::iter_swap(end++, p + 2);
+				}
+				pivot = first + (end - first) / 2;
+				select_nth(first, pivot, end, less, true);
+			}
+			std::iter_swap(first, pivot);
+			auto* left = first + 1;
+			auto* right = last;
+			if constexpr (std::is_same_v<E, Entry>) partition_blocks(left, right, *first, less);
+			auto* cut = std::partition(left, right, [&](const E& x) { return less(x, *first); }) - 1;
+			std::iter_swap(first, cut);
+			if (cut == nth) return;
+			if (cut < nth) first = cut + 1;
+			else last = cut;
+		}
+		std::nth_element(first, nth, last, less);
+	}
 	std::uint32_t construct(int begin, int end) {
 		std::uint32_t id = std::uint32_t(nodes_.size());
 		Node node{points_[begin].point, points_[begin].point, begin, end, points_[begin].index};
@@ -89,9 +147,9 @@ class KDTree {
 		for (int d = 1; d < Dimension; ++d)
 			if (Wide(node.upper[axis]) - Wide(node.lower[axis]) < Wide(node.upper[d]) - Wide(node.lower[d])) axis = d;
 		int middle = begin + (end - begin) / 2;
-		std::nth_element(points_.begin() + begin, points_.begin() + middle, points_.begin() + end,
+		select_nth(points_.data() + begin, points_.data() + middle, points_.data() + end,
 			[axis](const Entry& a, const Entry& b) {
-				return a.point[axis] < b.point[axis] || (a.point[axis] == b.point[axis] && a.index < b.index);
+				return a.point[axis] == b.point[axis] ? a.index < b.index : a.point[axis] < b.point[axis];
 			});
 		construct(begin, middle);
 		nodes_[id].right = construct(middle, end);
@@ -111,29 +169,33 @@ class KDTree {
 			}
 			return;
 		}
+		if (node.lower == node.upper && node.minimum != exclude) {
+			neighbor_type candidate{node.minimum, distance(query, node.lower)};
+			if (Less{}(candidate, best)) best = candidate;
+			return;
+		}
 		std::uint32_t first = id + 1, second = node.right;
 		Distance a = lower_bound(nodes_[first], query), b = lower_bound(nodes_[second], query);
 		if (Less{}({nodes_[second].minimum, b}, {nodes_[first].minimum, a})) std::swap(first, second), std::swap(a, b);
 		if (promising(a, first, best)) nearest_node(first, query, exclude, best);
 		if (promising(b, second, best)) nearest_node(second, query, exclude, best);
 	}
-	void nearest_k_node(std::uint32_t id, const point_type& query, int k, int exclude, Heap& heap) const {
+	template<class Add, class Accept>
+	void nearest_k_node(std::uint32_t id, const point_type& query, int exclude, const Accept& accept, Add& add) const {
 		const auto& node = nodes_[id];
 		if (!node.right) {
 			for (int i = node.begin; i < node.end; ++i) {
 				const auto& point = points_[i];
 				if (point.index == exclude) continue;
-				neighbor_type candidate{point.index, distance(query, point.point)};
-				if (int(heap.size()) < k) heap.push(candidate);
-				else if (Less{}(candidate, heap.top())) heap.replace_top(candidate);
+				add({point.index, distance(query, point.point)});
 			}
 			return;
 		}
 		std::uint32_t first = id + 1, second = node.right;
 		Distance a = lower_bound(nodes_[first], query), b = lower_bound(nodes_[second], query);
 		if (Less{}({nodes_[second].minimum, b}, {nodes_[first].minimum, a})) std::swap(first, second), std::swap(a, b);
-		if (int(heap.size()) < k || promising(a, first, heap.top())) nearest_k_node(first, query, k, exclude, heap);
-		if (int(heap.size()) < k || promising(b, second, heap.top())) nearest_k_node(second, query, k, exclude, heap);
+		if (accept({nodes_[first].minimum, a})) nearest_k_node(first, query, exclude, accept, add);
+		if (accept({nodes_[second].minimum, b})) nearest_k_node(second, query, exclude, accept, add);
 	}
 	static bool nonempty_box(const point_type& lower, const point_type& upper) {
 		for (int d = 0; d < Dimension; ++d) if (!(lower[d] < upper[d])) return false;
@@ -204,13 +266,44 @@ class KDTree {
 		assert(k >= 0);
 		check_point(query);
 		check_exclude(exclude);
-		k = std::min(k, size() - (exclude != -1));
+		int available = size() - (exclude != -1);
+		k = std::min(k, available);
 		if (!k) return {};
 		if (k == 1) return {*nearest(query, exclude)};
-		Heap heap;
-		heap.reserve(k);
-		nearest_k_node(0, query, k, exclude, heap);
-		auto result = heap.values();
+		std::vector<neighbor_type> result;
+		if (k == available) {
+			result.reserve(k);
+			for (const auto& point : points_)
+				if (point.index != exclude) result.push_back({point.index, distance(query, point.point)});
+		} else if (k <= 32) {
+			Heap heap;
+			heap.reserve(k);
+			auto accept = [&](neighbor_type bound) { return int(heap.size()) < k || Less{}(bound, heap.top()); };
+			auto add = [&](neighbor_type candidate) {
+				if (int(heap.size()) < k) heap.push(candidate);
+				else if (Less{}(candidate, heap.top())) heap.replace_top(candidate);
+			};
+			nearest_k_node(0, query, exclude, accept, add);
+			result = heap.values();
+		} else {
+			neighbor_type limit{std::numeric_limits<int>::max(), std::numeric_limits<Distance>::max()};
+			auto capacity = std::min(std::size_t(available), std::size_t(k) * 2);
+			result.reserve(capacity);
+			auto trim = [&] {
+				select_nth(result.data(), result.data() + k - 1, result.data() + result.size(), Less{});
+				result.resize(k);
+				limit = result.back();
+			};
+			auto accept = [&](neighbor_type bound) { return Less{}(bound, limit); };
+			auto add = [&](neighbor_type candidate) {
+				if (!accept(candidate)) return;
+				result.push_back(candidate);
+				if (int(result.size()) == k) limit = *std::max_element(result.begin(), result.end(), Less{});
+				else if (result.size() == capacity) trim();
+			};
+			nearest_k_node(0, query, exclude, accept, add);
+			if (int(result.size()) > k) trim();
+		}
 		std::sort(result.begin(), result.end(), Less{});
 		return result;
 	}
