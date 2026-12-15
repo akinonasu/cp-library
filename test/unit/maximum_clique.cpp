@@ -42,6 +42,7 @@ void brute(int n, const Edges &edges) {
 		if (clique) omega = std::max(omega, std::popcount(mask));
 	}
 	check(n, edges, alpha, omega);
+	if (n <= 6) check(65, edges, alpha + 65 - n, std::max(1, omega));
 	if (n >= 7) {
 		const int total = 131;
 		auto dense = edges, sparse = edges;
@@ -64,6 +65,44 @@ int main() {
 				if (bits >> k++ & 1) edges.emplace_back(u, v);
 			brute(n, edges);
 		}
+	}
+	{
+		Edges edges;
+		for (int i = 1; i < 40; ++i) {
+			edges.emplace_back(0, i + 40);
+			edges.emplace_back(i, 40);
+			edges.emplace_back(40, i);
+		}
+		edges.emplace_back(0, 40);
+		edges.emplace_back(1, 41);
+		check(85, edges, 82, 2);
+		edges.emplace_back(80, 81);
+		edges.emplace_back(81, 82);
+		edges.emplace_back(82, 80);
+		check(85, edges, 80, 3);
+	}
+	{
+		Edges edges;
+		for (int i = 1; i < 120; i += 2) {
+			edges.emplace_back(0, i);
+			edges.emplace_back(i + 1, 0);
+			edges.emplace_back(i + 1, i);
+			edges.emplace_back(i, 0);
+		}
+		for (int i = 120; i < 188; ++i)
+			for (int j = 120; j < i; ++j) edges.emplace_back(i, j);
+		auto clique = maximum_clique(188, edges);
+		assert(clique.size() == 68 && clique.front() == 120 && clique.back() == 187);
+	}
+	{
+		constexpr int n = 100000;
+		Edges edges;
+		for (int i = 0; i < n; ++i) edges.emplace_back(i, (i + 1) % n);
+		auto clique = maximum_clique(n, edges);
+		assert(clique.size() == 2 && (clique[1] == clique[0] + 1 || clique[1] - clique[0] == n - 1));
+		auto independent = maximum_independent_set(n, edges);
+		assert(independent.size() == n / 2);
+		for (int i = 1; i < n / 2; ++i) assert(independent[i] == independent[i - 1] + 2);
 	}
 	std::mt19937 rng(611);
 	for (int t = 0; t < 100; ++t) {
