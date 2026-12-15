@@ -30,6 +30,6 @@ int main() {
 
 既定引数はありません。行と列の添字はともに $$[0,n)$$ です。$$n=1$$ では唯一の要素が $$1$$ の $$1\times 1$$ 行列を返します。$$n=2$$ または $$n\le 0$$ では `std::nullopt` を返します。$$n\ge3$$ の構築には、$$n^2$$ 個の要素を格納する領域が必要です。
 
-奇数次には Siamese 法を使います。$$n$$ が 4 の倍数なら、連番を並べて各 $$4\times4$$ ブロックの対角線上で補数を取ります。$$n\equiv2\pmod4$$ なら Strachey 法を使います。[Magic Square](https://mathworld.wolfram.com/MagicSquare.html) · [Strachey 法](https://en.wikipedia.org/wiki/Strachey_method_for_magic_squares)
+奇数次では Siamese 法と同じ配置を行ごとに計算します。$$n$$ が 4 の倍数なら、連番を並べて各 $$4\times4$$ ブロックの対角線上で補数を取ります。$$n\equiv2\pmod4$$ なら Strachey 法を使います。[Magic Square](https://mathworld.wolfram.com/MagicSquare.html) · [Strachey 法](https://en.wikipedia.org/wiki/Strachey_method_for_magic_squares)
 
 構築の時間計算量と返り値の使用空間は $$O(n^2)$$、返り値を除く追加の使用空間は $$O(1)$$ です。`std::nullopt` を返す場合は定数時間・定数空間です。

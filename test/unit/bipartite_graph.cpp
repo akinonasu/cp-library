@@ -94,6 +94,20 @@ void covering_tests() {
 	require(graph.empty() && graph.matching_size() == 0);
 }
 
+void sparse_covering() {
+	std::vector<std::vector<int>> graph(1024);
+	std::vector<std::pair<int, int>> edges{{0, 31}, {1, 63}, {32, 64}, {33, 1023}, {65, 66}};
+	for (auto [u, v] : edges) graph[u].push_back(v), graph[v].push_back(u);
+	BipartiteGraph solver(graph);
+	auto copy = solver;
+	require(solver.maximum_matching() == edges);
+	require(solver.matching_covering({1023, 64, 32, 66, 1, 31, 63, 1}) == edges);
+	require(!solver.matching_covering({31, 67}));
+	require(solver.build(std::vector<std::vector<int>>(1024)));
+	require(!solver.matching_covering({31}));
+	require(copy.matching_covering({0, 63, 32, 33, 65}) == edges);
+}
+
 void check(const std::vector<std::vector<int>>& graph) {
 	int n = static_cast<int>(graph.size()), independent_size = 0;
 	bool bipartite = false;
@@ -108,6 +122,17 @@ void check(const std::vector<std::vector<int>>& graph) {
 	}
 	BipartiteGraph solver(graph);
 	require(solver.size() == n && solver.empty() == graph.empty() && solver.is_bipartite() == bipartite);
+	std::vector<std::pair<int, int>> input_edges;
+	for (int u = 0; u < n; ++u) for (int v : graph[u]) if (u <= v) input_edges.emplace_back(v, u);
+	BipartiteGraph from_edges(n, input_edges);
+	require(from_edges.size() == n && from_edges.is_bipartite() == bipartite);
+	if (bipartite) {
+		require(from_edges.coloring() == solver.coloring());
+		require(from_edges.matching_size() == n - independent_size);
+		for (auto [u, v] : from_edges.maximum_matching())
+			require(std::find(graph[u].begin(), graph[u].end(), v) != graph[u].end());
+	}
+	require(from_edges.build(0, {}) && from_edges.maximum_matching().empty());
 	if (!bipartite) {
 		require(solver.build({}) && solver.empty() && solver.is_bipartite());
 		require(solver.maximum_independent_set().empty() && solver.maximum_matching().empty());
@@ -158,6 +183,7 @@ void check(const std::vector<std::vector<int>>& graph) {
 
 int main() {
 	covering_tests();
+	sparse_covering();
 	BipartiteGraph empty;
 	require(empty.is_bipartite() && empty.empty() && empty.matching_size() == 0);
 	require(empty.maximum_independent_set().empty() && empty.minimum_vertex_cover().empty());

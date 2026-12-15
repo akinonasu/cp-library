@@ -48,9 +48,7 @@ Location convex_contains(const std::vector<BasicPoint<T>> &polygon, const BasicP
 
 template<Coordinate T>
 std::optional<PointPair<T>> convex_diameter(const std::vector<BasicPoint<T>> &polygon) {
-	auto result = geometry::convex_diameter(integer_geometry_detail::to_geometry(polygon));
-	if (!result) return std::nullopt;
-	return PointPair<T>{result->first, result->second, std::move(result->squared_distance)};
+	return packed_convex_hull_detail::diameter<PointPair<T>>(polygon, [](Wide a, Wide b) { return a > b; });
 }
 
 template<Coordinate T>

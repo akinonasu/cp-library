@@ -11,6 +11,7 @@ int main() {
 	for (int v = 1; v < n; ++v) input.read(parents[v]);
 	HLD tree;
 	tree.build_from_parents(std::move(parents));
+	tree.prepare_lca();
 	while (q--) {
 		int u = 0, v = 0;
 		input.read(u), input.read(v);

@@ -122,6 +122,46 @@ int main() {
 		check(g, adj, n / 2);
 	}
 
+	for (int length : {8, 9, 10}) {
+		int n = length + 9;
+		GeneralMatching g(n);
+		std::vector<std::vector<unsigned char>> adj(n, std::vector<unsigned char>(n));
+		std::vector<std::uint32_t> bits(n);
+		auto add = [&](int u, int v) {
+			g.add_edge(u, v);
+			adj[u][v] = adj[v][u] = 1;
+			bits[u] |= 1U << v;
+			bits[v] |= 1U << u;
+		};
+		for (int u : {0, 3, n - 3}) add(u, u + 1), add(u + 1, u + 2), add(u + 2, u);
+		add(0, 6);
+		for (int v = 7; v < n - 3; ++v) add(v - 1, v);
+		add(n - 4, 3);
+		check(g, adj, brute(bits));
+		add(0, 3), add(3, 0), add(2, n - 1);
+		check(g, adj, brute(bits));
+	}
+	{
+		constexpr int n = 64;
+		GeneralMatching g(n);
+		std::vector<std::vector<unsigned char>> adj(n, std::vector<unsigned char>(n));
+		for (int u = n - 1; u >= 2; --u) for (int v = u - 1; v >= 0; --v) {
+			g.add_edge(u, v);
+			adj[u][v] = adj[v][u] = 1;
+		}
+		check(g, adj, n / 2);
+	}
+	{
+		constexpr int n = 90;
+		GeneralMatching g(n);
+		std::vector<std::vector<unsigned char>> adj(n, std::vector<unsigned char>(n));
+		auto add = [&](int u, int v) { g.add_edge(u, v); adj[u][v] = adj[v][u] = 1; };
+		for (int u = 0; u < 30; ++u) for (int v = 30; v < n; ++v) add(u, v);
+		check(g, adj, 30);
+		add(30, 31);
+		check(g, adj, 31);
+	}
+
 	for (int n : {129, 513}) {
 		GeneralMatching g(n);
 		std::vector<std::vector<unsigned char>> adj(n, std::vector<unsigned char>(n));

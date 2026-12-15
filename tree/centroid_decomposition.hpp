@@ -53,15 +53,12 @@ template<class T = int> class CentroidDecomposition {
 		}
 		std::vector<int> start(n + 1), adj(2 * edges.size());
 		std::vector<T> weights(distances ? adj.size() : 0);
-		for (const auto& e : edges) ++start[e.u + 1], ++start[e.v + 1];
+		for (const auto& e : edges) ++start[e.u], ++start[e.v];
 		for (int v = 0; v < n; ++v) start[v + 1] += start[v];
-		{
-			auto cursor = start;
-			for (const auto& e : edges) {
-				int a = cursor[e.u]++, b = cursor[e.v]++;
-				adj[a] = e.v, adj[b] = e.u;
-				if (distances) weights[a] = weights[b] = e.weight;
-			}
+		for (auto it = edges.rbegin(); it != edges.rend(); ++it) {
+			int a = --start[it->u], b = --start[it->v];
+			adj[a] = it->v, adj[b] = it->u;
+			if (distances) weights[a] = weights[b] = it->weight;
 		}
 		std::vector<int> work;
 		work.reserve(n);
@@ -104,24 +101,23 @@ template<class T = int> class CentroidDecomposition {
 			offsets_.resize(n + 1), offsets_[0] = 0;
 			for (int v = 0; v < n; ++v) offsets_[v + 1] = offsets_[v] + depth[v] + 1;
 			paths_.resize(offsets_.back());
-			std::vector<T> distance(n);
-			std::vector<int> previous(n);
 			for (int c : order) {
-				work.clear(), work.push_back(c), previous[c] = -1, distance[c] = T(0);
+				const int level = depth[c];
+				work.clear(), work.push_back(c);
+				paths_[offsets_[c] + level] = {c, -1, T(0)};
 				for (std::size_t i = 0; i < work.size(); ++i) {
 					int v = work[i];
-					paths_[offsets_[v] + depth[c]] = {c, -1, distance[v]};
+					const auto pos = offsets_[v] + level;
+					auto &entry = paths_[pos];
+					if (level) paths_[pos - 1].branch = c;
 					for (int j = start[v]; j < start[v + 1]; ++j) {
 						int u = adj[j];
-						if (u == previous[v] || depth[u] < depth[c]) continue;
-						previous[u] = v, distance[u] = distance[v] + weights[j];
+						if (u == entry.branch || depth[u] < level) continue;
+						paths_[offsets_[u] + level] = {c, v, T(entry.distance + weights[j])};
 						work.push_back(u);
 					}
 				}
 			}
-			for (int v = 0; v < n; ++v)
-				for (std::size_t i = offsets_[v]; i + 1 < offsets_[v + 1]; ++i)
-					paths_[i].branch = paths_[i + 1].centroid;
 		}
 		built_ = true, distances_ = distances;
 	}

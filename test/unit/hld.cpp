@@ -20,7 +20,7 @@ std::vector<int> naive_path(const std::vector<int> &parent, const std::vector<in
 	return a;
 }
 
-void check(HLD &tree, int root, std::mt19937 &random, bool from_parents = false) {
+void check(HLD &tree, int root, std::mt19937 &random, bool from_parents = false, int prepare = 0) {
 	int n = tree.n;
 	std::vector<std::vector<int>> adj(n);
 	for (auto [u, v] : tree.edges) adj[u].push_back(v), adj[v].push_back(u);
@@ -36,6 +36,8 @@ void check(HLD &tree, int root, std::mt19937 &random, bool from_parents = false)
 	for (int i = n - 1; i > 0; --i) sizes[parent[queue[i]]] += sizes[queue[i]];
 	if (from_parents) tree.build_from_parents(parent);
 	else tree.build(root);
+	if (prepare & 1) tree.prepare_lca();
+	if (prepare & 2) tree.prepare_ancestor();
 	assert(tree.parent == parent && tree.depth == depth && tree.size == sizes);
 	std::vector<int> sorted = tree.order;
 	std::sort(sorted.begin(), sorted.end());
@@ -120,6 +122,8 @@ void check(HLD &tree, int root, std::mt19937 &random, bool from_parents = false)
 int main() {
 	HLD empty;
 	empty.build();
+	empty.prepare_lca();
+	empty.prepare_ancestor();
 	empty.build();
 	empty.build_from_parents({});
 	assert(empty.order.empty() && empty.parent.empty());
@@ -151,9 +155,14 @@ int main() {
 			}
 			std::shuffle(tree.edges.begin(), tree.edges.end(), random);
 			check(tree, label[0], random);
-			check(tree, random() % n, random);
-			check(tree, random() % n, random, true);
+			check(tree, random() % n, random, false, 1);
+			check(tree, random() % n, random, true, 2);
+			check(tree, random() % n, random, true, 3);
 			auto copy = tree;
+			for (int v = 0; v < n; ++v) {
+				int u = random() % n;
+				assert(copy.jump(u, v, copy.dist(u, v)) == v);
+			}
 			check(copy, random() % n, random, true);
 		}
 	}
@@ -175,9 +184,13 @@ int main() {
 	for (int v = 1; v < balanced.n; ++v) balanced.add_edge((v - 1) / 2, v);
 	balanced.build();
 	balanced.build_from_parents(balanced.parent);
+	balanced.prepare_ancestor();
+	balanced.prepare_lca();
 	for (int i = 0; i < 10000; ++i) {
 		int u = random() % balanced.n, v = random() % balanced.n;
 		auto expected = naive_path(balanced.parent, balanced.depth, u, v);
+		int k = random() % expected.size();
+		assert(balanced.jump(u, v, k) == expected[k]);
 		std::vector<int> actual;
 		for (auto [l, r, reverse] : balanced.path(u, v)) {
 			if (reverse)

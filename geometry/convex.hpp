@@ -9,6 +9,7 @@
 #include <limits>
 #include <numeric>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace geometry {
@@ -140,22 +141,9 @@ Location convex_contains(const std::vector<Point<T>> &polygon, Point<T> p, Real 
 
 template <class T>
 std::optional<PointPair<T>> convex_diameter(const std::vector<Point<T>> &polygon, Real eps = epsilon) {
-	assert(polygon.size() <= std::size_t(std::numeric_limits<int>::max()));
-	int n = int(polygon.size());
-	if (!n) return std::nullopt;
-	if (n == 1) return PointPair<T>{0, 0, 0};
-	PointPair<T> result{0, 1, distance_squared(polygon[0], polygon[1])};
-	auto update = [&](int a, int b) {
-		auto d = distance_squared(polygon[a], polygon[b]);
-		if (d > result.squared_distance) result = {a, b, d};
-	};
-	for (int i = 0, j = 1; i < n; ++i) {
-		int next = (i + 1) % n;
-		while (sign(cross(polygon[i], polygon[next], polygon[(j + 1) % n]) - cross(polygon[i], polygon[next], polygon[j]), eps) > 0) j = (j + 1) % n;
-		update(i, j);
-		update(next, j);
-	}
-	return result;
+	return packed_convex_hull_detail::diameter<PointPair<T>>(polygon, [eps](const auto &a, const auto &b) {
+		return sign(a - b, eps) > 0;
+	});
 }
 
 template <class T>

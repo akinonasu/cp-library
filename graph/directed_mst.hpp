@@ -88,9 +88,47 @@ public:
 		result.parent.assign(n_, root);
 		result.parent_edge.assign(n_, -1);
 		if (n_ == 1) return result;
+		for (int id = 0; id < edge_count(); ++id) {
+			const auto &e = edges_[id];
+			if (e.to == root || e.from == e.to) continue;
+			auto &best = result.parent_edge[e.to];
+			if (best == -1 || e.cost < edges_[best].cost) best = id;
+		}
+		for (int v = 0; v < n_; ++v) if (v != root) {
+			int id = result.parent_edge[v];
+			if (id == -1) return std::nullopt;
+			result.parent[v] = edges_[id].from;
+		}
+		result.edges.assign(n_, -1);
+		result.edges[root] = n_;
+		for (int start = 0; start < n_; ++start) {
+			int v = start;
+			while (result.edges[v] == -1) {
+				result.edges[v] = start;
+				v = result.parent[v];
+			}
+			if (result.edges[v] == start) {
+				if (!contract(root, result)) return std::nullopt;
+				break;
+			}
+		}
+		result.edges.clear();
+		Wide total = 0;
+		for (int v = 0; v < n_; ++v) if (v != root) {
+			int id = result.parent_edge[v];
+			total += Wide(edges_[id].cost);
+			result.edges.push_back(id);
+		}
+		if (total < Wide(std::numeric_limits<Sum>::lowest()) || total > Wide(std::numeric_limits<Sum>::max())) throw std::overflow_error("DirectedMST cost");
+		result.cost = Sum(total);
+		return result;
+	}
+private:
+	bool contract(int root, Result &result) const {
 		std::size_t capacity = std::size_t(n_) * 2;
 		std::vector<int> representative(capacity), heap(capacity, -1), seen(capacity, -1), chosen(capacity, -1);
-		std::vector<int> upper(capacity, -1), first(capacity, -1), sibling(capacity, -1);
+		std::vector<int> upper(capacity), link(edges_.size());
+		std::copy(result.parent_edge.begin(), result.parent_edge.end(), chosen.begin());
 		for (int v = 0; v < n_; ++v) representative[v] = v;
 		auto find = [&](int v) {
 			int r = v;
@@ -99,13 +137,12 @@ public:
 			return r;
 		};
 		Heap incoming;
-		incoming.nodes.reserve(edges_.size());
+		incoming.nodes.reserve(edges_.size() - (n_ - 1));
 		for (int id = 0; id < edge_count(); ++id) {
 			const auto &e = edges_[id];
-			if (e.from == e.to || e.to == root) continue;
-			int node = int(incoming.nodes.size());
-			incoming.nodes.push_back({HeapCost(e.cost), 0, -1, -1, id, 1});
-			heap[e.to] = incoming.merge(heap[e.to], node);
+			if (e.from == e.to || e.to == root || chosen[e.to] == id) continue;
+			link[id] = heap[e.to];
+			heap[e.to] = id;
 		}
 		seen[root] = n_;
 		int count = n_;
@@ -117,13 +154,15 @@ public:
 			while (seen[v] == -1) {
 				seen[v] = start;
 				path.push_back(v);
-				int h = heap[v];
-				while (h != -1 && find(edges_[incoming.nodes[h].edge].from) == v) h = incoming.pop(h);
-				if (h == -1) return std::nullopt;
-				int id = chosen[v] = incoming.nodes[h].edge;
-				incoming.add(h, -incoming.nodes[h].key);
-				heap[v] = incoming.pop(h);
-				int next = find(edges_[id].from);
+				if (v >= n_) {
+					int h = heap[v];
+					while (h != -1 && find(edges_[incoming.nodes[h].edge].from) == v) h = incoming.pop(h);
+					if (h == -1) return false;
+					chosen[v] = incoming.nodes[h].edge;
+					incoming.add(h, -incoming.nodes[h].key);
+					heap[v] = incoming.pop(h);
+				}
+				int next = find(edges_[chosen[v]].from);
 				if (seen[next] == start) {
 					int contracted = count++;
 					representative[contracted] = contracted;
@@ -131,53 +170,29 @@ public:
 					do {
 						child = path.back(); path.pop_back();
 						upper[child] = representative[child] = contracted;
-						sibling[child] = first[contracted]; first[contracted] = child;
-						heap[contracted] = incoming.merge(heap[contracted], heap[child]);
+						if (child < n_) {
+							HeapCost best = edges_[chosen[child]].cost;
+							for (int id = heap[child]; id != -1; id = link[id]) {
+								int node = int(incoming.nodes.size());
+								incoming.nodes.push_back({HeapCost(edges_[id].cost) - best, 0, -1, -1, id, 1});
+								heap[contracted] = incoming.merge(heap[contracted], node);
+							}
+						} else heap[contracted] = incoming.merge(heap[contracted], heap[child]);
 					} while (child != next);
 					v = contracted;
 				} else v = next;
 			}
 		}
-		std::vector<int> left = std::move(seen), right = std::move(heap), stack = std::move(representative);
-		left.resize(count);
-		right.resize(count);
-		stack.clear();
-		int position = 0;
-		for (int top = 0; top < count; ++top) if (upper[top] == -1) {
-			stack.push_back(top);
-			while (!stack.empty()) {
-				int v = stack.back(); stack.pop_back();
-				if (v < 0) { right[~v] = position; continue; }
-				left[v] = position;
-				if (v < n_) { ++position; right[v] = position; }
-				else {
-					stack.push_back(~v);
-					for (int child = first[v]; child != -1; child = sibling[child]) stack.push_back(child);
-				}
-			}
+		for (int v = count - 1; v >= n_; --v) if (chosen[v] != -1) {
+			int id = chosen[v], u = edges_[id].to;
+			chosen[u] = id;
+			while ((u = upper[u]) != v) chosen[u] = -1;
 		}
-		for (int top = 0; top < count; ++top) if (upper[top] == -1 && top != root) stack.push_back(top);
-		while (!stack.empty()) {
-			int v = stack.back(), id = chosen[v]; stack.pop_back();
-			if (v < n_) { result.parent_edge[v] = id; result.parent[v] = edges_[id].from; }
-			else {
-				int target = left[edges_[id].to];
-				for (int child = first[v]; child != -1; child = sibling[child]) {
-					if (left[child] <= target && target < right[child]) chosen[child] = id;
-					stack.push_back(child);
-				}
-			}
-		}
-		Wide total = 0;
-		result.edges.reserve(std::size_t(n_) - 1);
 		for (int v = 0; v < n_; ++v) if (v != root) {
-			int id = result.parent_edge[v];
-			total += Wide(edges_[id].cost);
-			result.edges.push_back(id);
+			result.parent_edge[v] = chosen[v];
+			result.parent[v] = edges_[chosen[v]].from;
 		}
-		if (total < Wide(std::numeric_limits<Sum>::lowest()) || total > Wide(std::numeric_limits<Sum>::max())) throw std::overflow_error("DirectedMST cost");
-		result.cost = Sum(total);
-		return result;
+		return true;
 	}
 };
 

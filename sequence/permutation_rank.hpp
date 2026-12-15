@@ -33,8 +33,8 @@ inline constexpr auto factorial = [] {
 class Available {
 	std::vector<int> tree;
   public:
-	explicit Available(int n) : tree(std::size_t(n) + 1) {
-		for (std::size_t i = 1; i < tree.size(); ++i) tree[i] = int(i & -i);
+	explicit Available(int n, int width = 1) : tree(std::size_t(n) + 1) {
+		for (std::size_t i = 1; i < tree.size(); ++i) tree[i] = int(i & -i) * width;
 	}
 	int prefix(int r) const {
 		int result = 0;
@@ -114,16 +114,23 @@ Rank permutation_rank(std::span<const int> permutation) {
 		int first = 0;
 		while (first < n && permutation[first] == first) ++first;
 		if (first == n) return result;
-		permutation_order_detail::Available remaining(n - first);
-		std::vector<bool> seen(n - first);
+		std::vector<std::uint64_t> remaining((n - first + 63u) / 64);
 		for (int x : permutation.subspan(first)) {
-			if (x < first || x >= n || seen[x - first]) throw std::invalid_argument("permutation_rank");
-			seen[x - first] = true;
+			if (x < first || x >= n) throw std::invalid_argument("permutation_rank");
+			int p = x - first;
+			auto &word = remaining[p / 64];
+			const auto bit = std::uint64_t(1) << (p % 64);
+			if (word & bit) throw std::invalid_argument("permutation_rank");
+			word |= bit;
 		}
+		permutation_order_detail::Available blocks((n - first) / 64, 64);
 		for (int i = first; i < n; ++i) {
 			int x = permutation[i] - first;
-			append(remaining.prefix(x), n - i);
-			remaining.erase(x);
+			auto &word = remaining[x / 64];
+			const auto bit = std::uint64_t(1) << (x % 64);
+			append(blocks.prefix(x / 64) + std::popcount(word & (bit - 1)), n - i);
+			word ^= bit;
+			blocks.erase(x / 64);
 		}
 	}
 	return result;

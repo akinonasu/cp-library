@@ -63,7 +63,32 @@ void check() {
 	}
 }
 
+template<class F>
+void check_boundaries() {
+	using T = typename F::value_type;
+	std::mt19937 random(72536);
+	for (int n : {33, 63, 64, 65, 127, 129}) {
+		std::vector<T> xs(n), ys(n);
+		F f(n);
+		for (int i = 0; i < n; ++i) {
+			xs[i] = T(5 * i);
+			f[i] = T(random());
+		}
+		polynomial_detail::ProductTree<F> tree(xs);
+		for (int i = 0; i < n; ++i) ys[i] = f.eval(xs[i]);
+		assert(tree.evaluate(f) == ys);
+		assert(tree.interpolate(ys) == f);
+		f.resize(2 * n + 7);
+		f[2 * n] = T(13);
+		xs.back() = xs[0];
+		for (int i = 0; i < n; ++i) ys[i] = f.eval(xs[i]);
+		assert(polynomial_detail::ProductTree<F>(xs).evaluate(f) == ys);
+	}
+}
+
 int main() {
 	check<LimitedSeries<fps>>();
 	check<LimitedSeries<light_fps>>();
+	check_boundaries<fps>();
+	check_boundaries<light_fps>();
 }

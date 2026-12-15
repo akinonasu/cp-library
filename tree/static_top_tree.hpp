@@ -37,13 +37,7 @@ class StaticTopTree {
 		for (auto& value : values) vertices_.push_back({std::move(value), DP::point_identity(), {}});
 		paths_.assign(structure.paths - n, PathNode{{DP::path_identity(), DP::path_identity()}, {}});
 		points_.assign(structure.points, PointNode{{DP::point_identity(), DP::point_identity()}, {}});
-		std::vector<Path> paths(structure.paths, DP::path_identity());
-		std::vector<Point> points(structure.points, DP::point_identity());
-		auto point = [&](int id) {
-			if (id == -1) return DP::point_identity();
-			const auto& node = structure.nodes[id];
-			return node.kind == Structure::Rake ? points[node.index] : DP::add_edge(paths[node.index]);
-		};
+		if (!n) all_ = DP::path_identity();
 		for (int id : structure.order) {
 			const auto& node = structure.nodes[id];
 			Link up;
@@ -51,21 +45,29 @@ class StaticTopTree {
 				const auto& p = structure.nodes[node.parent];
 				up = {p.kind == Structure::Compress ? p.index - n : p.index, p.kind, p.right == id};
 			}
+			auto put_point = [&](const Point& value) {
+				if (up.kind == Structure::Vertex) vertices_[up.index].light = value;
+				else points_[up.index].child[up.right] = value;
+			};
+			auto put_path = [&](const Path& value) {
+				if (up.index == -1) all_ = value;
+				else if (up.kind == Structure::Compress) paths_[up.index].child[up.right] = value;
+				else put_point(DP::add_edge(value));
+			};
 			if (node.kind == Structure::Vertex) {
 				auto& v = vertices_[id];
-				v.light = point(node.left), v.up = up;
-				paths[id] = DP::add_vertex(v.light, v.info);
+				v.up = up;
+				put_path(DP::add_vertex(v.light, v.info));
 			} else if (node.kind == Structure::Compress) {
 				auto& v = paths_[node.index - n];
-				v = {{paths[structure.nodes[node.left].index], paths[structure.nodes[node.right].index]}, up};
-				paths[node.index] = DP::compress(v.child[0], v.child[1]);
+				v.up = up;
+				put_path(DP::compress(v.child[0], v.child[1]));
 			} else {
 				auto& v = points_[node.index];
-				v = {{point(node.left), point(node.right)}, up};
-				points[node.index] = DP::rake(v.child[0], v.child[1]);
+				v.up = up;
+				put_point(DP::rake(v.child[0], v.child[1]));
 			}
 		}
-		all_ = n ? paths[structure.nodes[structure.root].index] : DP::path_identity();
 		root_ = structure.root_vertex;
 		parent_ = std::move(structure.parent), edge_child_ = std::move(structure.edge_child);
 	}

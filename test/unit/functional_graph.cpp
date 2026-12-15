@@ -161,6 +161,37 @@ int main() {
 			}
 		}
 	}
+	for (int n : {31, 32, 33, 127, 128, 129, 1023, 1024, 1025, 65537}) {
+		std::vector<int> next(n);
+		next[0] = 1, next[1] = 0;
+		for (int i = 2; i < n; ++i) next[i] = i % 33 == 0 ? int(random() % i) : i - 1;
+		reused.build(next);
+		for (int trial = 0; trial < 5000; ++trial) {
+			int u = random() % n, v = random() % n, a = u, b = v;
+			while (reused.depth[a] > reused.depth[b]) a = next[a];
+			while (reused.depth[b] > reused.depth[a]) b = next[b];
+			while (a != b && reused.depth[a]) a = next[a], b = next[b];
+			assert(reused.lca(u, v) == (a == b ? a : -1));
+			auto k = random() % (reused.depth[u] + 1);
+			a = u;
+			for (auto i = k; i; --i) a = next[a];
+			assert(reused.jump(u, k) == a);
+		}
+	}
+	for (int branch : {1, 127, 510}) {
+		std::vector<int> next(513);
+		for (int v = 1; v < 512; ++v) next[v] = v - 1;
+		next[512] = branch;
+		reused.build(next);
+		for (int v = 0; v < 512; ++v) {
+			assert(reused.lca(v, 512) == std::min(v, branch));
+			assert(reused.lca(512, v) == std::min(v, branch));
+			for (int k = 0; k <= v; ++k) {
+				assert(reused.jump(v, k) == v - k);
+				assert(reused.lca(v, k) == k);
+			}
+		}
+	}
 	const int n = 500000;
 	for (int cycle_start : {0, n / 2, n - 1}) {
 		std::vector<int> to(n);

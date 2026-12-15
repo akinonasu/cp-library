@@ -337,7 +337,49 @@ void equal_and_group_cases() {
 	assert(zero.solve()->cost == 0);
 }
 
+void check_cut_capacity() {
+	for (int bits : {31, 32, 63, 64}) {
+		const Wide scale = Wide(1) << bits;
+		for (int delta : {-2, -1, 0}) {
+			ProjectSelection<> problem(2);
+			problem.add_cost(0, -scale / 2);
+			problem.add_cost(1, scale / 2 - 2 + delta);
+			problem.force_equal(0, 1);
+			auto answer = problem.solve();
+			assert(answer && answer->cost == delta - 2);
+			assert(answer->selected[0] && answer->selected[1]);
+		}
+		ProjectSelection<> symmetric(2);
+		symmetric.add_equal_cost(0, 1, false, scale / 2 - 1);
+		symmetric.force(0, false);
+		symmetric.force(1, true);
+		assert(symmetric.solve()->cost == scale / 2 - 1);
+	}
+}
+
+void check_dominant_costs() {
+	for (Wide unit : {Wide(1), Wide(1) << 58}) {
+		ProjectSelection<> p(4, {false, true, false, true});
+		p.add_cost_if(0, true, -7 * unit);
+		p.add_cost_if(1, false, 7 * unit);
+		p.add_cost_if(2, true, -unit);
+		p.add_cost_if(3, false, 2 * unit);
+		for (int i = 0; i < 7; ++i) p.add_equal_cost(0, 1, true, unit);
+		p.add_equal_cost(2, 3, true, 4 * unit);
+		p.add_cost_if(2, 3, true, true, unit);
+		auto answer = p.solve();
+		assert(answer && answer->cost == 0);
+		assert(answer->selected[0] || answer->selected[1]);
+		assert(!answer->selected[2] && answer->selected[3]);
+		p.force(0, false);
+		p.force(1, false);
+		assert(p.solve()->cost == 14 * unit);
+	}
+}
+
 int main() {
+	check_dominant_costs();
+	check_cut_capacity();
 	random_cases<int>();
 	random_cases<std::int64_t>();
 	flipped_cases<std::int8_t>();

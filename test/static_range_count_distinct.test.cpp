@@ -13,5 +13,6 @@ int main() {
 	OfflineRangeCountDistinct queries(a);
 	queries.reserve(q);
 	read_unsigned_records<2>(input, q, [&](std::uint32_t l, std::uint32_t r) { queries.add_query(l, r); });
-	for (int answer : queries.solve()) output.println(answer);
+	const auto answers = queries.solve();
+	write_unsigned_records<1>(output, answers.size(), [&](std::size_t i) { return std::array{answers[i]}; });
 }

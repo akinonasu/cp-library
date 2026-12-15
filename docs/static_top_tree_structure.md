@@ -4,12 +4,12 @@ documentation_of: //components/static_top_tree_structure.hpp
 library_category: components/tree
 ---
 
-`static_top_tree_detail::Structure` は Static Top Tree のクラスタ構造を作る内部部品です。クラスタは、木の一部をまとめて計算する単位を指します。DP の値には依存しません。構築済みの HLD を渡します。
+`static_top_tree_detail::Structure` は Static Top Tree のクラスタ構造を作る内部部品です。クラスタは、木の一部をまとめて計算する単位を指します。DP の値には依存しません。頂点数 $$n$$ の構築済みの HLD を渡します。
 
 | 操作・メンバ | 内容・返り値 | 計算量 |
 | --- | --- | --- |
 | `Structure()` | 空の構造を作る | $$O(1)$$ |
-| `Structure(tree)` / `build(tree)` | HLD から構築／再構築 | $$O(n\log n)$$ |
+| `Structure(tree)` / `build(tree)` | HLD から構築／再構築 | $$O(n)$$ |
 | `Kind` | `Vertex`・`Compress`・`Rake` の 3 種類 | —（型） |
 | `Node` | `parent`・`left`・`right`・`index`・`kind` を持つクラスタ | —（型） |
 | `nodes` | クラスタ配列。先頭 `n` 個は頂点番号に対応する `Vertex` | $$O(1)$$ |
@@ -24,4 +24,4 @@ library_category: components/tree
 
 構築・走査には再帰を使いません。
 
-構築済みの HLD の頂点数を $$n$$ として、構築は $$O(n\log n)$$ 時間、空間は $$O(n)$$、クラスタ木の高さは $$O(\log n)$$ です。
+構築・再構築には $$O(n)$$ 時間・$$O(n)$$ 空間を使います。クラスタ木の高さは $$O(\log n)$$ です。

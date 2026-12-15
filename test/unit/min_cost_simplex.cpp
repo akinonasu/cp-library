@@ -41,6 +41,22 @@ template<class Cap, class Cost> void check() {
 	}
 }
 
+void check_circulation() {
+	using Solver = flow_detail::NetworkSimplex<unsigned, std::int64_t>;
+	struct Edge { int from, to, lower, upper, cost; };
+	struct Result {
+		std::int64_t cost;
+		std::vector<int> flow, potential;
+	};
+	const std::vector<Edge> edges{{0, 1, -2, 2, -5}, {1, 0, 0, 3, 2}};
+	Result result{};
+	assert(!Solver(2, 2, 1).circulation(edges, {1, -1}, result));
+	assert(!Solver(2, 2, 10000).circulation(edges, {3, -3}, result));
+	assert(Solver(2, 2, 10000).circulation(edges, {1, -1}, result));
+	assert(result.cost == -8 && result.flow == std::vector<int>({2, 1}));
+	assert(result.potential[0] - result.potential[1] == 2);
+}
+
 void check_prices() {
 	using Cap = std::uint64_t;
 	using Cost = std::int64_t;
@@ -105,7 +121,31 @@ void check_budget_bound() {
 	}
 }
 
+void check_cost_cancellation() {
+	MinCostFlow<int, int, int> solver(4);
+	flow_detail::Graph<int> graph(4);
+	std::vector<int> costs;
+	auto add = [&](int u, int v, int cap, int cost) {
+		solver.add_edge(u, v, cap, cost);
+		graph.add_edge(u, v, cap);
+		costs.push_back(cost);
+		costs.push_back(-cost);
+	};
+	add(0, 3, 1, -1);
+	for (int v : {1, 2}) add(0, v, 1, 1200000000);
+	for (int v : {1, 2}) add(v, 3, 1, -1200000000);
+	for (int i = 0; i < 60; ++i) add(0, 0, 2, 0);
+	const std::pair<int, int> expected{3, -1};
+	assert(solver.flow(0, 3, 17) == expected);
+	graph.build();
+	assert((flow_detail::simplex_flow<int, int, int>(graph, costs, 0, 3, 17) == expected));
+	graph.reset_flow();
+	assert((flow_detail::scaling_flow<int, int, int>(graph, costs, 0, 3, 17) == expected));
+}
+
 int main() {
+	check_cost_cancellation();
+	check_circulation();
 	check_budget_bound();
 	check_prices();
 	check<int, int>();

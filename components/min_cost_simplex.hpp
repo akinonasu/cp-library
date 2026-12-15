@@ -6,6 +6,9 @@
 #include <cstdint>
 #include <optional>
 #include <type_traits>
+#include <utility>
+
+template<class, class, class> class MinCostBFlow;
 
 namespace flow_detail {
 template<class Cap, class Price = __int128_t> class NetworkSimplex {
@@ -15,7 +18,12 @@ template<class Cap, class Price = __int128_t> class NetworkSimplex {
 	int n;
 	std::vector<Edge> edges;
 	std::vector<Cost> potential;
-	std::uint64_t work = 0, budget;
+	std::uint64_t budget;
+	bool consume(std::uint64_t amount) {
+		if (amount > budget) return false;
+		budget -= amount;
+		return true;
+	}
 	bool solve(const __int128_t *balance = nullptr, Cost artificial_cost = 1) {
 		const int original_edge_count = int(edges.size());
 		potential.assign(n + 1, Cost(0));
@@ -49,13 +57,9 @@ template<class Cap, class Price = __int128_t> class NetworkSimplex {
 			connect(2 * n, 2 * vertex);
 		}
 
-		auto push_flow = [&](int entering_edge) {
+		auto push_flow = [&](int entering_edge, Cost cycle_cost) {
 			const int first = edges[entering_edge ^ 1].to;
 			const int second = edges[entering_edge].to;
-			const Cost cycle_cost =
-				edges[entering_edge].cost
-				+ potential[first] - potential[second];
-
 			Cap amount = edges[entering_edge].cap;
 			bool leave_first_side = true;
 			int leaving_vertex = second;
@@ -63,48 +67,44 @@ template<class Cap, class Price = __int128_t> class NetworkSimplex {
 			int first_ancestor = first;
 			int second_ancestor = second;
 			auto move_first_up = [&] {
-				if (++work > budget) return false;
 				if (parent[first_ancestor].down < amount) {
 					amount = parent[first_ancestor].down;
 					leaving_vertex = first_ancestor;
 					leave_first_side = true;
 				}
 				first_ancestor = parent[first_ancestor].vertex;
-				return true;
 			};
 			auto move_second_up = [&] {
-				if (++work > budget) return false;
 				if (parent[second_ancestor].up <= amount) {
 					amount = parent[second_ancestor].up;
 					leaving_vertex = second_ancestor;
 					leave_first_side = false;
 				}
 				second_ancestor = parent[second_ancestor].vertex;
-				return true;
 			};
 			if (depth[first_ancestor] >= depth[second_ancestor]) {
 				int difference = depth[first_ancestor] - depth[second_ancestor];
-				for (int i = 0; i < difference; ++i) if (!move_first_up()) return false;
+				for (int i = 0; i < difference; ++i) move_first_up();
 			} else {
 				int difference = depth[second_ancestor] - depth[first_ancestor];
-				for (int i = 0; i < difference; ++i) if (!move_second_up()) return false;
+				for (int i = 0; i < difference; ++i) move_second_up();
 			}
 			while (first_ancestor != second_ancestor) {
-				if (!move_first_up() || !move_second_up()) return false;
+				move_first_up(), move_second_up();
 			}
 			const int ancestor = first_ancestor;
+			const int distance = depth[first] + depth[second] - 2 * depth[ancestor];
+			std::uint64_t work = amount ? 2 * distance : distance;
 
 			if (amount != Cap(0)) {
 				int vertex = first;
 				while (vertex != ancestor) {
-					if (++work > budget) return false;
 					parent[vertex].up += amount;
 					parent[vertex].down -= amount;
 					vertex = parent[vertex].vertex;
 				}
 				vertex = second;
 				while (vertex != ancestor) {
-					if (++work > budget) return false;
 					parent[vertex].up -= amount;
 					parent[vertex].down += amount;
 					vertex = parent[vertex].vertex;
@@ -126,11 +126,11 @@ template<class Cap, class Price = __int128_t> class NetworkSimplex {
 			int parent_edge = entering_edge ^ (leave_first_side ? 0 : 1);
 
 			while (new_parent != leaving_vertex) {
-				if (++work > budget) return false;
+				++work;
 				int new_depth = depth[new_parent];
 				int tour_index = 2 * vertex;
 				while (tour_index != 2 * vertex + 1) {
-					if (++work > budget) return false;
+					++work;
 					if ((tour_index & 1) == 0) {
 						new_depth++;
 						potential[tour_index / 2] += potential_difference;
@@ -158,7 +158,7 @@ template<class Cap, class Price = __int128_t> class NetworkSimplex {
 			}
 			edges[parent_edge].cap = parent_capacities.first;
 			edges[parent_edge ^ 1].cap = parent_capacities.second;
-			return true;
+			return consume(work);
 		};
 
 		if (original_edge_count / 32 >= n && original_edge_count) {
@@ -169,93 +169,61 @@ template<class Cap, class Price = __int128_t> class NetworkSimplex {
 				int entering = -1;
 				for (int scanned = 0; scanned < int(edges.size());) {
 					const int count = std::min({block, (int(edges.size()) - edge) / 2, (int(edges.size()) - scanned) / 2});
-					work += 2 * count;
-					if (work > budget) return false;
+					if (!consume(2 * count)) return false;
 					const int end = edge + 2 * count;
 					for (; edge < end; edge += 2) {
 						const auto &f = edges[edge], &r = edges[edge + 1];
 						const Cost cost = f.cost + potential[r.to] - potential[f.to];
-						if (cost < best && f.cap) best = cost, entering = edge;
-						else if (-cost < best && r.cap) best = -cost, entering = edge + 1;
+						const int arc = edge + (cost > 0);
+						const Cost reduced = edges[arc].cap ? std::min<Cost>(cost, -cost) : 0;
+						if (reduced < best) best = reduced, entering = arc;
 					}
 					scanned += 2 * count;
 					if (edge == int(edges.size())) edge = 0;
 					if (entering >= 0) break;
 				}
 				if (entering < 0) break;
-				if (!push_flow(entering)) return false;
+				if (!push_flow(entering, best)) return false;
 			}
 		} else {
 			const int candidate_limit = std::max(
-				int(0.2 * std::sqrt(double(original_edge_count))), 10
+				int(0.2 * std::sqrt(double(original_edge_count))), 20
 			);
-			const int minor_limit = std::max(candidate_limit / 10, 3);
-			std::vector<int> candidates;
-			candidates.reserve(candidate_limit);
-
-			auto minor_pivot = [&] {
-				Cost best_cost = Cost(0);
-				int best_edge = -1;
-				int index = 0;
-				while (index < int(candidates.size())) {
-					if (++work > budget) return false;
-					int edge = candidates[index];
-					if (edges[edge].cap == Cap(0)) {
-						candidates[index] = candidates.back();
-						candidates.pop_back();
-						continue;
-					}
-					Cost reduced_cost =
-						edges[edge].cost
-						+ potential[edges[edge ^ 1].to]
-						- potential[edges[edge].to];
-					if (reduced_cost >= Cost(0)) {
-						candidates[index] = candidates.back();
-						candidates.pop_back();
-						continue;
-					}
-					if (reduced_cost < best_cost) {
-						best_cost = reduced_cost;
-						best_edge = edge;
-					}
-					++index;
-				}
-				if (best_edge == -1) return false;
-				return push_flow(best_edge);
-			};
-
+			const int minor_limit = std::max(candidate_limit / 10, 12);
+			constexpr int block = 8;
+			std::vector<int> candidates(candidate_limit + block);
 			int edge = 0;
 			while (true) {
-				for (int iteration = 0; iteration < minor_limit; ++iteration) {
-					if (++work > budget) return false;
-					if (!minor_pivot()) break;
-				}
-
-				if (work > budget) return false;
-				Cost best_cost = Cost(0);
-				int best_edge = -1;
-				candidates.clear();
-				for (int scanned = 0; scanned < int(edges.size()); ++scanned) {
-					if (++work > budget) return false;
-					if (edges[edge].cap != Cap(0)) {
-						Cost reduced_cost =
-							edges[edge].cost
-							+ potential[edges[edge ^ 1].to]
-							- potential[edges[edge].to];
-						if (reduced_cost < Cost(0)) {
-							if (reduced_cost < best_cost) {
-								best_cost = reduced_cost;
-								best_edge = edge;
-							}
-							candidates.push_back(edge);
-							if (int(candidates.size()) == candidate_limit) break;
-						}
+				int count = 0;
+				for (int left = int(edges.size()); left && count < candidate_limit;) {
+					const int scan = std::min({2 * block, left, int(edges.size()) - edge});
+					if (!consume(scan)) return false;
+					left -= scan;
+					for (int stop = edge + scan; edge < stop; edge += 2) {
+						const Cost cost = edges[edge].cost + potential[edges[edge + 1].to] - potential[edges[edge].to];
+						const int arc = edge + (cost > 0);
+						candidates[count] = arc;
+						count += (cost != 0) & (edges[arc].cap != Cap(0));
 					}
-					++edge;
 					if (edge == int(edges.size())) edge = 0;
 				}
-				if (candidates.empty()) break;
-				if (!push_flow(best_edge)) return false;
+				if (!count) break;
+				for (int iteration = 0; iteration < minor_limit && count; ++iteration) {
+					if (!consume(count)) return false;
+					int used = 0, best = -1;
+					Cost lowest = 0;
+					for (int i = 0; i < count; ++i) {
+						const int e = candidates[i];
+						const Cost cost = edges[e].cost + potential[edges[e ^ 1].to] - potential[edges[e].to];
+						if (cost < lowest) best = used, lowest = cost;
+						candidates[used] = e;
+						used += cost < 0;
+					}
+					if (best == -1) break;
+					if (!push_flow(candidates[best], lowest)) return false;
+					count = used - 1;
+					candidates[best] = candidates[count];
+				}
 			}
 		}
 
@@ -267,12 +235,11 @@ template<class Cap, class Price = __int128_t> class NetworkSimplex {
 		return true;
 	}
 
-public:
-	NetworkSimplex(int vertices, int m, std::uint64_t budget) : n(vertices), budget(budget) {
-		edges.reserve(2 * (std::size_t(n) + m));
-	}
+	template<class, class, class> friend class ::MinCostBFlow;
+	enum class Status { optimal, infeasible, stopped };
 	template<class Input, class Result>
-	bool circulation(const Input& input, std::vector<__int128_t> balance, Result& result) {
+	Status try_circulation(const Input& input, std::vector<__int128_t> balance, Result& result,
+		int s = -1, int t = -1, __int128_t lower = 0, __int128_t upper = 0) {
 		using OutputCost = typename decltype(result.potential)::value_type;
 		using Total = decltype(result.cost);
 		__int128_t maximum = 0;
@@ -284,23 +251,41 @@ public:
 			edges.push_back({e.to, Cap(__int128_t(e.upper) - base), Cost(e.cost)});
 			edges.push_back({e.from, Cap(__int128_t(base) - e.lower), Cost(-__int128_t(e.cost))});
 		}
+		if (s >= 0) {
+			balance[s] += lower, balance[t] -= lower;
+			if (lower < upper) {
+				edges.push_back({s, Cap(upper - lower), 0});
+				edges.push_back({t, 0, 0});
+			}
+		}
+		const int artificial = int(edges.size());
 		__int128_t penalty = maximum * n + 1;
-		if (penalty > std::numeric_limits<Price>::max() / 8 || !solve(balance.data(), Price(penalty))) return false;
+		if (penalty > std::numeric_limits<Price>::max() / 8 || !solve(balance.data(), Price(penalty))) return Status::stopped;
 		for (int v = 0; v < n; ++v)
-			if (edges[2 * (input.size() + v) + (balance[v] >= 0)].cap) return false;
+			if (edges[artificial + 2 * v + (balance[v] >= 0)].cap) return Status::infeasible;
 		for (int v = 0; v < n; ++v)
-			if (potential[v] < std::numeric_limits<OutputCost>::min() || potential[v] > std::numeric_limits<OutputCost>::max()) return false;
+			if (potential[v] < std::numeric_limits<OutputCost>::min() || potential[v] > std::numeric_limits<OutputCost>::max()) return Status::stopped;
 		result.potential.assign(potential.begin(), potential.begin() + n);
-		result.flow.reserve(input.size());
-		using Sum = std::conditional_t<std::is_integral_v<Total> || std::is_same_v<Total, __int128_t>, __uint128_t, Total>;
+		result.flow.reserve(input.size() + (lower < upper));
+		using Sum = CostSum<Total>;
 		Sum sum = 0;
 		for (std::size_t i = 0; i < input.size(); ++i) {
 			auto value = __int128_t(input[i].lower) + edges[2 * i + 1].cap;
 			result.flow.push_back(value);
 			sum += Sum(value * input[i].cost);
 		}
+		if (lower < upper) result.flow.push_back(lower + edges[artificial - 1].cap);
 		result.cost = Total(sum);
-		return true;
+		return Status::optimal;
+	}
+
+public:
+	NetworkSimplex(int vertices, int m, std::uint64_t budget) : n(vertices), budget(budget) {
+		edges.reserve(2 * (std::size_t(n) + m));
+	}
+	template<class Input, class Result>
+	bool circulation(const Input& input, std::vector<__int128_t> balance, Result& result) {
+		return try_circulation(input, std::move(balance), result) == Status::optimal;
 	}
 	template<class Cost>
 	NetworkSimplex(const Graph<Cap>& graph, const std::vector<Cost>& costs, int s, int t, Cap limit, std::uint64_t budget,
@@ -320,13 +305,13 @@ public:
 	template<class Cost, class Total>
 	std::optional<std::pair<Cap, Total>> run(Graph<Cap>& graph, const std::vector<Cost>& costs) {
 		if (!solve()) return std::nullopt;
-		Total total = 0;
+		CostSum<Total> total = 0;
 		for (std::size_t i = 0; i < graph.arcs.size(); i += 2) {
-			total += Total((__int128_t(edges[i ^ 1].cap) - __int128_t(graph.arcs[i ^ 1].cap)) * __int128_t(costs[i]));
+			total += CostSum<Total>((__int128_t(edges[i ^ 1].cap) - __int128_t(graph.arcs[i ^ 1].cap)) * __int128_t(costs[i]));
 			graph.arcs[i].cap = edges[i].cap;
 			graph.arcs[i ^ 1].cap = edges[i ^ 1].cap;
 		}
-		return std::pair<Cap, Total>{edges[graph.arcs.size() + 1].cap, total};
+		return std::pair<Cap, Total>{edges[graph.arcs.size() + 1].cap, Total(total)};
 	}
 };
 

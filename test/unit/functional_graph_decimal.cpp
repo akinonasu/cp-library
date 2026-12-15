@@ -44,6 +44,17 @@ int main() {
 	}
 	check({0}, std::string(100'000, '9'));
 	check({1, 2, 3, 4, 2, 5, 6, 7}, std::string(10'000, '0') + "3");
+	FunctionalGraph chain({1, 2, 3, 4, 5, 6, 4});
+	for (int len : {18, 19, 20, 26, 27, 28, 36, 37, 100}) {
+		for (int k = 0; k < 10; ++k) assert(chain.jump(0, std::string(len - 1, '0') + char('0' + k)) == chain.jump(0, k));
+		for (int at : {0, len / 2, len - 1}) {
+			std::string invalid(len, '9');
+			invalid[at] = 'x';
+			bool thrown = false;
+			try { chain.jump(0, invalid); } catch (const std::invalid_argument &) { thrown = true; }
+			assert(thrown);
+		}
+	}
 	FunctionalGraph self({0});
 	assert(self.jump(0, 0) == 0);
 	for (std::string_view invalid : {"", "-1", "+1", " 1", "1 ", "1a", "1.0", "-0"}) {

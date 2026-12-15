@@ -9,7 +9,7 @@
 
 namespace tree_detail {
 class LevelAncestor {
-	static constexpr unsigned stride = 2;
+	static constexpr unsigned stride = 4;
 	std::vector<int> ladder;
 	std::vector<std::size_t> sample;
 
@@ -29,32 +29,28 @@ public:
 		std::vector<std::size_t> offset(parent.size());
 		for (int v : preorder) if (parent[v] < 0 || leaf[v] != leaf[parent[v]]) {
 			int u = leaf[v], bottom = depth[u];
+			if (bottom - depth[v] < int(stride)) continue;
 			auto length = std::min<std::int64_t>(bottom + 1LL, 5LL * (bottom - depth[v] + 1));
-			auto origin = ladder.size() + bottom;
-			for (int i = 0; i < length; ++i, u = parent[u]) {
+			auto origin = ladder.size() + bottom - stride;
+			for (unsigned i = 0; i < stride; ++i) u = parent[u];
+			for (int i = stride; i < length; ++i, u = parent[u]) {
 				if (depth[u] >= depth[v]) offset[u] = origin;
 				ladder.push_back(u);
 			}
 		}
-		std::size_t time = 0;
-		std::vector<int> path;
+		auto &path = leaf;
+		std::size_t time = 0, length = 0;
 		auto visit = [&] {
 			if (++time % stride) return;
 			auto distance = time & -time;
-			sample.push_back(distance < path.size() ? offset[path[path.size() - 1 - distance]] : 0);
+			sample.push_back(distance < length ? offset[path[length - 1 - distance]] : 0);
 		};
 		for (int v : preorder) {
-			while (path.size() > static_cast<unsigned>(depth[v])) {
-				path.pop_back();
-				visit();
-			}
-			path.push_back(v);
+			while (length > unsigned(depth[v])) --length, visit();
+			path[length++] = v;
 			visit();
 		}
-		while (!path.empty()) {
-			path.pop_back();
-			visit();
-		}
+		while (length) --length, visit();
 	}
 	int ancestor(int preorder_index, int depth, unsigned k) const {
 		std::size_t time = 2 * static_cast<std::size_t>(preorder_index) + 1 - depth;

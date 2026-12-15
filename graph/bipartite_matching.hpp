@@ -2,9 +2,11 @@
 #define BIPARTITE_MATCHING_HPP
 
 #include "../components/bipartite_matching_core.hpp"
+#include "../components/radix_sort.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <numeric>
 #include <optional>
 
 class BipartiteMatching {
@@ -31,6 +33,35 @@ private:
 		return result;
 	}
 
+	static std::vector<int> all_vertices(int n) {
+		std::vector<int> result(n);
+		std::iota(result.begin(), result.end(), 0);
+		return result;
+	}
+	std::vector<int> sparse_edge_ids() const {
+		std::vector<int> result;
+		result.reserve(size_);
+		for (int i = 0; i < edge_count(); ++i) {
+			auto [u, v] = input_[i];
+			if (left_[u] == v) result.push_back(i);
+		}
+		auto key = [&](int i) { return unsigned(input_[i].first); };
+		stable_radix_sort(result, key);
+		result.erase(std::unique(result.begin(), result.end(), [&](int i, int j) { return key(i) == key(j); }), result.end());
+		return result;
+	}
+	std::vector<std::pair<int, int>> sparse_edges() const {
+		std::vector<std::pair<int, int>> result;
+		result.reserve(size_);
+		if (edge_count() < r_) {
+			for (int id : sparse_edge_ids()) result.push_back(input_[id]);
+		} else {
+			for (int v = 0; v < r_; ++v) if (right_[v] >= 0) result.emplace_back(right_[v], v);
+			stable_radix_sort(result, [](const auto& edge) { return unsigned(edge.first); });
+		}
+		return result;
+	}
+
 public:
 	explicit BipartiteMatching(int l, int r) : l_(l), r_(r), left_(l, -1), right_(r, -1) {
 		assert(l >= 0 && r >= 0 && std::int64_t(l) + r < std::numeric_limits<int>::max());
@@ -51,7 +82,7 @@ public:
 	std::pair<int, int> get_edge(int id) const { assert(0 <= id && id < edge_count()); return input_[id]; }
 	int build() {
 		if (!dirty_) return size_;
-		if (size_ < std::min(l_, r_)) {
+		if (size_ < edge_count() && size_ < std::min(l_, r_)) {
 			bool transpose = l_ > r_;
 			bipartite_matching_detail::CSR graph(transpose ? r_ : l_, input_, transpose);
 			size_ += bipartite_matching_detail::augment(graph, transpose ? right_ : left_, transpose ? left_ : right_);
@@ -71,38 +102,81 @@ public:
 		for (int u : required.left) { assert(0 <= u && u < l_); covered = covered && left_[u] >= 0; }
 		for (int v : required.right) { assert(0 <= v && v < r_); covered = covered && right_[v] >= 0; }
 		if (covered) {
+			const std::size_t count = required.left.size() + required.right.size();
+			if (count <= std::size_t(l_) / 16) {
+				std::vector<int> ids;
+				ids.reserve(count);
+				ids.insert(ids.end(), required.left.begin(), required.left.end());
+				for (int v : required.right) ids.push_back(right_[v]);
+				stable_radix_sort(ids, [](int u) { return unsigned(u); });
+				ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+				std::vector<std::pair<int, int>> result;
+				result.reserve(ids.size());
+				for (int u : ids) result.emplace_back(u, left_[u]);
+				return result;
+			}
 			std::vector<unsigned char> selected(l_);
 			for (int u : required.left) selected[u] = 1;
 			for (int v : required.right) selected[right_[v]] = 1;
-			std::vector<std::pair<int, int>> result;
-			result.reserve(std::min(std::size_t(size_), required.left.size() + required.right.size()));
-			for (int u = 0; u < l_; ++u) if (selected[u]) result.emplace_back(u, left_[u]);
+			std::vector<std::pair<int, int>> result(std::min(std::size_t(size_), count));
+			std::size_t i = 0;
+			for (int u = 0; u < l_ && i < result.size(); ++u) {
+				result[i] = {u, left_[u]};
+				i += selected[u];
+			}
+			result.resize(i);
 			return result;
 		}
 		return bipartite_matching_detail::matching_covering(l_, r_, input_, required.left, required.right);
 	}
 	std::vector<std::pair<int, int>> edges() {
 		build();
+		if (!size_) return {};
+		if (std::min(r_, edge_count()) <= l_ / 32) return sparse_edges();
 		std::vector<std::pair<int, int>> result;
-		result.reserve(size_);
-		for (int u = 0; u < l_; ++u) if (left_[u] >= 0) result.emplace_back(u, left_[u]);
+		if (size_ < l_) {
+			result.resize(size_);
+			for (int u = 0, i = 0; i < size_; ++u) {
+				result[i] = {u, left_[u]};
+				i += left_[u] >= 0;
+			}
+		} else {
+			result.reserve(size_);
+			for (int u = 0; u < l_; ++u) result.emplace_back(u, left_[u]);
+		}
 		return result;
 	}
 	std::vector<int> matching_edge_ids() {
 		build();
+		if (!size_) return {};
+		if (edge_count() <= l_ / 32) return sparse_edge_ids();
 		std::vector<int> ids(l_, -1), result;
 		for (int i = 0; i < edge_count(); ++i) {
 			auto [u, v] = input_[i];
 			if (left_[u] == v && ids[u] < 0) ids[u] = i;
 		}
-		result.reserve(size_);
-		for (int id : ids) if (id >= 0) result.push_back(id);
+		if (size_ == l_) return ids;
+		result.resize(size_);
+		for (int u = 0, i = 0; i < size_; ++u) {
+			result[i] = ids[u];
+			i += ids[u] >= 0;
+		}
 		return result;
 	}
-	VertexSet minimum_vertex_cover() { return select_vertices<false, true>(analysis().from_left); }
-	VertexSet maximum_independent_set() { return select_vertices<true, false>(analysis().from_left); }
+	VertexSet minimum_vertex_cover() {
+		if (!size_) return {};
+		if (covers_left()) return {all_vertices(l_), {}};
+		return select_vertices<false, true>(analysis().from_left);
+	}
+	VertexSet maximum_independent_set() {
+		if (!size_) return {all_vertices(l_), all_vertices(r_)};
+		if (covers_left()) return {{}, all_vertices(r_)};
+		return select_vertices<true, false>(analysis().from_left);
+	}
 	std::optional<std::vector<int>> minimum_edge_cover() {
 		build();
+		if (edge_count() < l_ + r_ - size_) return std::nullopt;
+		if (size_ == l_ && size_ == r_) return matching_edge_ids();
 		std::vector<int> first_left(l_, -1), first_right(r_, -1);
 		for (int i = 0; i < edge_count(); ++i) {
 			auto [u, v] = input_[i];
@@ -125,6 +199,7 @@ public:
 		return select_vertices<true, true>(analysis().to_right);
 	}
 	std::vector<EdgeStatus> edge_classification() {
+		if (size_ == edge_count()) return std::vector<EdgeStatus>(size_, EdgeStatus::forced);
 		auto& a = analysis();
 		a.components();
 		std::vector<EdgeStatus> result(edge_count());

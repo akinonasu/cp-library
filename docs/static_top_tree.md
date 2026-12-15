@@ -42,11 +42,13 @@ long long total = dp.dp();                  // 8
 long long subtree = dp.subtree_prod(1);     // 7
 ```
 
+構築済みの HLD の頂点数を $$n$$ とします。
+
 | 操作 | 内容・返り値 | 計算量 |
 | --- | --- | --- |
 | `StaticTopTree<DP>()` | 空の木を作る | $$O(1)$$ |
-| `StaticTopTree<DP>(tree,values)` | 構築済みの HLD と頂点番号順の `vector<Vertex>` で構築 | $$O(n\log n)$$ |
-| `build(tree,values)` | 木と値を置き換えて再構築 | $$O(n\log n)$$ |
+| `StaticTopTree<DP>(tree,values)` | 構築済みの HLD と頂点番号順の `vector<Vertex>` で構築 | $$O(n)$$ |
+| `build(tree,values)` | 木と値を置き換えて再構築 | $$O(n)$$ |
 | `size()` / `empty()` | 頂点数／空か | $$O(1)$$ |
 | `root()` | 構築時の根。空なら `-1` | $$O(1)$$ |
 | `parent(v)` | 元の木の親。根では `-1` | $$O(1)$$ |
@@ -83,4 +85,4 @@ DP には次の型と static 関数を定義します。値はコピー・代入
 
 `all_prod`・`subtree_prod` も `Path` を返すため、固定根の答えとして使う際には DP に応じた取り出し方を使います。例えば行列を `Path` にする DP では、末尾に空の子の状態を表すベクトルを掛けます。`dp` はその処理を `add_edge` で行う場合に使えます。
 
-DP の型・演算を定数時間・定数空間とすると、HLD 構築後の構築・再構築は $$O(n\log n)$$ 時間、空間は $$O(n)$$ です。`set`・`subtree_prod`・`prod` は $$O(\log n)$$、それ以外の操作は $$O(1)$$ です。
+DP の型・演算を定数時間・定数空間とすると、構築・再構築には $$O(n)$$ 時間・$$O(n)$$ 空間を使います。構築後の保持領域は $$O(n)$$、各操作の追加領域は $$O(1)$$ です。`set`・`subtree_prod`・`prod` は $$O(\log n)$$、それ以外の操作は $$O(1)$$ です。

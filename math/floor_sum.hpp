@@ -31,31 +31,26 @@ constexpr std::pair<U, R> normalize(A value, U m) {
 
 template <class R, class V>
 constexpr R sum(V n, V m, V a, V b) {
+	using W = std::conditional_t<sizeof(V) <= 4, U, __uint128_t>;
 	R result = 0;
-	bool negative = false;
-	for (;;) {
-		R value = 0;
-		if (a >= m) {
-			value += triangular<R>(n) * R(a / m);
-			a %= m;
-		}
-		if (b >= m) {
-			value += R(n) * R(b / m);
-			b %= m;
-		}
-		using W = std::conditional_t<sizeof(V) <= 4, U, __uint128_t>;
-		W z = W(a) * (n - 1) + b;
-		if (z < m) return result + (negative ? R(0) - value : value);
+	auto step = [&]() {
+		const W z = W(a) * (n - 1) + b;
+		if (z < m) return false;
 		V next;
 		if constexpr (sizeof(V) <= 4) next = z / m;
 		else next = z >> 64 ? V(z / m) : V(U(z) / m);
-		value += R(n - 1) * R(next);
-		result += negative ? R(0) - value : value;
-		n = next;
 		b = m - b - 1;
-		std::swap(a, m);
-		negative = !negative;
-	}
+		result = triangular<R>(next) * (m / a) + R(next) * (b / a) - R(n - 1) * next - result;
+		b %= a;
+		const V r = m % a;
+		m = a;
+		a = r;
+		n = next;
+		return true;
+	};
+	while (step())
+		if (!step()) return R(0) - result;
+	return result;
 }
 }
 

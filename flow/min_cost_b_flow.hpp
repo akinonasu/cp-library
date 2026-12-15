@@ -141,13 +141,20 @@ class MinCostBFlow {
 		Wide sum = 0;
 		for (Wide b : balance) sum += b;
 		if (sum) return std::nullopt;
-		if (m >= 32 && !objective && (s < 0 || lower == upper) && n <= std::numeric_limits<int>::max() / 2 - m - 1) {
+		if (m && !objective && n <= std::numeric_limits<int>::max() / 2 - m - 1) {
 			Result result{Total(0), {}, {}, s < 0 ? Cap(0) : lower};
-			if (s >= 0) balance[s] += lower, balance[t] -= lower;
 			auto budget = std::max<std::uint64_t>(10000, std::min<std::uint64_t>(100000000, std::uint64_t(n) * m * 8));
-			flow_detail::NetworkSimplex<Residual, std::int64_t> solver(n, m, budget);
-			if (solver.circulation(edges_, balance, result)) return result;
-			if (s >= 0) balance[s] -= lower, balance[t] += lower;
+			using Solver = flow_detail::NetworkSimplex<Residual, std::int64_t>;
+			Solver solver(n, m + (lower < upper), budget);
+			auto status = solver.try_circulation(edges_, balance, result, s, t, lower, upper);
+			if (status == Solver::Status::infeasible) return std::nullopt;
+			if (status == Solver::Status::optimal) {
+				if (lower < upper) {
+					result.value = result.flow.back();
+					result.flow.pop_back();
+				}
+				return result;
+			}
 		}
 		MinCostFlow<Residual, Cost, Total> graph(n + 2);
 		graph.reserve(std::size_t(m) + n + (s >= 0));

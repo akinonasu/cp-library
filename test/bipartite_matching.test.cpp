@@ -1,6 +1,7 @@
 #define PROBLEM "https://judge.yosupo.jp/problem/bipartitematching"
 #include "../graph/bipartite_matching.hpp"
-#include "../components/fast_io.hpp"
+#include "../components/fast_io_bulk.hpp"
+#include <array>
 
 int main() {
 	FastInput in;
@@ -9,11 +10,10 @@ int main() {
 	in.read(l), in.read(r), in.read(m);
 	BipartiteMatching graph(l, r);
 	graph.reserve(m);
-	for (int i = 0; i < m; ++i) {
-		int u = 0, v = 0;
-		in.read(u), in.read(v);
-		graph.add_edge(u, v);
-	}
+	read_unsigned_records<2>(in, m, [&](int u, int v) { graph.add_edge(u, v); });
 	out.println(graph.build());
-	for (auto [u, v] : graph.edges()) out.write(u), out.write(' '), out.println(v);
+	const auto matching = graph.edges();
+	write_unsigned_records<2>(out, matching.size(), [&](std::size_t i) {
+		return std::array{matching[i].first, matching[i].second};
+	});
 }

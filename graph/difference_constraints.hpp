@@ -130,8 +130,16 @@ class DifferenceConstraints {
 	std::pair<std::size_t, std::size_t> add_range(int v, Cost lower, Cost upper) { return add_range(origin(), v, lower, upper); }
 	Result solve() const {
 		Result result(n_);
-		std::vector<Constraint> edges = constraints_;
+		if (std::all_of(constraints_.begin(), constraints_.end(), [](const Constraint &edge) {
+			return edge.weight >= 0 && edge.weight < std::numeric_limits<value_type>::max();
+		})) {
+			result.values_.resize(n_);
+			result.graph_ = DirectedCSR<value_type>(n_ + 1, constraints_);
+			return result;
+		}
+		std::vector<Constraint> edges;
 		edges.reserve(constraints_.size() + std::size_t(n_) + 1);
+		edges.insert(edges.end(), constraints_.begin(), constraints_.end());
 		const int source = n_ + 1;
 		for (int v = 0; v <= n_; ++v) edges.push_back({source, v, 0});
 		{

@@ -64,16 +64,19 @@ struct Result { int added; bool maximum; };
 inline Result hopcroft_karp(const CSR& graph, std::vector<int>& left, std::vector<int>& right,
 	int phases = std::numeric_limits<int>::max(), int max_distance = std::numeric_limits<int>::max()) {
 	int n = int(left.size()), added = 0;
-	std::vector<int, DefaultInitAllocator<int>> distance(n), queue(n), next(n), path(n);
+	const int active = std::min(n, int(graph.adj.size()));
+	int roots = 0;
+	std::vector<int, DefaultInitAllocator<int>> distance(n), queue(active), next(n), path(active);
+	std::fill(distance.begin(), distance.end(), -1);
+	for (int u = 0; u < n; ++u)
+		if (left[u] < 0 && graph.start[u] != graph.start[u + 1]) queue[roots++] = u;
 	for (int phase = 0; phase < phases; ++phase) {
-		int tail = 0, limit = n + 1;
-		for (int u = 0; u < n; ++u) {
-			distance[u] = left[u] < 0 ? 0 : -1;
-			if (left[u] < 0) queue[tail++] = u;
-		}
+		int tail = roots, limit = n + 1;
+		for (int i = 0; i < roots; ++i) distance[queue[i]] = 0;
 		for (int head = 0; head < tail; ++head) {
 			int u = queue[head];
 			if (distance[u] >= limit) break;
+			next[u] = graph.start[u];
 			for (int e = graph.start[u]; e < graph.start[u + 1]; ++e) {
 				int w = right[graph.adj[e]];
 				if (w < 0) limit = distance[u] + 1;
@@ -82,9 +85,9 @@ inline Result hopcroft_karp(const CSR& graph, std::vector<int>& left, std::vecto
 		}
 		if (limit == n + 1) return {added, true};
 		if (limit > max_distance) return {added, false};
-		std::copy_n(graph.start.begin(), n, next.begin());
-		for (int root = 0; root < n; ++root) if (left[root] < 0 && distance[root] == 0) {
-			int depth = 1;
+		int remaining = 0;
+		for (int i = 0; i < roots; ++i) {
+			int depth = 1, root = queue[i];
 			path[0] = root;
 			while (depth) {
 				int u = path[depth - 1];
@@ -112,7 +115,11 @@ inline Result hopcroft_karp(const CSR& graph, std::vector<int>& left, std::vecto
 				if (found) break;
 				if (!descend) distance[u] = -1, --depth;
 			}
+			if (left[root] < 0) queue[remaining++] = root;
 		}
+		if (!remaining) return {added, true};
+		for (int i = roots; i < tail; ++i) distance[queue[i]] = -1;
+		roots = remaining;
 	}
 	return {added, false};
 }
@@ -184,12 +191,9 @@ inline int degree_greedy(const CSR& graph, const CSR& reverse, std::vector<int>&
 	return added;
 }
 
-inline int warm_start(const CSR& graph, std::vector<int>& left, std::vector<int>& right, int multiplier) {
-	assert(multiplier >= 0);
+inline int warm_start(const CSR& graph, const CSR& reverse, std::vector<int>& left, std::vector<int>& right,
+	int multiplier, int deficit) {
 	int l = int(left.size()), r = int(right.size()), n = l + r, added = 0;
-	int deficit = int(std::count(left.begin(), left.end(), -1));
-	if (!deficit || !multiplier) return 0;
-	CSR reverse(r, graph);
 	std::vector<int> dl(l), dr(r), queue(n);
 	added = degree_greedy(graph, reverse, left, right, dl, dr, queue);
 	if (added == deficit) return added;
@@ -252,17 +256,122 @@ inline int warm_start(const CSR& graph, std::vector<int>& left, std::vector<int>
 	}
 }
 
+inline int warm_start(const CSR& graph, std::vector<int>& left, std::vector<int>& right, int multiplier) {
+	assert(multiplier >= 0);
+	int r = int(right.size());
+	int deficit = int(std::count(left.begin(), left.end(), -1));
+	if (!deficit || !multiplier) return 0;
+	CSR reverse(r, graph);
+	return warm_start(graph, reverse, left, right, multiplier, deficit);
+}
+
+inline int contract(const CSR& graph, const CSR& reverse, std::vector<int>& left, std::vector<int>& right,
+	int active, int bound, int multiplier) {
+	int l = int(left.size()), r = int(right.size());
+	std::vector<int> comp(l, -1), parent(l, -1), order, index(r, -1);
+	order.reserve(active);
+	int n = 0;
+	for (int u = 0; u < l; ++u) {
+		if (comp[u] >= 0 || graph.start[u] == graph.start[u + 1]) continue;
+		comp[u] = n++;
+		int head = int(order.size());
+		order.push_back(u);
+		for (; head < int(order.size()); ++head) {
+			int x = order[head];
+			for (int e = graph.start[x]; e < graph.start[x + 1]; ++e) {
+				int v = graph.adj[e], at = reverse.start[v];
+				if (reverse.start[v + 1] - at != 2) continue;
+				int y = x ^ reverse.adj[at] ^ reverse.adj[at + 1];
+				if (comp[y] >= 0) continue;
+				comp[y] = comp[x];
+				index[v] = -2;
+				parent[y] = v;
+				order.push_back(y);
+			}
+		}
+	}
+	if (8LL * (active - n) < active) return -1;
+	int count = active - n;
+	CSR reduced(n, {}, false);
+	reduced.adj.reserve(graph.adj.size() - 2 * count);
+	std::vector<int> b;
+	auto &a = left;
+	a.assign(n, -1);
+	b.reserve(std::min<std::size_t>(r, graph.adj.size() - 2 * count));
+	for (int u : order) {
+		int x = comp[u];
+		for (int e = graph.start[u]; e < graph.start[u + 1]; ++e) {
+			int v = graph.adj[e], &y = index[v];
+			if (y == -2) continue;
+			if (y == -1) {
+				y = int(b.size());
+				right[y] = v;
+				b.push_back(-1);
+			}
+			reduced.adj.push_back(y);
+			if (a[x] < 0 && b[y] < 0) a[x] = y, b[y] = x, ++count;
+		}
+		reduced.start[x + 1] = int(reduced.adj.size());
+	}
+	if (count < bound) count += warm_start(reduced, a, b, multiplier);
+	if (count < bound) count += hopcroft_karp(reduced, a, b).added;
+	for (int x = 0; x < n; ++x) order[x] = a[x] < 0 ? -1 : right[a[x]];
+	left.assign(l, -1);
+	std::fill(right.begin(), right.end(), -1);
+	for (int x = 0; x < n; ++x) {
+		if (order[x] < 0) continue;
+		int v = order[x], e = reverse.start[v];
+		while (comp[reverse.adj[e]] != x) ++e;
+		int u = reverse.adj[e];
+		for (;;) {
+			left[u] = v, right[v] = u;
+			v = parent[u];
+			if (v < 0) break;
+			int at = reverse.start[v];
+			u ^= reverse.adj[at] ^ reverse.adj[at + 1];
+		}
+	}
+	for (int u = 0; u < l; ++u) if (left[u] < 0 && parent[u] >= 0) left[u] = parent[u], right[parent[u]] = u;
+	return count;
+}
+
+struct Degrees {
+	int active = 0, twos = 0;
+	bool leaf = false;
+	explicit Degrees(const CSR& g) {
+		for (std::size_t i = 1; i < g.start.size(); ++i) {
+			int degree = g.start[i] - g.start[i - 1];
+			active += degree > 0;
+			twos += degree == 2;
+			leaf |= degree == 1;
+		}
+	}
+};
+
 inline int augment(const CSR& graph, std::vector<int>& left, std::vector<int>& right,
 	int multiplier = 16, int root_divisor = 32, int easy_phases = 8) {
+	assert(multiplier >= 0);
 	int roots = 0, n = int(left.size());
 	for (int u = 0; u < n; ++u) roots += left[u] < 0 && graph.start[u] != graph.start[u + 1];
 	if (!roots) return 0;
 	Result initial{0, false};
 	if (root_divisor > 0 && roots <= std::max(64, n / root_divisor)) initial = hopcroft_karp(graph, left, right, easy_phases);
-	if (initial.maximum || std::find(left.begin(), left.end(), -1) == left.end()) return initial.added;
-	int added = initial.added + warm_start(graph, left, right, multiplier);
-	if (std::find(left.begin(), left.end(), -1) == left.end()) return added;
-	return added + hopcroft_karp(graph, left, right).added;
+	if (initial.maximum || initial.added == roots) return initial.added;
+	if (!multiplier) return initial.added + hopcroft_karp(graph, left, right).added;
+	CSR reverse(int(right.size()), graph);
+	const Degrees a(graph), b(reverse);
+	int bound = std::min(a.active, b.active);
+	int before = a.active - roots, deficit = bound - before - initial.added;
+	if (!deficit) return initial.added;
+	if (deficit > 64 && !a.leaf && !b.leaf && std::min(a.twos, b.twos) < bound &&
+		(4LL * a.twos >= a.active || 4LL * b.twos >= b.active)) {
+		int count = a.twos > b.twos ? contract(reverse, graph, right, left, b.active, bound, multiplier)
+			: contract(graph, reverse, left, right, a.active, bound, multiplier);
+		if (count >= 0) return count - before;
+	}
+	int added = warm_start(graph, reverse, left, right, multiplier, deficit);
+	if (added < deficit) added += hopcroft_karp(graph, left, right).added;
+	return initial.added + added;
 }
 
 inline bool cover_side(std::span<const std::pair<int, int>> edges, bool transpose,
@@ -421,9 +530,98 @@ struct Analysis {
 }
 
 
-#line 5 "graph/bipartite_matching.hpp"
+#line 1 "components/radix_sort.hpp"
+
+
+
+#line 5 "components/radix_sort.hpp"
+#include <array>
 #include <cstddef>
-#line 9 "graph/bipartite_matching.hpp"
+#line 8 "components/radix_sort.hpp"
+#include <type_traits>
+#line 11 "components/radix_sort.hpp"
+
+template <int Bits, class T, class Key>
+void stable_radix_sort(std::vector<T> &values, Key &&key) {
+	static_assert(1 <= Bits && Bits <= 16);
+	constexpr unsigned buckets = 1U << Bits, mask = buckets - 1;
+	using K = std::remove_cvref_t<decltype(key(std::declval<const T &>()))>;
+	static_assert(std::is_integral_v<K> && std::is_unsigned_v<K> && sizeof(K) <= sizeof(std::uint64_t));
+	if (values.size() < 2) return;
+	if (values.size() < 256) {
+		std::stable_sort(values.begin(), values.end(), [&](const T &a, const T &b) { return key(a) < key(b); });
+		return;
+	}
+	std::uint64_t first = key(values.front()), previous = first, varying = 0;
+	bool sorted = true;
+	for (std::size_t i = 1; i < values.size(); ++i) {
+		std::uint64_t current = key(values[i]);
+		varying |= first ^ current;
+		sorted &= previous <= current;
+		previous = current;
+	}
+	if (sorted) return;
+	std::vector<T> scratch(values.size());
+	if constexpr (Bits == 11 && sizeof(K) <= 4) {
+		if (values.size() <= UINT32_MAX && (varying & mask) && ((varying >> 11) & mask) && (varying >> 22)) {
+			std::array<std::array<std::uint32_t, buckets>, 3> counts{};
+			for (const auto &value : values) {
+				std::uint32_t k = key(value);
+				++counts[0][k & mask];
+				++counts[1][(k >> 11) & mask];
+				++counts[2][k >> 22];
+			}
+			for (int pass = 0; pass < 3; ++pass) {
+				auto &count = counts[pass];
+				std::uint32_t sum = 0;
+				for (auto &x : count) {
+					auto n = x;
+					x = sum, sum += n;
+				}
+				for (auto &&value : values) scratch[count[(std::uint32_t(key(value)) >> (11 * pass)) & mask]++] = std::move(value);
+				values.swap(scratch);
+			}
+			return;
+		}
+	}
+	using Counts = std::conditional_t<(Bits <= 11), std::array<std::size_t, buckets>, std::vector<std::size_t>>;
+	Counts count = [] {
+		if constexpr (Bits <= 11) return Counts{};
+		else return Counts(buckets);
+	}();
+	for (int shift = 0; shift < 64; shift += Bits) {
+		if (!((varying >> shift) & mask)) continue;
+		std::fill(count.begin(), count.end(), 0);
+		for (const auto &value : values) ++count[(static_cast<std::uint64_t>(key(value)) >> shift) & mask];
+		std::size_t sum = 0;
+		for (auto &x : count) {
+			auto n = x;
+			x = sum, sum += n;
+		}
+		for (auto &&value : values) scratch[count[(static_cast<std::uint64_t>(key(value)) >> shift) & mask]++] = std::move(value);
+		values.swap(scratch);
+	}
+}
+
+template <class T, class Key>
+void stable_radix_sort(std::vector<T> &values, Key key) {
+	stable_radix_sort<8>(values, std::move(key));
+}
+
+namespace radix_sort_detail {
+template <int Bits = 8, class T, class Key>
+void sort_by_key(std::vector<T> &values, Key key) {
+	using K = std::remove_cvref_t<decltype(key(std::declval<const T &>()))>;
+	if constexpr (std::is_integral_v<K> && !std::is_same_v<K, bool> && sizeof(K) <= 8 && std::is_default_constructible_v<T>) {
+		using U = std::make_unsigned_t<K>;
+		constexpr U sign = std::is_signed_v<K> ? U(1) << (sizeof(K) * 8 - 1) : U(0);
+		stable_radix_sort<Bits>(values, [&](const T &value) { return U(U(key(value)) ^ sign); });
+	} else std::sort(values.begin(), values.end(), [&](const T &a, const T &b) { return key(a) < key(b); });
+}
+}
+
+
+#line 11 "graph/bipartite_matching.hpp"
 
 class BipartiteMatching {
 public:
@@ -449,6 +647,35 @@ private:
 		return result;
 	}
 
+	static std::vector<int> all_vertices(int n) {
+		std::vector<int> result(n);
+		std::iota(result.begin(), result.end(), 0);
+		return result;
+	}
+	std::vector<int> sparse_edge_ids() const {
+		std::vector<int> result;
+		result.reserve(size_);
+		for (int i = 0; i < edge_count(); ++i) {
+			auto [u, v] = input_[i];
+			if (left_[u] == v) result.push_back(i);
+		}
+		auto key = [&](int i) { return unsigned(input_[i].first); };
+		stable_radix_sort(result, key);
+		result.erase(std::unique(result.begin(), result.end(), [&](int i, int j) { return key(i) == key(j); }), result.end());
+		return result;
+	}
+	std::vector<std::pair<int, int>> sparse_edges() const {
+		std::vector<std::pair<int, int>> result;
+		result.reserve(size_);
+		if (edge_count() < r_) {
+			for (int id : sparse_edge_ids()) result.push_back(input_[id]);
+		} else {
+			for (int v = 0; v < r_; ++v) if (right_[v] >= 0) result.emplace_back(right_[v], v);
+			stable_radix_sort(result, [](const auto& edge) { return unsigned(edge.first); });
+		}
+		return result;
+	}
+
 public:
 	explicit BipartiteMatching(int l, int r) : l_(l), r_(r), left_(l, -1), right_(r, -1) {
 		assert(l >= 0 && r >= 0 && std::int64_t(l) + r < std::numeric_limits<int>::max());
@@ -469,7 +696,7 @@ public:
 	std::pair<int, int> get_edge(int id) const { assert(0 <= id && id < edge_count()); return input_[id]; }
 	int build() {
 		if (!dirty_) return size_;
-		if (size_ < std::min(l_, r_)) {
+		if (size_ < edge_count() && size_ < std::min(l_, r_)) {
 			bool transpose = l_ > r_;
 			bipartite_matching_detail::CSR graph(transpose ? r_ : l_, input_, transpose);
 			size_ += bipartite_matching_detail::augment(graph, transpose ? right_ : left_, transpose ? left_ : right_);
@@ -489,38 +716,81 @@ public:
 		for (int u : required.left) { assert(0 <= u && u < l_); covered = covered && left_[u] >= 0; }
 		for (int v : required.right) { assert(0 <= v && v < r_); covered = covered && right_[v] >= 0; }
 		if (covered) {
+			const std::size_t count = required.left.size() + required.right.size();
+			if (count <= std::size_t(l_) / 16) {
+				std::vector<int> ids;
+				ids.reserve(count);
+				ids.insert(ids.end(), required.left.begin(), required.left.end());
+				for (int v : required.right) ids.push_back(right_[v]);
+				stable_radix_sort(ids, [](int u) { return unsigned(u); });
+				ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+				std::vector<std::pair<int, int>> result;
+				result.reserve(ids.size());
+				for (int u : ids) result.emplace_back(u, left_[u]);
+				return result;
+			}
 			std::vector<unsigned char> selected(l_);
 			for (int u : required.left) selected[u] = 1;
 			for (int v : required.right) selected[right_[v]] = 1;
-			std::vector<std::pair<int, int>> result;
-			result.reserve(std::min(std::size_t(size_), required.left.size() + required.right.size()));
-			for (int u = 0; u < l_; ++u) if (selected[u]) result.emplace_back(u, left_[u]);
+			std::vector<std::pair<int, int>> result(std::min(std::size_t(size_), count));
+			std::size_t i = 0;
+			for (int u = 0; u < l_ && i < result.size(); ++u) {
+				result[i] = {u, left_[u]};
+				i += selected[u];
+			}
+			result.resize(i);
 			return result;
 		}
 		return bipartite_matching_detail::matching_covering(l_, r_, input_, required.left, required.right);
 	}
 	std::vector<std::pair<int, int>> edges() {
 		build();
+		if (!size_) return {};
+		if (std::min(r_, edge_count()) <= l_ / 32) return sparse_edges();
 		std::vector<std::pair<int, int>> result;
-		result.reserve(size_);
-		for (int u = 0; u < l_; ++u) if (left_[u] >= 0) result.emplace_back(u, left_[u]);
+		if (size_ < l_) {
+			result.resize(size_);
+			for (int u = 0, i = 0; i < size_; ++u) {
+				result[i] = {u, left_[u]};
+				i += left_[u] >= 0;
+			}
+		} else {
+			result.reserve(size_);
+			for (int u = 0; u < l_; ++u) result.emplace_back(u, left_[u]);
+		}
 		return result;
 	}
 	std::vector<int> matching_edge_ids() {
 		build();
+		if (!size_) return {};
+		if (edge_count() <= l_ / 32) return sparse_edge_ids();
 		std::vector<int> ids(l_, -1), result;
 		for (int i = 0; i < edge_count(); ++i) {
 			auto [u, v] = input_[i];
 			if (left_[u] == v && ids[u] < 0) ids[u] = i;
 		}
-		result.reserve(size_);
-		for (int id : ids) if (id >= 0) result.push_back(id);
+		if (size_ == l_) return ids;
+		result.resize(size_);
+		for (int u = 0, i = 0; i < size_; ++u) {
+			result[i] = ids[u];
+			i += ids[u] >= 0;
+		}
 		return result;
 	}
-	VertexSet minimum_vertex_cover() { return select_vertices<false, true>(analysis().from_left); }
-	VertexSet maximum_independent_set() { return select_vertices<true, false>(analysis().from_left); }
+	VertexSet minimum_vertex_cover() {
+		if (!size_) return {};
+		if (covers_left()) return {all_vertices(l_), {}};
+		return select_vertices<false, true>(analysis().from_left);
+	}
+	VertexSet maximum_independent_set() {
+		if (!size_) return {all_vertices(l_), all_vertices(r_)};
+		if (covers_left()) return {{}, all_vertices(r_)};
+		return select_vertices<true, false>(analysis().from_left);
+	}
 	std::optional<std::vector<int>> minimum_edge_cover() {
 		build();
+		if (edge_count() < l_ + r_ - size_) return std::nullopt;
+		if (size_ == l_ && size_ == r_) return matching_edge_ids();
 		std::vector<int> first_left(l_, -1), first_right(r_, -1);
 		for (int i = 0; i < edge_count(); ++i) {
 			auto [u, v] = input_[i];
@@ -543,6 +813,7 @@ public:
 		return select_vertices<true, true>(analysis().to_right);
 	}
 	std::vector<EdgeStatus> edge_classification() {
+		if (size_ == edge_count()) return std::vector<EdgeStatus>(size_, EdgeStatus::forced);
 		auto& a = analysis();
 		a.components();
 		std::vector<EdgeStatus> result(edge_count());
@@ -564,12 +835,47 @@ public:
 };
 
 
+#line 1 "components/fast_io_bulk.hpp"
+
+
+
+#line 1 "components/compiler_features.hpp"
+
+
+
+#if defined(__x86_64__) || defined(__i386__)
+#define CP_X86 1
+#else
+#define CP_X86 0
+#endif
+#if CP_X86 && defined(__GNUC__) && !defined(__clang__)
+#define CP_GCC_X86 1
+#else
+#define CP_GCC_X86 0
+#endif
+#if CP_X86 && (defined(__GNUC__) || defined(__clang__))
+#define CP_GNU_X86 1
+#else
+#define CP_GNU_X86 0
+#endif
+#if CP_GCC_X86 && defined(__linux__) && defined(__x86_64__)
+#define CP_GCC_LINUX64 1
+#else
+#define CP_GCC_LINUX64 0
+#endif
+
+
+#line 5 "components/fast_io_bulk.hpp"
+
+#line 1 "components/fast_io_output.hpp"
+
+
+
 #line 1 "components/fast_io.hpp"
 
 
 
-#line 5 "components/fast_io.hpp"
-#include <array>
+#line 6 "components/fast_io.hpp"
 #include <bit>
 #line 8 "components/fast_io.hpp"
 #include <charconv>
@@ -580,7 +886,7 @@ public:
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <type_traits>
+#line 18 "components/fast_io.hpp"
 #if defined(__unix__) || defined(__APPLE__)
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -803,7 +1109,393 @@ public:
 };
 
 
-#line 4 "test/bipartite_matching.test.cpp"
+#line 7 "components/fast_io_output.hpp"
+
+namespace fast_io_detail {
+struct BulkOutput {
+	static char *small(char *out, std::uint32_t value) {
+		unsigned n = 1 + (value >= 10) + (value >= 100) + (value >= 1000);
+		if constexpr (std::endian::native == std::endian::little) {
+			std::uint32_t word;
+			std::memcpy(&word, FastOutput::quads[value].data(), 4);
+			word >>= (4 - n) * 8;
+			std::memcpy(out, &word, 4);
+		} else std::memcpy(out, FastOutput::quads[value].data() + 4 - n, n);
+		return out + n;
+	}
+	static char *number(char *out, std::uint32_t value) {
+		if (value >= 100000000) {
+			out = small(out, value / 100000000);
+			value %= 100000000;
+			std::memcpy(out, FastOutput::quads[value / 10000].data(), 4);
+			std::memcpy(out + 4, FastOutput::quads[value % 10000].data(), 4);
+			return out + 8;
+		}
+		if (value >= 10000) {
+			out = small(out, value / 10000);
+			std::memcpy(out, FastOutput::quads[value % 10000].data(), 4);
+			return out + 4;
+		}
+		return small(out, value);
+	}
+	template<std::size_t Fields, class Read>
+#if defined(__GNUC__) || defined(__clang__)
+	[[gnu::noinline]]
+#endif
+	static void records(FastOutput &out, std::size_t count, Read read) {
+		constexpr auto bytes = 11 * Fields;
+		constexpr auto block = std::max<std::size_t>(1, (1 << 16) / bytes);
+		for (std::size_t base = 0; base < count;) {
+			const auto n = std::min(count - base, block);
+			char *begin = out.reserve(n * bytes), *p = begin;
+			for (std::size_t i = 0; i < n; ++i) {
+				auto values = read(base + i);
+				for (std::size_t j = 0; j < Fields; ++j) {
+					p = number(p, std::uint32_t(values[j]));
+					*p++ = j + 1 == Fields ? '\n' : ' ';
+				}
+			}
+			out.length += p - begin;
+			base += n;
+		}
+	}
+	static void write(FastOutput &out, std::string_view text) {
+		if (text.size() <= (1 << 16)) return out.write(text);
+		if (out.length && !out.flush()) throw std::runtime_error("output failed");
+		std::size_t done = 0;
+		while (done < text.size()) {
+			const auto written = std::fwrite(text.data() + done, 1, text.size() - done, out.file);
+			if (!written) throw std::runtime_error("output failed");
+			done += written;
+		}
+	}
+};
+
+}
+
+template<std::size_t Fields, class Read>
+void write_unsigned_records(FastOutput &output, std::size_t count, Read read) {
+	static_assert(Fields > 0 && Fields <= std::numeric_limits<std::size_t>::max() / 11);
+	fast_io_detail::BulkOutput::records<Fields>(output, count, std::move(read));
+}
+
+
+#line 10 "components/fast_io_bulk.hpp"
+
+#if CP_GCC_LINUX64
+#include <immintrin.h>
+#pragma GCC push_options
+_Pragma("GCC target(\"avx2\")")
+#pragma GCC optimize("O3")
+namespace fast_io_detail {
+struct BulkInput {
+	alignas(32) static inline constexpr auto rows = [] {
+		std::array<std::array<unsigned char, 16>, 11> r{};
+		for (int n = 0; n <= 10; ++n)
+			for (int i = 0; i < 16; ++i) r[n][i] = i < 16 - n ? 128 : i - (16 - n);
+		return r;
+	}();
+	static constexpr std::size_t kChunk = 1 << 17, kCapacity = kChunk / 4 + 66;
+
+	static unsigned separators(__m256i bytes) {
+		return unsigned(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_max_epu8(bytes, _mm256_set1_epi8(' ')), _mm256_set1_epi8(' '))));
+	}
+
+	template <bool Signed = false>
+	[[gnu::always_inline]] static __m256i two(const char *&p, __m256i &invalid, unsigned *signs = nullptr) {
+		const auto bytes = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(p));
+		const unsigned sep = separators(bytes), a = std::countr_zero(sep), b = std::countr_zero(sep & (sep - 1));
+		unsigned n0 = 0, n1 = 0;
+		if constexpr (Signed) {
+			if (a < 1 || a > 11 || b <= a + 1 || b - a - 1 > 11) [[unlikely]] {
+				invalid = _mm256_set1_epi32(-1);
+				p += std::min(b + 1, 32u);
+				*signs = 0;
+				return _mm256_setzero_si256();
+			}
+			n0 = p[0] == '-', n1 = p[a + 1] == '-';
+			*signs = n0 | (n1 << 1);
+		}
+		if (a < n0 + 1 || a - n0 > 10 || b <= a + n1 + 1 || b - a - n1 - 1 > 10) [[unlikely]] {
+			invalid = _mm256_set1_epi32(-1);
+			p += std::min(b + 1, 32u);
+			return _mm256_setzero_si256();
+		}
+		auto window = bytes;
+		if constexpr (Signed) window = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i *>(p + a + 1 + n1)), _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + n0)));
+		else window = _mm256_inserti128_si256(bytes, _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + a + 1)), 1);
+		const auto control = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[b - a - n1 - 1].data())),
+			_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[a - n0].data())));
+		const auto digits = _mm256_shuffle_epi8(_mm256_sub_epi8(window, _mm256_set1_epi8('0')), control);
+		invalid = _mm256_or_si256(invalid, _mm256_subs_epu8(digits, _mm256_set1_epi8(9)));
+		p += b + 1;
+		return _mm256_madd_epi16(_mm256_maddubs_epi16(digits, _mm256_set1_epi16(0x010a)), _mm256_set1_epi32(0x00010064));
+	}
+
+	template <bool Signed = false>
+	static std::uint32_t one(const char *&p, bool &bad) {
+		bool negative = false;
+		if constexpr (Signed) negative = *p == '-', p += negative;
+		const auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p));
+		const auto spaces = _mm_cmpeq_epi8(_mm_max_epu8(bytes, _mm_set1_epi8(' ')), _mm_set1_epi8(' '));
+		const unsigned n = std::countr_zero(unsigned(_mm_movemask_epi8(spaces)) | 0x10000u);
+		if (n < 1 || n > 10) [[unlikely]] {
+			bad = true;
+			p += std::min(n + 1, 16u);
+			return 0;
+		}
+		const auto digits = _mm_shuffle_epi8(_mm_sub_epi8(bytes, _mm_set1_epi8('0')),
+			_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[n].data())));
+		const auto invalid = _mm_subs_epu8(digits, _mm_set1_epi8(9));
+		bad |= !_mm_testz_si128(invalid, invalid);
+		const auto groups = _mm_madd_epi16(_mm_maddubs_epi16(digits, _mm_set1_epi16(0x010a)), _mm_set1_epi32(0x00010064));
+		const auto halves = _mm_madd_epi16(_mm_packus_epi32(groups, groups), _mm_set1_epi32(0x00012710));
+		const std::uint64_t value = std::uint64_t(unsigned(_mm_cvtsi128_si32(halves))) * 100000000 + unsigned(_mm_extract_epi32(halves, 1));
+		if constexpr (Signed) bad |= value > 2147483647ULL + negative;
+		else bad |= value > 0xffffffffULL;
+		p += n + 1;
+		return negative ? 0u - std::uint32_t(value) : std::uint32_t(value);
+	}
+
+	static const char *after_separator(const char *p) {
+		const unsigned mask = separators(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(p)));
+		return mask ? p + std::countr_zero(mask) + 1 : nullptr;
+	}
+
+	template <bool Signed = false>
+	static std::size_t lockstep(const char *(&streams)[4], const char *const (&end)[4], unsigned *const (&out)[4], __m256i &invalid) {
+		const char *p[4] = {streams[0], streams[1], streams[2], streams[3]};
+		std::size_t done = 0;
+		for (;;) {
+			std::ptrdiff_t left = end[0] - p[0];
+			for (int k = 1; k < 4; ++k) left = std::min(left, end[k] - p[k]);
+			const auto steps = std::min(left / 33, std::ptrdiff_t((kCapacity - done) / 2));
+			if (steps <= 0) break;
+			for (auto j = steps; j; --j, done += 2) {
+				unsigned signs0 = 0, signs1 = 0, signs2 = 0, signs3 = 0;
+				const auto g0 = two<Signed>(p[0], invalid, &signs0), g1 = two<Signed>(p[1], invalid, &signs1), g2 = two<Signed>(p[2], invalid, &signs2), g3 = two<Signed>(p[3], invalid, &signs3);
+				const auto k = _mm256_set1_epi32(0x00012710);
+				const auto h01 = _mm256_castsi256_ps(_mm256_madd_epi16(_mm256_packus_epi32(g0, g1), k));
+				const auto h23 = _mm256_castsi256_ps(_mm256_madd_epi16(_mm256_packus_epi32(g2, g3), k));
+				const auto high = _mm256_castps_si256(_mm256_shuffle_ps(h01, h23, 0x88));
+				const auto low = _mm256_castps_si256(_mm256_shuffle_ps(h01, h23, 0xdd));
+				auto max_high = _mm256_set1_epi32(42), max_low = _mm256_set1_epi32(94967295);
+				auto signs = _mm256_setzero_si256();
+				if constexpr (Signed) {
+					signs = _mm256_setr_epi32(signs0 & 1, signs1 & 1, signs2 & 1, signs3 & 1, signs0 >> 1, signs1 >> 1, signs2 >> 1, signs3 >> 1);
+					max_high = _mm256_set1_epi32(21), max_low = _mm256_add_epi32(_mm256_set1_epi32(47483647), signs);
+				}
+				const auto overflow = _mm256_or_si256(_mm256_cmpgt_epi32(high, max_high),
+					_mm256_and_si256(_mm256_cmpeq_epi32(high, max_high), _mm256_cmpgt_epi32(low, max_low)));
+				invalid = _mm256_or_si256(invalid, overflow);
+				auto value = _mm256_add_epi32(_mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)), low);
+				if constexpr (Signed) {
+					const auto mask = _mm256_sub_epi32(_mm256_setzero_si256(), signs);
+					value = _mm256_sub_epi32(_mm256_xor_si256(value, mask), mask);
+				}
+				const auto q = _mm256_permutevar8x32_epi32(value, _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7));
+				const auto q01 = _mm256_castsi256_si128(q), q23 = _mm256_extracti128_si256(q, 1);
+				_mm_storel_epi64(reinterpret_cast<__m128i *>(out[0] + done), q01);
+				_mm_storeh_pd(reinterpret_cast<double *>(out[1] + done), _mm_castsi128_pd(q01));
+				_mm_storel_epi64(reinterpret_cast<__m128i *>(out[2] + done), q23);
+				_mm_storeh_pd(reinterpret_cast<double *>(out[3] + done), _mm_castsi128_pd(q23));
+			}
+		}
+		for (int k = 0; k < 4; ++k) streams[k] = p[k];
+		return done;
+	}
+
+	template <bool Signed = false, class Emit>
+	static std::size_t chunk_blocks(const char *&p, const char *limit, std::size_t count, unsigned *const (&out)[4], Emit &&emit) {
+		const auto bytes = std::min({kChunk, 2 * (count - 32), std::size_t(limit - p) - 64}) & ~std::size_t(3);
+		const std::size_t stream = bytes / 4;
+		const char *p1 = after_separator(p + stream), *p2 = after_separator(p + 2 * stream);
+		const char *p3 = after_separator(p + 3 * stream), *last = after_separator(p + bytes);
+		if (!p1 || !p2 || !p3 || !last) return 0;
+		const char *s[4] = {p, p1, p2, p3}, *const end[4] = {p1, p2, p3, last};
+		auto invalid = _mm256_setzero_si256();
+		const auto done = lockstep<Signed>(s, end, out, invalid);
+		bool bad = !_mm256_testz_si256(invalid, invalid);
+		std::size_t n[4];
+		for (int k = 0; k < 4; ++k) {
+			n[k] = done;
+			while (s[k] < end[k] && n[k] < kCapacity) out[k][n[k]++] = one<Signed>(s[k], bad);
+			bad |= s[k] != end[k];
+		}
+		const auto parsed = n[0] + n[1] + n[2] + n[3];
+		if (bad || parsed > count) return 0;
+		for (int k = 0; k < 4; ++k) emit(out[k], n[k]);
+		p = last;
+		return parsed;
+	}
+
+	static std::size_t chunk(const char *&p, const char *limit, unsigned *dst, std::size_t count, unsigned *scratch) {
+		unsigned *const out[4] = {dst, scratch, scratch + kCapacity, scratch + 2 * kCapacity};
+		bool first = true;
+		unsigned *next = dst;
+		return chunk_blocks(p, limit, count, out, [&](const unsigned *values, std::size_t n) {
+			if (!first) std::memcpy(next, values, n * sizeof(unsigned));
+			first = false;
+			next += n;
+		});
+	}
+
+	template <bool Signed = false, class Emit>
+	static void read_blocks(FastInput &in, std::size_t count, Emit emit) {
+		std::unique_ptr<unsigned[]> scratch;
+		std::size_t done = 0;
+		bool chunks = true;
+		while (done < count) {
+			const char *p = in.current;
+			while (p != in.end && static_cast<unsigned char>(*p) <= ' ') ++p;
+			while (chunks && count - done >= 1024 && in.end - p >= 1088) {
+				if (!scratch) scratch = std::make_unique_for_overwrite<unsigned[]>(4 * kCapacity);
+				unsigned *const out[4] = {scratch.get(), scratch.get() + kCapacity, scratch.get() + 2 * kCapacity, scratch.get() + 3 * kCapacity};
+				const auto parsed = chunk_blocks<Signed>(p, in.end, count - done, out, emit);
+				if (!parsed) {
+					chunks = false;
+					break;
+				}
+				done += parsed;
+			}
+			unsigned tail[64];
+			std::size_t used = 0;
+			while (!Signed && done + 2 <= count && in.end - p >= 32) {
+				const char *next = p;
+				auto invalid = _mm256_setzero_si256();
+				const auto groups = two(next, invalid);
+				if (!_mm256_testz_si256(invalid, invalid)) break;
+				const auto halves = _mm256_madd_epi16(_mm256_packus_epi32(groups, groups), _mm256_set1_epi32(0x00012710));
+				const unsigned h0 = _mm256_extract_epi32(halves, 0), l0 = _mm256_extract_epi32(halves, 1);
+				const unsigned h1 = _mm256_extract_epi32(halves, 4), l1 = _mm256_extract_epi32(halves, 5);
+				if (h0 > 42 || (h0 == 42 && l0 > 94967295) || h1 > 42 || (h1 == 42 && l1 > 94967295)) break;
+				tail[used++] = h0 * 100000000 + l0;
+				tail[used++] = h1 * 100000000 + l1;
+				if (used == 64) {
+					emit(tail, used);
+					used = 0;
+				}
+				done += 2;
+				p = next;
+			}
+			if (used) emit(tail, used);
+			in.current = p;
+			if (done < count) {
+				std::conditional_t<Signed, std::int32_t, unsigned> value = 0;
+				in.read(value);
+				emit(reinterpret_cast<unsigned *>(&value), 1);
+				++done;
+			}
+		}
+	}
+
+	static void read(FastInput &in, unsigned *out, std::size_t count) {
+		read_blocks(in, count, [&](const unsigned *values, std::size_t n) {
+			std::memcpy(out, values, n * sizeof(unsigned));
+			out += n;
+		});
+	}
+
+};
+}
+#pragma GCC pop_options
+#endif
+
+
+namespace fast_io_detail {
+template <class Emit, class T, std::size_t... I>
+void emit_record(Emit &emit, const T *values, std::index_sequence<I...>) {
+	emit(values[I]...);
+}
+}
+
+template <class Emit>
+void read_unsigned_blocks(FastInput &input, std::size_t count, Emit emit) {
+#if CP_GCC_LINUX64
+	if (__builtin_cpu_supports("avx2")) {
+		fast_io_detail::BulkInput::read_blocks(input, count, emit);
+		return;
+	}
+#endif
+	std::uint32_t values[64];
+	while (count) {
+		const auto n = std::min<std::size_t>(count, 64);
+		for (std::size_t i = 0; i < n; ++i) input.read(values[i]);
+		emit(values, n);
+		count -= n;
+	}
+}
+
+inline void read_unsigned(FastInput &input, std::span<std::uint32_t> out) {
+	read_unsigned_blocks(input, out.size(), [&](const std::uint32_t *values, std::size_t count) {
+		std::memcpy(out.data(), values, count * sizeof(std::uint32_t));
+		out = out.subspan(count);
+	});
+}
+
+template <std::size_t Fields, class Emit>
+void read_unsigned_records(FastInput &input, std::size_t count, Emit emit) {
+	static_assert(Fields > 0);
+	if (count > std::numeric_limits<std::size_t>::max() / Fields) throw std::length_error("input size");
+	std::array<std::uint32_t, Fields> pending;
+	std::size_t used = 0;
+	constexpr auto indices = std::make_index_sequence<Fields>();
+	read_unsigned_blocks(input, count * Fields, [&](const std::uint32_t *values, std::size_t n) {
+		std::size_t i = 0;
+		if (used) {
+			while (used < Fields && i < n) pending[used++] = values[i++];
+			if (used == Fields) {
+				fast_io_detail::emit_record(emit, pending.data(), indices);
+				used = 0;
+			}
+		}
+		for (; i < n && n - i >= Fields; i += Fields) fast_io_detail::emit_record(emit, values + i, indices);
+		while (i < n) pending[used++] = values[i++];
+	});
+}
+
+template <class Emit>
+void read_signed_blocks(FastInput &input, std::size_t count, Emit emit) {
+#if CP_GCC_LINUX64
+	if (__builtin_cpu_supports("avx2")) {
+		fast_io_detail::BulkInput::read_blocks<true>(input, count, [&](const unsigned *values, std::size_t n) {
+			emit(reinterpret_cast<const std::int32_t *>(values), n);
+		});
+		return;
+	}
+#endif
+	std::int32_t values[64];
+	while (count) {
+		const auto n = std::min<std::size_t>(count, 64);
+		for (std::size_t i = 0; i < n; ++i) input.read(values[i]);
+		emit(values, n);
+		count -= n;
+	}
+}
+
+template <std::size_t Fields, class Emit>
+void read_signed_records(FastInput &input, std::size_t count, Emit emit) {
+	static_assert(Fields > 0);
+	if (count > std::numeric_limits<std::size_t>::max() / Fields) throw std::length_error("input size");
+	std::array<std::int32_t, Fields> pending;
+	std::size_t used = 0;
+	constexpr auto indices = std::make_index_sequence<Fields>();
+	read_signed_blocks(input, count * Fields, [&](const std::int32_t *values, std::size_t n) {
+		std::size_t i = 0;
+		if (used) {
+			while (used < Fields && i < n) pending[used++] = values[i++];
+			if (used == Fields) {
+				fast_io_detail::emit_record(emit, pending.data(), indices);
+				used = 0;
+			}
+		}
+		for (; i < n && n - i >= Fields; i += Fields) fast_io_detail::emit_record(emit, values + i, indices);
+		while (i < n) pending[used++] = values[i++];
+	});
+}
+
+
+#line 5 "test/bipartite_matching.test.cpp"
 
 int main() {
 	FastInput in;
@@ -812,11 +1504,10 @@ int main() {
 	in.read(l), in.read(r), in.read(m);
 	BipartiteMatching graph(l, r);
 	graph.reserve(m);
-	for (int i = 0; i < m; ++i) {
-		int u = 0, v = 0;
-		in.read(u), in.read(v);
-		graph.add_edge(u, v);
-	}
+	read_unsigned_records<2>(in, m, [&](int u, int v) { graph.add_edge(u, v); });
 	out.println(graph.build());
-	for (auto [u, v] : graph.edges()) out.write(u), out.write(' '), out.println(v);
+	const auto matching = graph.edges();
+	write_unsigned_records<2>(out, matching.size(), [&](std::size_t i) {
+		return std::array{matching[i].first, matching[i].second};
+	});
 }

@@ -102,7 +102,62 @@ void test_jonker_volgenant() {
 	assert(result.cost == 5 && (result.row_to_col == std::vector<int>{1, 0, 2}));
 }
 
+void test_monge() {
+	std::mt19937 rng(1587);
+	for (int m = 3; m <= 9; ++m) for (int n = 2; n <= m; ++n) {
+		for (int trial = 0; trial < 20; ++trial) {
+			std::vector<std::vector<int>> a(n, std::vector<int>(m));
+			for (int i = 1; i < n; ++i) for (int j = 1; j < m; ++j) {
+				int delta = trial % 2 ? int(rng() % 5) : int(rng() % 8 == 0);
+				a[i][j] = a[i - 1][j] + a[i][j - 1] - a[i - 1][j - 1] - delta;
+			}
+			for (int i = 0; i < n; ++i) {
+				int bias = int(rng() % 200) - 100;
+				for (int j = 0; j < m; ++j) a[i][j] += bias + 1000 * i + (trial % 3 ? 1000 * j : 0);
+			}
+			if (trial % 4 < 2) std::reverse(a.begin(), a.end());
+			if (n == m) {
+				std::shuffle(a.begin(), a.end(), rng);
+				std::vector<int> columns(n), rows(n);
+				std::iota(columns.begin(), columns.end(), 0);
+				std::shuffle(columns.begin(), columns.end(), rng);
+				std::vector<const int *> data(n);
+				for (int i = 0; i < n; ++i) {
+					auto ordered = a[i];
+					for (int j = 0; j < n; ++j) a[i][j] = ordered[columns[j]] + 100;
+					data[i] = a[i].data();
+				}
+				assert(dense_assignment_detail::permuted_monge<long long>(n, data, rows.data(), columns.data()));
+				check(JonkerVolgenant(a), a, n, brute<long long>(a, n, false));
+				if (n >= 7) {
+					test<long long>(a, n);
+					a.back().back() += 123;
+					check(JonkerVolgenant(a), a, n, brute<long long>(a, n, false));
+				}
+			}
+			test<long long>(a, m);
+		}
+	}
+
+	std::vector<std::vector<int>> almost(8, std::vector<int>(8));
+	for (int i = 0; i < 8; ++i) for (int j = 0; j < 8; ++j)
+		almost[i][j] = (i - j) * (i - j) + 50 * (i + j);
+	std::swap(almost[1], almost[3]);
+	almost.back()[2] += 1000000;
+	test<long long>(almost, 8);
+	check(JonkerVolgenant(almost), almost, 8, brute<long long>(almost, 8, false));
+
+	std::vector<std::vector<std::uint64_t>> wide(7, std::vector<std::uint64_t>(9));
+	for (int i = 0; i < 7; ++i) for (int j = 0; j < 9; ++j)
+		wide[i][j] = std::numeric_limits<std::uint64_t>::max() - (32 * j + i * j);
+	test<__int128_t>(wide, 9);
+	const __int128_t hi = __int128_t(1) << 126;
+	std::vector<std::vector<__int128_t>> big{{hi, 1}, {1, hi}};
+	check(Hungarian<__int128_t>(big), big, 2, __int128_t(2));
+}
+
 int main() {
+	test_monge();
 	test_jonker_volgenant();
 	std::mt19937 rng(612991);
 	for (int m = 0; m <= 8; ++m) for (int n = 0; n <= m; ++n)

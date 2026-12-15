@@ -10,7 +10,13 @@
 	unsigned long long p = n < 3 ? 3 : n | 1;
 	while (!is_prime(p)) p += 2;
 	std::vector<unsigned long long> a(n);
-	for (unsigned long long i = 0; i < a.size(); ++i) a[i] = 2 * p * i + i * i % p;
+	unsigned long long square = 0;
+	for (unsigned long long i = 0; i < a.size() && i <= p / 2; ++i) {
+		a[i] = 2 * p * i + square;
+		if (p - i < a.size()) a[p - i] = 2 * p * (p - i) + square;
+		square += 2 * i + 1;
+		if (square >= p) square -= p;
+	}
 	return a;
 }
 

@@ -101,7 +101,66 @@ template<class F> void overflow(F f) {
 	assert(caught);
 }
 
+template<class T> void incremental_cases() {
+	constexpr T inf = std::numeric_limits<T>::max(), low = std::numeric_limits<T>::lowest();
+	std::mt19937 rng(42);
+	for (int n : {1, 7, 33, 65}) {
+		std::vector<T> potential(n);
+		for (auto& x : potential) x = T(rng() % 100);
+		std::vector<std::vector<T>> edges(n, std::vector<T>(n, inf));
+		WarshallFloyd<T> graph(n);
+		assert(graph.solve());
+		auto expected = graph.distances();
+		for (int step = 0; step < 3 * n; ++step) {
+			int u = rng() % n, v = rng() % n;
+			T w = T(rng() % 100) + potential[v] - potential[u];
+			if (step % 4 == 0 && expected[v][u] != inf) w = -expected[v][u] - 1;
+			T old = edges[u][v];
+			edges[u][v] = std::min(old, w);
+			auto [ok, next] = reference(edges, inf);
+			assert(graph.add_edge_and_update(u, v, w) == ok);
+			if (ok) expected = std::move(next);
+			else edges[u][v] = old;
+			assert(graph.distances() == expected);
+		}
+	}
+	WarshallFloyd<T> g(4);
+	g.add_edge(1, 2, inf - 1);
+	g.add_edge(1, 3, low);
+	assert(g.solve());
+	const auto initial = g.distances();
+	overflow([&] { g.add_edge_and_update(0, 1, 1); });
+	overflow([&] { g.add_edge_and_update(0, 1, -1); });
+	overflow([&] { g.add_edge_and_update(2, 0, inf - 1); });
+	assert(!g.add_edge_and_update(3, 1, low));
+	assert(g.distances() == initial);
+	assert(g.add_edge_and_update(0, 2, 5));
+	assert(g.add_edge_and_update(0, 1, inf - 1));
+	assert(g(0, 2) == 5 && g(0, 3) == -2);
+	assert(g.add_edge_and_update(0, 1, 0));
+	assert(g(0, 3) == low);
+
+	WarshallFloyd<T> small(3, 100);
+	auto unsolved = [&] {
+		bool caught = false;
+		try { small.add_edge_and_update(0, 1, 1); } catch (const std::logic_error&) { caught = true; }
+		assert(caught);
+	};
+	unsolved();
+	assert(small.solve());
+	assert(small.add_edge_and_update(1, 2, 60));
+	overflow([&] { small.add_edge_and_update(0, 1, 40); });
+	assert(small(0, 1) == 100 && small.add_edge_and_update(0, 1, 39) && small(0, 2) == 99);
+	assert(small.add_edge_and_update(2, 0, -99));
+	small.add_edge(2, 0, -100);
+	unsolved();
+	assert(!small.solve());
+	unsolved();
+}
+
 int main() {
+	incremental_cases<std::int32_t>();
+	incremental_cases<std::int64_t>();
 	random_cases<std::int32_t>();
 	random_cases<std::int64_t>();
 	{

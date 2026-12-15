@@ -6,6 +6,7 @@
 #include <vector>
 #include <type_traits>
 #include "../components/multivariate_convolution_core.hpp"
+#include "../components/subset_convolution_interpolation.hpp"
 #include "../components/multivariate_ranked.hpp"
 #include "../components/multivariate_convolution_product.hpp"
 
@@ -40,6 +41,10 @@ std::vector<T> multivariate_convolution(const std::vector<T> &a, const std::vect
 			std::vector<int> dims;
 			for (int d : dimensions) if (d > 1) dims.push_back(d);
 			auto multiply = [&](const std::vector<mint> &x, const std::vector<mint> &y) {
+#if CP_GCC_LINUX64 && !defined(MULTIVARIATE_CONVOLUTION_DISABLE_AVX2)
+				if (size >= (1u << 13) && size <= (1u << 20) && (std::size_t(1) << dims.size()) == size && __builtin_cpu_supports("avx2"))
+					return subset_convolution_detail::interpolation::convolution(x, y, int(size));
+#endif
 				std::unique_ptr<fps_detail::NTT> ntt;
 				auto transform = [&](std::vector<mint> &v, bool inverse) {
 					using NTT = fps_detail::NTT;

@@ -30,35 +30,39 @@ std::vector<T> multiply(const std::vector<T> &a, const std::vector<T> &b, Compar
 			}
 		return result;
 	}
-	std::vector<int> order(n + m), pending;
+	auto different = [&](const T &x) { return compare(x, a[0]) || compare(a[0], x); };
+	if (std::none_of(a.begin(), a.end(), different) && std::none_of(b.begin(), b.end(), different)) return result;
+	std::vector<int> order(n + m), rank(n + m);
 	std::iota(order.begin(), order.end(), 0);
 	auto value = [&](int i) -> decltype(auto) { return i < n ? a[i] : b[i - n]; };
 	std::sort(order.begin(), order.end(), [&](int i, int j) { return compare(value(i), value(j)); });
+	for (int k = 0; k < n + m; ++k) rank[order[k]] = k;
 	int block = std::max(1, int(std::sqrt(double(n + m) * std::log2(n + m))));
 	light_fps active_a(n), active_b(m);
+	bool have_a = false, have_b = false;
 	int remaining = length;
-	for (int first = 0; first < n + m && remaining; first += block) {
-		int last = std::min(n + m, first + block);
-		light_fps x = active_a, y = active_b;
+	for (int first = 0, last; first < n + m && remaining; first = last) {
+		last = std::min(n + m, first + block);
+		bool tied = !compare(value(order[first]), value(order[last - 1]));
+		if (tied)
+			while (last < n + m && !compare(value(order[first]), value(order[last]))) ++last;
 		for (int k = first; k < last; ++k) {
 			int i = order[k];
-			if (i < n) x[i] = 1;
-			else y[i - n] = 1;
+			if (i < n) active_a[i] = 1, have_a = true;
+			else active_b[i - n] = 1, have_b = true;
 		}
-		auto counts = x * y;
-		pending.clear();
-		for (int k = 0; k < length; ++k)
-			if (!done[k] && counts[k] != mint(0)) pending.push_back(k);
-		for (int k = first; k < last; ++k) {
-			int i = order[k];
-			for (int pos : pending) {
-				if (done[pos]) continue;
+		if (!have_a || !have_b) continue;
+		auto counts = active_a * active_b;
+		for (int pos = 0; pos < length; ++pos) if (!done[pos] && counts[pos] != mint(0)) {
+			int k = first;
+			if (!tied) for (; k < last; ++k) {
+				int i = order[k];
 				int j = pos - (i < n ? i : i - n);
-				bool exists = i < n ? 0 <= j && j < m && active_b[j] != mint(0) : 0 <= j && j < n && active_a[j] != mint(0);
-				if (exists) result[pos] = value(i), done[pos] = 1, --remaining;
+				if (i < n ? 0 <= j && j < m && rank[n + j] < k : 0 <= j && j < n && rank[j] < k) break;
 			}
-			if (i < n) active_a[i] = 1;
-			else active_b[i - n] = 1;
+			result[pos] = value(order[k]);
+			done[pos] = 1;
+			--remaining;
 		}
 	}
 	return result;

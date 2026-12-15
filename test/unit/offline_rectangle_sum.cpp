@@ -49,6 +49,7 @@ int main() {
 	small_sum<std::int8_t>(); small_sum<std::uint8_t>();
 	small_sum<std::int16_t>(); small_sum<std::uint16_t>();
 	small_sum<std::int32_t>(); small_sum<std::uint32_t>();
+	small_sum<std::int64_t>(); small_sum<std::uint64_t>();
 	std::mt19937 rng(312484);
 	for (int round = 0; round < 150; ++round) {
 		int n = rng() % 100, q = rng() % 100;

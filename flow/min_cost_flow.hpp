@@ -6,6 +6,7 @@
 #include "../components/min_cost_simplex.hpp"
 #include "../components/RadixHeap.hpp"
 #include <cstdint>
+#include <optional>
 #include <type_traits>
 #include <utility>
 
@@ -18,12 +19,14 @@ class MinCostFlow {
 	static_assert(fractional ? std::is_floating_point_v<Total> : std::numeric_limits<Total>::is_integer && std::numeric_limits<Total>::is_signed);
 	using Distance = std::conditional_t<fractional, long double, Cost>;
 	using Accumulator = std::conditional_t<fractional, long double, Total>;
+	using Sum = flow_detail::CostSum<Accumulator>;
 	struct Empty {};
 	flow_detail::Graph<Cap> graph_;
 	std::vector<Cost> cost_;
 	std::vector<Distance> potential_;
 	[[no_unique_address]] std::conditional_t<std::is_same_v<Cost, Distance>, Empty, std::vector<Cost>> public_potential_;
-	bool valid_ = false, zero_flow_ = true;
+	bool valid_ = false, zero_flow_ = true, has_negative_ = false, unit_ = true;
+	int path_start_ = -1, path_end_ = -1;
 	void vertex([[maybe_unused]] int v) const { assert(0 <= v && v < graph_.n); }
 	int index(int i) const { assert(0 <= i && std::size_t(i) < graph_.arcs.size() / 2); return 2 * i; }
 	bool relax(int from, int to, int i) {
@@ -34,61 +37,171 @@ class MinCostFlow {
 		potential_[to] = next;
 		return true;
 	}
+	int next_arc(int i, int v) const {
+		int j = graph_.start[v];
+		return graph_.order[j] == (i ^ 1) ? graph_.order[j + 1] : graph_.order[j];
+	}
+	void relax_paths(int s, int t) {
+		auto& g = graph_;
+		for (int j = g.start[s]; j < g.start[s + 1]; ++j) {
+			int i = g.order[j], u = s;
+			for (;;) {
+				int v = g.arcs[i].to;
+				if (g.arcs[i].cap) {
+					__int128_t next = __int128_t(potential_[u]) + cost_[i];
+					assert(next >= std::numeric_limits<Cost>::lowest());
+					if (next < potential_[v]) potential_[v] = Cost(next);
+				}
+				if (v == t) break;
+				i = next_arc(i, v), u = v;
+			}
+		}
+	}
 	void initialize() {
 		if (valid_) return;
 		auto& g = graph_;
 		potential_.assign(g.n, Distance(0));
+		if (zero_flow_ && !has_negative_) { valid_ = true; return; }
+		if constexpr (!fractional) {
+			if (path_start_ != -1) {
+				for (int i = 0; i < 2; ++i) {
+					relax_paths(path_start_, path_end_);
+					relax_paths(path_end_, path_start_);
+				}
+				path_start_ = -1;
+				valid_ = true;
+				return;
+			}
+		}
 		int step = zero_flow_ ? 2 : 1;
-		for (int round = 0; round < 2; ++round) {
+		auto scan = [&] {
 			bool changed = false;
 			for (int i = 0; i < int(cost_.size()); i += step)
 				if (g.arcs[i].cap) changed |= relax(g.arcs[i ^ 1].to, g.arcs[i].to, i);
-			if (!changed) { valid_ = true; return; }
-		}
+			return changed;
+		};
+		const bool dense = !fractional && zero_flow_ && cost_.size() / 16 >= std::size_t(g.n);
+		for (int pass = 0; pass < (dense ? 4 : 2); ++pass)
+			if (!scan()) { valid_ = true; return; }
 		g.build();
 		std::vector<int> degree(g.n), queue;
 		queue.reserve(g.n);
-		for (int i = 0; i < int(cost_.size()); i += step)
-			if (g.arcs[i].cap) ++degree[g.arcs[i].to];
-		for (int v = 0; v < g.n; ++v) if (!degree[v]) queue.push_back(v);
-		for (std::size_t head = 0; head < queue.size(); ++head) {
-			int v = queue[head];
-			for (int j = g.start[v]; j < g.start[v + 1]; ++j) {
-				int i = g.order[j], to = g.arcs[i].to;
-				if (!g.arcs[i].cap) continue;
-				relax(v, to, i);
-				if (!--degree[to]) queue.push_back(to);
+		if (dense) {
+			auto push = [&](int v) {
+				if (!degree[v]) queue.push_back(v), degree[v] = 1;
+			};
+			for (int i = 0; i < int(cost_.size()); i += 2)
+				if (g.arcs[i].cap && relax(g.arcs[i ^ 1].to, g.arcs[i].to, i)) push(g.arcs[i].to);
+			std::size_t work = 0;
+			while (!queue.empty()) {
+				int v = queue.back();
+				if ((work += g.start[v + 1] - g.start[v]) > g.arcs.size()) break;
+				queue.pop_back(), degree[v] = 0;
+				for (int j = g.start[v]; j < g.start[v + 1]; ++j) {
+					int i = g.order[j], to = g.arcs[i].to;
+					if (g.arcs[i].cap && relax(v, to, i)) push(to);
+				}
 			}
+			if (queue.empty()) { valid_ = true; return; }
+			std::fill(degree.begin(), degree.end(), 0);
+			queue.clear();
 		}
+		auto peel = [&](bool negative_only) {
+			for (int i = 0; i < int(cost_.size()); i += step)
+				if (g.arcs[i].cap && (!negative_only || cost_[i] < 0)) ++degree[g.arcs[i].to];
+			for (int v = 0; v < g.n; ++v) if (!degree[v]) queue.push_back(v);
+			for (std::size_t head = 0; head < queue.size(); ++head) {
+				int v = queue[head];
+				for (int j = g.start[v]; j < g.start[v + 1]; ++j) {
+					int i = g.order[j], to = g.arcs[i].to;
+					if (!g.arcs[i].cap || (negative_only && cost_[i] >= 0)) continue;
+					relax(v, to, i);
+					if (!--degree[to]) queue.push_back(to);
+				}
+			}
+		};
+		peel(false);
 		int remaining = g.n - int(queue.size());
 		bool changed = false;
 		for (int round = 0; round < remaining; ++round) {
-			changed = false;
-			for (int i = 0; i < int(cost_.size()); i += step) {
-				int from = g.arcs[i ^ 1].to;
-				if (g.arcs[i].cap && degree[from]) changed |= relax(from, g.arcs[i].to, i);
+			if (round == 32) {
+				std::fill(degree.begin(), degree.end(), 0);
+				queue.clear();
+				peel(true);
 			}
+			changed = scan();
 			if (!changed) break;
 		}
 		assert(!changed);
 		valid_ = true;
 	}
-	static Distance mark(Distance d) {
-		if constexpr (fractional) return -d;
-		else return Distance(~d);
-	}
-	static bool marked(Distance d) {
-		if constexpr (fractional) return std::signbit(d);
-		else return d < 0;
-	}
 	bool sparse() const { return graph_.arcs.size() < std::size_t(graph_.n) / 8; }
-	template<class Report> std::pair<Cap, Accumulator> run(int s, int t, Cap limit, Report report, int rounds = -1) {
+	static void accumulate(Accumulator& total, Cap amount, Distance price) {
+		total = Accumulator(Sum(total) + Sum(amount) * Sum(price));
+	}
+	template<class Report>
+	std::optional<std::pair<Cap, Accumulator>> independent_paths(int s, int t, Cap limit, Report report) {
+		auto& g = graph_;
+		const int count = g.start[s + 1] - g.start[s];
+		if (count != g.start[t + 1] - g.start[t]) return std::nullopt;
+		struct Path { Cost price; Cap cap; int first; };
+		std::vector<Path> paths;
+		paths.reserve(count);
+		int seen = 0;
+		for (int j = g.start[s]; j < g.start[s + 1]; ++j) {
+			int first = g.order[j], i = first;
+			Cap cap = g.arcs[i].cap;
+			__int128_t price = 0;
+			for (;;) {
+				int v = g.arcs[i].to;
+				if ((i & 1) || v == s) return std::nullopt;
+				++seen;
+				price += cost_[i];
+				cap = std::min(cap, g.arcs[i].cap);
+				if (v == t) break;
+				if (g.start[v + 1] - g.start[v] != 2) return std::nullopt;
+				i = next_arc(i, v);
+			}
+			if (price > std::numeric_limits<Cost>::max() || price < std::numeric_limits<Cost>::lowest()) return std::nullopt;
+			if (cap) paths.push_back({Cost(price), cap, first});
+		}
+		if (seen != edge_count()) return std::nullopt;
+		auto cmp = [](const Path& a, const Path& b) { return a.price > b.price; };
+		const bool heap = !std::is_sorted(paths.begin(), paths.end(), cmp);
+		if (heap) std::make_heap(paths.begin(), paths.end(), cmp);
+		if (!paths.empty()) path_start_ = s, path_end_ = t;
+		Cap sent = 0;
+		Accumulator total = 0;
+		while (sent < limit && !paths.empty()) {
+			if (heap) std::pop_heap(paths.begin(), paths.end(), cmp);
+			auto [price, cap, i] = paths.back();
+			paths.pop_back();
+			Cap amount = std::min(Cap(limit - sent), cap);
+			for (;;) {
+				g.arcs[i].cap -= amount, g.arcs[i ^ 1].cap += amount;
+				int v = g.arcs[i].to;
+				if (v == t) break;
+				i = next_arc(i, v);
+			}
+			zero_flow_ = valid_ = false;
+			sent += amount;
+			accumulate(total, amount, price);
+			report(sent, total, price);
+		}
+		return std::pair{sent, total};
+	}
+	template<class Report> std::pair<Cap, Accumulator> run(int s, int t, Cap limit, Report report, int& rounds) {
 		vertex(s), vertex(t);
 		assert(s != t && limit >= 0);
 		if (!limit) return {0, 0};
-		graph_.build();
-		initialize();
 		auto& g = graph_;
+		g.build();
+		if constexpr (!fractional) {
+			if (zero_flow_) {
+				if (auto result = independent_paths(s, t, limit, report)) return *result;
+			}
+		}
+		initialize();
 		const Distance inf = std::numeric_limits<Distance>::max();
 		std::vector<Distance> distance(g.n, inf);
 		const bool reset_edges = sparse();
@@ -116,27 +229,29 @@ class MinCostFlow {
 					v = u;
 				}
 				Distance d = distance[v];
-				distance[v] = mark(d);
 				settled.push_back(v);
 				if (v == t) break;
 				for (int j = g.start[v]; j < g.start[v + 1]; ++j) {
 					int i = g.order[j];
 					const auto& e = g.arcs[i];
-					if (!e.cap || marked(distance[e.to])) continue;
+					if (!e.cap) continue;
 					Distance reduced = flow_detail::reduced_cost(Distance(cost_[i]), potential_[v], potential_[e.to]);
-					if constexpr (fractional) reduced = std::max(Distance(0), reduced);
-					else assert(reduced >= 0);
-					if (reduced >= inf - d) continue;
+					if constexpr (fractional) {
+						reduced = std::max(Distance(0), reduced);
+						if (reduced >= inf - d || d + reduced >= distance[e.to]) continue;
+					} else {
+						assert(reduced >= 0);
+						if (reduced >= distance[e.to] - d) continue;
+					}
 					Distance next = d + reduced;
-					if (next >= distance[e.to]) continue;
 					distance[e.to] = next, parent[e.to] = i;
 					if (!reduced) zero.push_back(e.to);
 					else heap.push({next, e.to});
 				}
 			}
-			if (!marked(distance[t])) break;
-			Distance best = mark(distance[t]);
-			if (best) for (int v : settled) potential_[v] -= best - mark(distance[v]);
+			Distance best = distance[t];
+			if (best == inf) break;
+			if (best) for (int v : settled) potential_[v] -= best - distance[v];
 			Cap amount = limit - sent;
 			for (int v = t; v != s; v = g.arcs[parent[v] ^ 1].to) amount = std::min(amount, g.arcs[parent[v]].cap);
 			zero_flow_ = false;
@@ -160,9 +275,7 @@ class MinCostFlow {
 				}
 			}
 			sent += amount;
-			if constexpr (!fractional && std::is_integral_v<Total> && sizeof(Total) < 16)
-				total = Total(__int128_t(total) + __int128_t(amount) * price);
-			else total += Accumulator(amount) * Accumulator(price);
+			accumulate(total, amount, price);
 			report(sent, total, price);
 			if (rounds > 0) --rounds;
 		}
@@ -182,7 +295,10 @@ class MinCostFlow {
 		if constexpr (fractional) assert(std::isfinite(cost));
 		else assert(cost > std::numeric_limits<Cost>::min());
 		int id = graph_.add_edge(from, to, cap);
+		path_start_ = -1;
 		cost_.push_back(cost), cost_.push_back(-cost);
+		unit_ &= cap <= 1;
+		has_negative_ |= cap && cost < 0;
 		if (!zero_flow_) valid_ = false;
 		else if (valid_ && cap) {
 			if constexpr (fractional) valid_ = flow_detail::reduced_cost(Distance(cost), potential_[from], potential_[to]) >= 0;
@@ -206,7 +322,7 @@ class MinCostFlow {
 		for (int i = 0; i < edge_count(); ++i) result.push_back(get_edge(i));
 		return result;
 	}
-	void reset_flow() { graph_.reset_flow(); valid_ = false; zero_flow_ = true; }
+	void reset_flow() { graph_.reset_flow(); valid_ = false; zero_flow_ = true; path_start_ = -1; }
 	const std::vector<Cost>& potentials() {
 		initialize();
 		if constexpr (std::is_same_v<Cost, Distance>) return potential_;
@@ -216,12 +332,13 @@ class MinCostFlow {
 		}
 	}
 	std::pair<Cap, Total> flow(int s, int t, Cap limit = std::numeric_limits<Cap>::max()) {
-		int count = 0, budget = 8;
+		int budget = fractional ? 8 : 16;
 		if constexpr (!fractional) {
 			if (sparse()) budget = std::max(budget, edge_count());
+			else if (std::uint64_t(limit) > std::uint64_t(budget) && graph_.arcs.size() / 32 >= std::size_t(graph_.n)) budget = unit_ ? 256 : 1;
 		}
-		auto result = run(s, t, limit, [&](Cap, Accumulator, Distance) { ++count; }, budget);
-		if (count == budget && result.first < limit) {
+		auto result = run(s, t, limit, [](Cap, Accumulator, Distance) {}, budget);
+		if (!budget && result.first < limit) {
 			Cap remaining = limit - result.first;
 			std::pair<Cap, Accumulator> extra;
 			if constexpr (fractional) extra = flow_detail::scaling_flow<Cap, Cost, Accumulator>(graph_, cost_, s, t, remaining);
@@ -229,7 +346,8 @@ class MinCostFlow {
 				auto simplex = flow_detail::simplex_flow<Cap, Cost, Total>(graph_, cost_, s, t, remaining);
 				extra = simplex ? *simplex : flow_detail::scaling_flow<Cap, Cost, Total>(graph_, cost_, s, t, remaining);
 			}
-			result.first += extra.first, result.second += extra.second;
+			result.first += extra.first;
+			result.second = Accumulator(Sum(result.second) + Sum(extra.second));
 			valid_ = false;
 		}
 		return result;
@@ -238,11 +356,12 @@ class MinCostFlow {
 		std::vector<std::pair<Cap, Total>> result{{Cap(0), Total(0)}};
 		Distance previous = 0;
 		bool first = true;
+		int rounds = -1;
 		run(s, t, limit, [&](Cap sent, Accumulator total, Distance price) {
 			if (!first && previous == price) result.pop_back();
 			result.emplace_back(sent, total);
 			previous = price, first = false;
-		});
+		}, rounds);
 		return result;
 	}
 };

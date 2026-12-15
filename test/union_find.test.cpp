@@ -1,5 +1,5 @@
 #define PROBLEM "https://judge.yosupo.jp/problem/unionfind"
-#include "data_structure/union_find.hpp"
+#include "data_structure/dsu.hpp"
 #include "components/fast_io_bulk.hpp"
 
 int main() {
@@ -7,7 +7,7 @@ int main() {
 	FastOutput out;
 	int n = 0, q = 0;
 	in.read(n), in.read(q);
-	UnionFind uf(n);
+	dsu uf(n);
 	read_unsigned_records<3>(in, q, [&](unsigned type, unsigned a, unsigned b) {
 		if (type == 0) uf.merge(a, b);
 		else out.println(int(uf.same(a, b)));

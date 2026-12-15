@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <vector>
 #include "../components/subset_convolution_modular.hpp"
+#include "../components/subset_convolution_interpolation.hpp"
 
 #if defined(__GNUC__) && !defined(__clang__) && (defined(__x86_64__) || defined(__i386__))
 #pragma GCC push_options
@@ -26,6 +27,10 @@ std::vector<T> subset_convolution(const std::vector<T> &a, const std::vector<T> 
 #if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
 	if constexpr (subset_convolution_detail::SmallModint<T>::value)
 		if (n >= 256 && n <= (std::size_t(1) << 20) && subset_convolution_detail::avx2()) {
+#if CP_GCC_LINUX64
+			if constexpr (T::mod() == 998244353)
+				if (n >= (1u << 13)) return subset_convolution_detail::interpolation::convolution(a, b, int(n));
+#endif
 			if (n <= (std::size_t(1) << 8)) return subset_convolution_detail::Modular<T::mod(), 8>::convolution(a, b, int(n));
 			if (n <= (std::size_t(1) << 12)) return subset_convolution_detail::Modular<T::mod(), 12>::convolution(a, b, int(n));
 			if (n <= (std::size_t(1) << 16)) return subset_convolution_detail::Modular<T::mod(), 16>::convolution(a, b, int(n));

@@ -36,16 +36,19 @@ struct Result { int added; bool maximum; };
 inline Result hopcroft_karp(const CSR& graph, std::vector<int>& left, std::vector<int>& right,
 	int phases = std::numeric_limits<int>::max(), int max_distance = std::numeric_limits<int>::max()) {
 	int n = int(left.size()), added = 0;
-	std::vector<int, DefaultInitAllocator<int>> distance(n), queue(n), next(n), path(n);
+	const int active = std::min(n, int(graph.adj.size()));
+	int roots = 0;
+	std::vector<int, DefaultInitAllocator<int>> distance(n), queue(active), next(n), path(active);
+	std::fill(distance.begin(), distance.end(), -1);
+	for (int u = 0; u < n; ++u)
+		if (left[u] < 0 && graph.start[u] != graph.start[u + 1]) queue[roots++] = u;
 	for (int phase = 0; phase < phases; ++phase) {
-		int tail = 0, limit = n + 1;
-		for (int u = 0; u < n; ++u) {
-			distance[u] = left[u] < 0 ? 0 : -1;
-			if (left[u] < 0) queue[tail++] = u;
-		}
+		int tail = roots, limit = n + 1;
+		for (int i = 0; i < roots; ++i) distance[queue[i]] = 0;
 		for (int head = 0; head < tail; ++head) {
 			int u = queue[head];
 			if (distance[u] >= limit) break;
+			next[u] = graph.start[u];
 			for (int e = graph.start[u]; e < graph.start[u + 1]; ++e) {
 				int w = right[graph.adj[e]];
 				if (w < 0) limit = distance[u] + 1;
@@ -54,9 +57,9 @@ inline Result hopcroft_karp(const CSR& graph, std::vector<int>& left, std::vecto
 		}
 		if (limit == n + 1) return {added, true};
 		if (limit > max_distance) return {added, false};
-		std::copy_n(graph.start.begin(), n, next.begin());
-		for (int root = 0; root < n; ++root) if (left[root] < 0 && distance[root] == 0) {
-			int depth = 1;
+		int remaining = 0;
+		for (int i = 0; i < roots; ++i) {
+			int depth = 1, root = queue[i];
 			path[0] = root;
 			while (depth) {
 				int u = path[depth - 1];
@@ -84,7 +87,11 @@ inline Result hopcroft_karp(const CSR& graph, std::vector<int>& left, std::vecto
 				if (found) break;
 				if (!descend) distance[u] = -1, --depth;
 			}
+			if (left[root] < 0) queue[remaining++] = root;
 		}
+		if (!remaining) return {added, true};
+		for (int i = roots; i < tail; ++i) distance[queue[i]] = -1;
+		roots = remaining;
 	}
 	return {added, false};
 }
@@ -156,12 +163,9 @@ inline int degree_greedy(const CSR& graph, const CSR& reverse, std::vector<int>&
 	return added;
 }
 
-inline int warm_start(const CSR& graph, std::vector<int>& left, std::vector<int>& right, int multiplier) {
-	assert(multiplier >= 0);
+inline int warm_start(const CSR& graph, const CSR& reverse, std::vector<int>& left, std::vector<int>& right,
+	int multiplier, int deficit) {
 	int l = int(left.size()), r = int(right.size()), n = l + r, added = 0;
-	int deficit = int(std::count(left.begin(), left.end(), -1));
-	if (!deficit || !multiplier) return 0;
-	CSR reverse(r, graph);
 	std::vector<int> dl(l), dr(r), queue(n);
 	added = degree_greedy(graph, reverse, left, right, dl, dr, queue);
 	if (added == deficit) return added;
@@ -224,17 +228,122 @@ inline int warm_start(const CSR& graph, std::vector<int>& left, std::vector<int>
 	}
 }
 
+inline int warm_start(const CSR& graph, std::vector<int>& left, std::vector<int>& right, int multiplier) {
+	assert(multiplier >= 0);
+	int r = int(right.size());
+	int deficit = int(std::count(left.begin(), left.end(), -1));
+	if (!deficit || !multiplier) return 0;
+	CSR reverse(r, graph);
+	return warm_start(graph, reverse, left, right, multiplier, deficit);
+}
+
+inline int contract(const CSR& graph, const CSR& reverse, std::vector<int>& left, std::vector<int>& right,
+	int active, int bound, int multiplier) {
+	int l = int(left.size()), r = int(right.size());
+	std::vector<int> comp(l, -1), parent(l, -1), order, index(r, -1);
+	order.reserve(active);
+	int n = 0;
+	for (int u = 0; u < l; ++u) {
+		if (comp[u] >= 0 || graph.start[u] == graph.start[u + 1]) continue;
+		comp[u] = n++;
+		int head = int(order.size());
+		order.push_back(u);
+		for (; head < int(order.size()); ++head) {
+			int x = order[head];
+			for (int e = graph.start[x]; e < graph.start[x + 1]; ++e) {
+				int v = graph.adj[e], at = reverse.start[v];
+				if (reverse.start[v + 1] - at != 2) continue;
+				int y = x ^ reverse.adj[at] ^ reverse.adj[at + 1];
+				if (comp[y] >= 0) continue;
+				comp[y] = comp[x];
+				index[v] = -2;
+				parent[y] = v;
+				order.push_back(y);
+			}
+		}
+	}
+	if (8LL * (active - n) < active) return -1;
+	int count = active - n;
+	CSR reduced(n, {}, false);
+	reduced.adj.reserve(graph.adj.size() - 2 * count);
+	std::vector<int> b;
+	auto &a = left;
+	a.assign(n, -1);
+	b.reserve(std::min<std::size_t>(r, graph.adj.size() - 2 * count));
+	for (int u : order) {
+		int x = comp[u];
+		for (int e = graph.start[u]; e < graph.start[u + 1]; ++e) {
+			int v = graph.adj[e], &y = index[v];
+			if (y == -2) continue;
+			if (y == -1) {
+				y = int(b.size());
+				right[y] = v;
+				b.push_back(-1);
+			}
+			reduced.adj.push_back(y);
+			if (a[x] < 0 && b[y] < 0) a[x] = y, b[y] = x, ++count;
+		}
+		reduced.start[x + 1] = int(reduced.adj.size());
+	}
+	if (count < bound) count += warm_start(reduced, a, b, multiplier);
+	if (count < bound) count += hopcroft_karp(reduced, a, b).added;
+	for (int x = 0; x < n; ++x) order[x] = a[x] < 0 ? -1 : right[a[x]];
+	left.assign(l, -1);
+	std::fill(right.begin(), right.end(), -1);
+	for (int x = 0; x < n; ++x) {
+		if (order[x] < 0) continue;
+		int v = order[x], e = reverse.start[v];
+		while (comp[reverse.adj[e]] != x) ++e;
+		int u = reverse.adj[e];
+		for (;;) {
+			left[u] = v, right[v] = u;
+			v = parent[u];
+			if (v < 0) break;
+			int at = reverse.start[v];
+			u ^= reverse.adj[at] ^ reverse.adj[at + 1];
+		}
+	}
+	for (int u = 0; u < l; ++u) if (left[u] < 0 && parent[u] >= 0) left[u] = parent[u], right[parent[u]] = u;
+	return count;
+}
+
+struct Degrees {
+	int active = 0, twos = 0;
+	bool leaf = false;
+	explicit Degrees(const CSR& g) {
+		for (std::size_t i = 1; i < g.start.size(); ++i) {
+			int degree = g.start[i] - g.start[i - 1];
+			active += degree > 0;
+			twos += degree == 2;
+			leaf |= degree == 1;
+		}
+	}
+};
+
 inline int augment(const CSR& graph, std::vector<int>& left, std::vector<int>& right,
 	int multiplier = 16, int root_divisor = 32, int easy_phases = 8) {
+	assert(multiplier >= 0);
 	int roots = 0, n = int(left.size());
 	for (int u = 0; u < n; ++u) roots += left[u] < 0 && graph.start[u] != graph.start[u + 1];
 	if (!roots) return 0;
 	Result initial{0, false};
 	if (root_divisor > 0 && roots <= std::max(64, n / root_divisor)) initial = hopcroft_karp(graph, left, right, easy_phases);
-	if (initial.maximum || std::find(left.begin(), left.end(), -1) == left.end()) return initial.added;
-	int added = initial.added + warm_start(graph, left, right, multiplier);
-	if (std::find(left.begin(), left.end(), -1) == left.end()) return added;
-	return added + hopcroft_karp(graph, left, right).added;
+	if (initial.maximum || initial.added == roots) return initial.added;
+	if (!multiplier) return initial.added + hopcroft_karp(graph, left, right).added;
+	CSR reverse(int(right.size()), graph);
+	const Degrees a(graph), b(reverse);
+	int bound = std::min(a.active, b.active);
+	int before = a.active - roots, deficit = bound - before - initial.added;
+	if (!deficit) return initial.added;
+	if (deficit > 64 && !a.leaf && !b.leaf && std::min(a.twos, b.twos) < bound &&
+		(4LL * a.twos >= a.active || 4LL * b.twos >= b.active)) {
+		int count = a.twos > b.twos ? contract(reverse, graph, right, left, b.active, bound, multiplier)
+			: contract(graph, reverse, left, right, a.active, bound, multiplier);
+		if (count >= 0) return count - before;
+	}
+	int added = warm_start(graph, reverse, left, right, multiplier, deficit);
+	if (added < deficit) added += hopcroft_karp(graph, left, right).added;
+	return initial.added + added;
 }
 
 inline bool cover_side(std::span<const std::pair<int, int>> edges, bool transpose,

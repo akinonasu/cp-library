@@ -1,14 +1,16 @@
-#include "data_structure/union_find.hpp"
+#include "data_structure/dsu.hpp"
 #include "data_structure/fenwick_tree.hpp"
 #include "data_structure/lazy_segtree.hpp"
 #include "graph/scc.hpp"
 #include "graph/two_sat.hpp"
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <limits>
 #include <numeric>
 #include <random>
 #include <string>
+#include <type_traits>
 
 using U = std::uint64_t;
 struct Sum { U value = 0; int length = 0; };
@@ -52,17 +54,35 @@ void noncommutative_lazy() {
 	}
 }
 
-void union_find() {
+void test_dsu() {
+	static_assert(!std::is_convertible_v<int, dsu>);
+	static_assert(std::is_same_v<decltype(&dsu::merge), int (dsu::*)(int, int)>);
+	static_assert(std::is_same_v<decltype(&dsu::same), bool (dsu::*)(int, int)>);
+	static_assert(std::is_same_v<decltype(&dsu::leader), int (dsu::*)(int)>);
+	static_assert(std::is_same_v<decltype(&dsu::size), int (dsu::*)(int)>);
+	static_assert(std::is_same_v<decltype(&dsu::groups), std::vector<std::vector<int>> (dsu::*)()>);
+	dsu empty = {};
+	assert(empty.groups().empty());
+	dsu pairs(5);
+	assert(pairs.merge(3, 1) == 3);
+	assert(pairs.merge(0, 4) == 0);
+	assert(pairs.merge(1, 4) == 3);
+	assert(pairs.merge(0, 3) == 3 && pairs.merge(2, 2) == 2);
+	assert((pairs.groups() == std::vector<std::vector<int>>{{2}, {0, 1, 3, 4}}));
+	auto copy = pairs;
+	assert(copy.merge(2, 0) == 3 && copy.size(2) == 5 && pairs.size(2) == 1);
 	std::mt19937 rng(34568);
 	for (int n : {0, 1, 2, 3, 17, 100}) {
-		UnionFind uf(n);
+		dsu uf(n);
 		std::vector<int> id(n);
 		std::iota(id.begin(), id.end(), 0);
+		int components = n;
 		assert(uf.groups().size() == std::size_t(n));
 		for (int q = 0; n && q < 2000; ++q) {
 			int a = rng() % n, b = rng() % n;
 			int from = id[b], to = id[a];
 			int root = uf.merge(a, b);
+			if (from != to) --components;
 			for (int &x : id) if (x == from) x = to;
 			assert(uf.leader(a) == root && uf.leader(b) == root);
 			for (int v = 0; v < n; ++v) {
@@ -70,7 +90,7 @@ void union_find() {
 				assert(uf.size(v) == std::count(id.begin(), id.end(), id[v]));
 			}
 			auto groups = uf.groups();
-			assert(int(groups.size()) == uf.count());
+			assert(int(groups.size()) == components);
 			int vertices = 0;
 			for (const auto &group : groups) {
 				assert(!group.empty() && std::is_sorted(group.begin(), group.end()));
@@ -80,12 +100,12 @@ void union_find() {
 			assert(vertices == n);
 		}
 	}
-	UnionFind uf(500000);
-	for (int width = 1; width < uf.size(); width *= 2)
-		for (int v = 0; v + width < uf.size(); v += width * 2) uf.merge(v, v + width);
-	assert(uf.count() == 1 && uf.groups()[0].size() == 500000);
-	UnionFind copy = uf;
-	assert(copy.size(uf.size() - 1) == uf.size());
+	constexpr int n = 500000;
+	dsu uf(n);
+	for (int width = 1; width < n; width *= 2)
+		for (int v = 0; v + width < n; v += width * 2) uf.merge(v, v + width);
+	const auto groups = uf.groups();
+	assert(groups.size() == 1 && groups[0].size() == n && uf.size(n - 1) == n);
 }
 
 template<bool Padded> void fenwick() {
@@ -245,7 +265,7 @@ void two_sat() {
 }
 
 int main() {
-	union_find();
+	test_dsu();
 	fenwick<true>();
 	fenwick<false>();
 	lazy();

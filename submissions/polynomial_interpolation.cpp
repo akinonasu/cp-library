@@ -5471,22 +5471,27 @@ struct ProductTree : Products<F, Limit> {
 	std::vector<T> evaluate(const F& f) const {
 		std::vector<T> result(count);
 		if (!count) return result;
-		auto remainder = [](const F& a, const F& b) {
-			return a.size() < b.size() ? a : a.divmod(b).second;
-		};
-		auto visit = [&](auto&& self, std::size_t node, const F& value) -> void {
+		auto visit = [&](auto&& self, std::size_t node, std::size_t first, std::size_t width, const F& value) -> void {
 			if (value.empty()) return;
-			if (node >= size) {
-				result[node - size] = value[0];
+			if (width <= 32) {
+				const auto last = std::min(count, first + width);
+				for (std::size_t i = first; i < last; ++i) {
+					T x = -product[size + i][0], y = value.back();
+					for (std::size_t j = value.size() - 1; j; --j) y = y * x + value[j - 1];
+					result[i] = y;
+				}
 				return;
 			}
-			self(self, node * 2, remainder(value, product[node * 2]));
-			if (product[node * 2 + 1].size() > 1)
-				self(self, node * 2 + 1, remainder(value, product[node * 2 + 1]));
+			if (value.size() >= product[node].size()) {
+				F rem = value.divmod(product[node]).second;
+				self(self, node, first, width, rem);
+				return;
+			}
+			width /= 2;
+			self(self, node * 2, first, width, value);
+			if (first + width < count) self(self, node * 2 + 1, first + width, width, value);
 		};
-		F value = f;
-		trim(value);
-		visit(visit, 1, remainder(value, product[1]));
+		visit(visit, 1, 0, size, f);
 		return result;
 	}
 
@@ -5501,19 +5506,33 @@ struct ProductTree : Products<F, Limit> {
 			prefix[i + 1] = prefix[i] * denominator[i];
 		}
 		T inverse = prefix[count].inv();
-		std::vector<F> value(2 * size);
 		for (std::size_t i = count; i--;) {
-			value[size + i] = F{ys[i] * inverse * prefix[i]};
+			prefix[i] *= ys[i] * inverse;
 			inverse *= denominator[i];
 		}
-		for (std::size_t i = size; --i;) {
-			value[i] = F::multiply(value[2 * i], product[2 * i + 1])
-				+ F::multiply(value[2 * i + 1], product[2 * i]);
-			value[2 * i] = F();
-			value[2 * i + 1] = F();
-		}
-		value[1].resize(count);
-		return std::move(value[1]);
+		auto combine = [&](auto&& self, std::size_t node, std::size_t first, std::size_t width) -> F {
+			if (width <= 16) {
+				const auto& p = product[node];
+				const auto length = p.size() - 1;
+				F result(length, T(0));
+				for (std::size_t i = first; i < first + length; ++i) {
+					T x = -product[size + i][0], quotient = T(1);
+					for (std::size_t j = length; j; --j) {
+						result[j - 1] += prefix[i] * quotient;
+						quotient = quotient * x + p[j - 1];
+					}
+				}
+				return result;
+			}
+			width /= 2;
+			F left = self(self, node * 2, first, width);
+			if (first + width >= count) return left;
+			F right = self(self, node * 2 + 1, first + width, width);
+			return F::multiply(left, product[node * 2 + 1]) + F::multiply(right, product[node * 2]);
+		};
+		F result = combine(combine, 1, 0, size);
+		result.resize(count);
+		return result;
 	}
 };
 }

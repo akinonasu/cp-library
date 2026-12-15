@@ -74,9 +74,7 @@ class OnlineConvolution {
 			std::copy_n(a.begin() + q - d, d, f.begin());
 			std::copy_n(b.begin() + q - d, d, g.begin());
 			forward(f); forward(g);
-			NTT::product(words(f), words(f), words(p.b), n);
-			NTT::product(words(g), words(g), words(p.a), n);
-			for (int i = 0; i < n; ++i) f[i] += g[i];
+			NTT::combine(words(f), words(g), words(p.a), words(p.b), n);
 			inverse(f);
 			for (int k = q; k < end; ++k) c[k] += f[d + k - q];
 		}

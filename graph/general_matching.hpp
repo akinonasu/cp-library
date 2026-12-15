@@ -239,31 +239,37 @@ class GeneralMatching {
 				if (degree[v] == 1) queue.push_back(v);
 			}
 			if (queue.empty()) return 0;
-			std::vector<int> fixed(n + 1);
+			int remaining = start[n + 1] / 2;
 			int pairs = 0;
 			for (std::size_t i = 0; i < queue.size(); ++i) {
 				int u = queue[i];
 				if (degree[u] != 1) continue;
 				int e = start[u];
-				while (fixed[to[e]]) ++e;
+				while (degree[to[e]] < 0) ++e;
 				int v = to[e];
-				fixed[u] = v;
-				fixed[v] = u;
-				degree[u] = degree[v] = 0;
+				remaining -= degree[v];
+				degree[u] = -v;
+				degree[v] = -u;
 				for (int j = start[v]; j < start[v + 1]; ++j) {
 					int w = to[j];
-					if (!fixed[w] && --degree[w] == 1) queue.push_back(w);
+					if (degree[w] > 0 && --degree[w] == 1) queue.push_back(w);
 				}
 				++pairs;
+			}
+			active = 0;
+			if (!remaining) {
+				for (int v = 1; v <= n; ++v) mate[v] = -degree[v];
+				return pairs;
 			}
 			int end = 0;
 			for (int v = 1; v <= n; ++v) {
 				int begin = start[v];
 				start[v] = end;
-				if (fixed[v]) mate[v] = fixed[v];
+				if (degree[v] <= 0) mate[v] = -degree[v];
 				else {
-					if (fixed[mate[v]]) mate[v] = 0;
-					for (int e = begin; e < start[v + 1]; ++e) if (!fixed[to[e]]) to[end++] = to[e];
+					++active;
+					if (degree[mate[v]] < 0) mate[v] = 0;
+					for (int e = begin; e < start[v + 1]; ++e) if (degree[to[e]] > 0) to[end++] = to[e];
 				}
 			}
 			start[n + 1] = end;
@@ -314,7 +320,7 @@ class GeneralMatching {
 					}
 				}
 				int size = static_cast<int>(vertices.size());
-				if (size == active) return -1;
+				if (size == active && active >= n / 2) return -1;
 				if (free < 2) continue;
 				Search part(*this, vertices, index);
 				int initial = (size - free) / 2;
@@ -349,13 +355,117 @@ class GeneralMatching {
 			}
 			return count;
 		}
-		int solve(int count) {
+		bool certified() {
+			std::vector<unsigned char> reachable(n + 1);
+			queue.clear();
+			for (int u = 1; u <= n; ++u) if (!mate[u] && start[u] < start[u + 1]) {
+				queue.push_back(u);
+				reachable[u] = 1;
+			}
+			for (std::size_t i = 0; i < queue.size(); ++i) {
+				int u = queue[i];
+				for (int e = start[u]; e < start[u + 1]; ++e) {
+					int v = to[e], w = mate[v];
+					if (!w || reachable[v]) return false;
+					if (!reachable[w]) {
+						queue.push_back(w);
+						reachable[w] = 1;
+					}
+				}
+			}
+			return true;
+		}
+		int compress_paths() {
+			auto two = [&](int v) { return start[v + 1] - start[v] == 2; };
+			auto other = [&](int v, int previous) { return to[start[v]] ^ to[start[v] + 1] ^ previous; };
+			std::vector<int> index(n + 1);
+			auto &vertices = queue;
+			vertices.clear();
+			auto retain = [&](int v) {
+				vertices.push_back(v);
+				index[v] = static_cast<int>(vertices.size());
+			};
+			for (int v = 1; v <= n; ++v) if (start[v + 1] != start[v]) {
+				mate[v] = 0;
+				if (!two(v)) retain(v);
+			}
+
+			std::vector<Edge> reduced;
+			struct Path { int u, first, v; };
+			std::vector<Path> paths;
+			int count = 0, pairs = 0;
+			auto emit = [&](int u, int v) {
+				reduced.emplace_back(u, v);
+				if (!mate[u] && !mate[v]) mate[u] = v, mate[v] = u, ++count;
+			};
+			auto remove = [&](int u, int v) {
+				index[u] = index[v] = -1;
+				mate[u] = v, mate[v] = u;
+				++pairs;
+			};
+			for (int u = 1; u <= n; ++u) if (!two(u)) {
+				for (int e = start[u]; e < start[u + 1]; ++e) {
+					int v = to[e];
+					if (!two(v)) {
+						if (u < v) emit(u, v);
+						continue;
+					}
+					if (index[v]) continue;
+					int first = v, previous = u;
+					while (two(v)) {
+						int w = other(v, previous);
+						if (!two(w)) {
+							retain(v);
+							emit(v, w);
+							break;
+						}
+						remove(v, w);
+						previous = w;
+						v = other(w, v);
+					}
+					if (u != v) {
+						emit(u, v);
+						if (v != first) paths.push_back({u, first, v});
+					}
+				}
+			}
+			for (int u = 1; u <= n; ++u) if (!index[u] && two(u)) {
+				int v = u;
+				while (!index[v]) {
+					int w = to[start[v]];
+					if (index[w]) w = to[start[v] + 1];
+					if (index[w]) break;
+					remove(v, w);
+					v = other(w, v);
+				}
+			}
+			int size = static_cast<int>(vertices.size());
+			if (count < size / 2) {
+				Search part(size, reduced, [&](int v) { return index[v]; }, count);
+				if (count < part.active / 2) {
+					for (int v : vertices) part.mate[index[v]] = index[mate[v]];
+					count = part.solve(count, false);
+					for (int v : vertices) mate[v] = part.mate[index[v]] ? vertices[part.mate[index[v]] - 1] : 0;
+				}
+			}
+			for (auto [u, first, v] : paths) if (mate[u] == v) {
+				int x = u, y = first;
+				while (y != v) {
+					int w = mate[y];
+					mate[x] = y, mate[y] = x;
+					x = w;
+					y = other(w, y);
+				}
+				mate[x] = v, mate[v] = x;
+			}
+			return pairs + count;
+		}
+		int solve(int count, bool compress = true) {
 			int forced = peel();
 			if (forced) {
+				if (!active) return forced;
 				count = forced;
-				active = 0;
 				for (int v = 1; v <= n; ++v) if (start[v] != start[v + 1]) {
-					++active;
 					if (!mate[v]) {
 						for (int e = start[v]; e < start[v + 1]; ++e) if (!mate[to[e]]) {
 							mate[v] = to[e];
@@ -363,16 +473,39 @@ class GeneralMatching {
 							break;
 						}
 					}
+					count += v < mate[v];
 				}
-				for (int v = 1; v <= n; ++v) if (start[v] != start[v + 1] && v < mate[v]) ++count;
 			}
 			int bound = forced + active / 2;
 			if (count == bound) return count;
 			count = augment_length_three(count, bound);
 			if (count == bound) return count;
+			if (compress && start[n + 1] / 2 - active <= active / 4) return forced + compress_paths();
+			if (bound - count > active / 16 && certified()) return count;
 			return solve_phases(count, bound, true);
 		}
 	};
+	bool augment_dense() {
+		std::vector<int> neighbor(n, -1);
+		auto first = input.end() - std::min(input.size(), std::size_t(n) * 32);
+		for (auto it = input.end(); it != first;) {
+			auto [u, v] = *--it;
+			if (mate[u] >= 0) std::swap(u, v);
+			if (mate[u] >= 0) continue;
+			int w = mate[v];
+			if (w >= 0) {
+				int x = neighbor[w];
+				if (x < 0 || x == u || mate[x] >= 0) {
+					neighbor[v] = u;
+					continue;
+				}
+				mate[w] = x, mate[x] = w;
+			}
+			mate[u] = v, mate[v] = u;
+			if (++cardinality == n / 2) return true;
+		}
+		return false;
+	}
 public:
 	std::vector<int> mate;
 	explicit GeneralMatching(int n) : n(n), mate(n, -1) { assert(n >= 0); }
@@ -391,6 +524,7 @@ public:
 	}
 	int build() {
 		if (solved || cardinality == n / 2) return cardinality;
+		if (input.size() / 8 >= std::size_t(n) && cardinality >= n / 2 - n / 8 && augment_dense()) return cardinality;
 		auto run = [&](int count, auto index, auto vertex) {
 			Search search(count, input, index, cardinality);
 			if (cardinality == search.active / 2) return;

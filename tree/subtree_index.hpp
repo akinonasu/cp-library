@@ -46,30 +46,31 @@ public:
 				out[parents[v]] += out[v];
 			}
 			in[root_] = 0;
-			order[root_] = 1;
 			for (int i = 1; i < n; ++i) {
 				int v = vertex(i), p = parents[v];
-				in[v] = order[p];
-				order[p] += out[v];
-				order[v] = in[v] + 1;
+				in[v] = in[p] + 1;
+				in[p] += out[v];
 			}
-			for (int v = 0; v < n; ++v) out[v] += in[v], order[in[v]] = v;
+			for (int v = 0; v < n; ++v) {
+				int end = in[v] + 1;
+				in[v] = end - out[v];
+				out[v] = end;
+				order[in[v]] = v;
+			}
 		};
 		if (ordered) { finish([](int v) { return v; }); return; }
 		std::vector<int> start(std::size_t(n) + 1), adjacent(std::size_t(n) - 1);
-		for (int p : parents) if (p >= 0) ++start[std::size_t(p) + 1];
+		for (int p : parents) if (p >= 0) ++start[p];
 		for (int v = 0; v < n; ++v) start[v + 1] += start[v];
-		auto cursor = start;
-		for (int v = 0; v < n; ++v) if (parents[v] >= 0) adjacent[cursor[parents[v]]++] = v;
-		std::vector<int> traversal;
-		traversal.reserve(n);
-		traversal.push_back(root_);
-		for (std::size_t i = 0; i < traversal.size(); ++i) {
-			int v = traversal[i];
-			for (int j = start[v]; j < start[v + 1]; ++j) traversal.push_back(adjacent[j]);
+		for (int v = n - 1; v >= 0; --v) if (parents[v] >= 0) adjacent[--start[parents[v]]] = v;
+		order[0] = root_;
+		int count = 1;
+		for (int i = 0; i < count; ++i) {
+			int v = order[i];
+			for (int j = start[v]; j < start[v + 1]; ++j) order[count++] = adjacent[j];
 		}
-		assert(traversal.size() == std::size_t(n));
-		finish([&](int i) { return traversal[i]; });
+		assert(count == n);
+		finish([&](int i) { return order[i]; });
 	}
 	std::pair<int, int> subtree(int v, bool edge = false) const { check(v); return {in[v] + int(edge), out[v]}; }
 	bool is_ancestor(int u, int v) const {

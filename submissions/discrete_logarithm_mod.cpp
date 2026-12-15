@@ -31,6 +31,52 @@ struct Barrett32 {
 };
 
 
+#line 1 "components/compiler_features.hpp"
+
+
+
+#if defined(__x86_64__) || defined(__i386__)
+#define CP_X86 1
+#else
+#define CP_X86 0
+#endif
+#if CP_X86 && defined(__GNUC__) && !defined(__clang__)
+#define CP_GCC_X86 1
+#else
+#define CP_GCC_X86 0
+#endif
+#if CP_X86 && (defined(__GNUC__) || defined(__clang__))
+#define CP_GNU_X86 1
+#else
+#define CP_GNU_X86 0
+#endif
+#if CP_GCC_X86 && defined(__linux__) && defined(__x86_64__)
+#define CP_GCC_LINUX64 1
+#else
+#define CP_GCC_LINUX64 0
+#endif
+
+
+#line 1 "components/splitmix64.hpp"
+
+
+
+#line 5 "components/splitmix64.hpp"
+
+inline std::uint64_t splitmix64(std::uint64_t x) {
+	x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+	x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+	return x ^ (x >> 31);
+}
+class SplitMix64 {
+	std::uint64_t state;
+
+  public:
+	explicit SplitMix64(std::uint64_t seed = 0) : state(seed) {}
+	std::uint64_t operator()() { return splitmix64(state += 0x9e3779b97f4a7c15ULL); }
+};
+
+
 #line 1 "math/factorize.hpp"
 
 
@@ -849,32 +895,12 @@ void sort_by_key(std::vector<T> &values, Key key) {
 }
 
 
-#line 1 "components/splitmix64.hpp"
-
-
-
-#line 5 "components/splitmix64.hpp"
-
-inline std::uint64_t splitmix64(std::uint64_t x) {
-	x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
-	x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
-	return x ^ (x >> 31);
-}
-class SplitMix64 {
-	std::uint64_t state;
-
-  public:
-	explicit SplitMix64(std::uint64_t seed = 0) : state(seed) {}
-	std::uint64_t operator()() { return splitmix64(state += 0x9e3779b97f4a7c15ULL); }
-};
-
-
-#line 10 "math/factorize.hpp"
+#line 11 "math/factorize.hpp"
 #include <cmath>
-#line 12 "math/factorize.hpp"
+#line 13 "math/factorize.hpp"
 #include <limits>
 #include <numeric>
-#line 16 "math/factorize.hpp"
+#line 17 "math/factorize.hpp"
 
 namespace factorize_detail {
 using U = std::uint64_t;
@@ -922,31 +948,56 @@ struct Factorizer {
 		}
 		return 0;
 	}
-	static U smooth_factor(const RhoArithmetic &m) {
-		static constexpr int bound = 640, limit = 16000, stride = 210;
-		static constexpr int giants = (limit + stride / 2) / stride;
-		static constexpr auto primes = [] {
-			struct Plan {
-				int count = 0, first = 0;
-				unsigned short value[bound]{};
-				struct Pair { unsigned char giant, baby; };
-				Pair pairs[limit / 2]{};
-			} plan;
-			bool marked[limit + 1]{};
-			for (int i = 2; i <= limit; ++i) if (!marked[i]) {
-				for (int j = i * i; j <= limit; j += i) marked[j] = true;
-				if (i <= bound) {
-					int v = i;
-					while (v <= bound / i) v *= i;
-					plan.value[plan.first++] = v;
-				} else {
-					int j = (i + stride / 2) / stride, d = i - j * stride;
-					if (d > 0 && i - 2 * d > bound && !marked[i - 2 * d]) continue;
-					plan.pairs[plan.count++] = {std::uint8_t(j), std::uint8_t((d < 0 ? -d : d) / 2)};
-				}
+
+	static constexpr int stride = 210;
+	template <int bound, int limit, bool curve = false>
+	static constexpr auto make_plan() {
+		static_assert(bound > stride / 2 && bound < limit && (limit + stride / 2) / stride < 256);
+		struct Plan {
+			int pair_count = 0, power_count = 0;
+			unsigned short powers[bound]{};
+			struct Pair { unsigned char giant, baby; };
+			Pair pairs[limit / 2]{};
+		} plan;
+		bool marked[limit + 1]{};
+		for (int i = 2; i <= limit; ++i) if (!marked[i]) {
+			for (int j = i * i; j <= limit; j += i) marked[j] = true;
+			if (i <= bound) {
+				int v = i;
+				while (v <= bound / i) v *= i;
+				plan.powers[plan.power_count++] = v;
+			} else {
+				int j = (i + stride / 2) / stride, d = i - j * stride;
+				if (d > 0 && i - 2 * d > bound && !marked[i - 2 * d]) continue;
+				if (d < 0) d = -d;
+				plan.pairs[plan.pair_count++] = {std::uint8_t(j), std::uint8_t(d / (curve ? 3 : 2))};
 			}
-			return plan;
-		}();
+		}
+		return plan;
+	}
+	template <class Plan>
+	static U paired_factor(const RhoArithmetic &m, const Plan &primes, const U *baby, const U *giant) {
+		U q[4] = {m.one, m.one, m.one, m.one};
+		auto difference = [&](int i) {
+			auto [j, r] = primes.pairs[i];
+			return giant[j] + 2 * m.mod - baby[r];
+		};
+		int i = 0;
+		for (; i + 4 <= primes.pair_count; i += 4)
+			for (int k = 0; k < 4; ++k) q[k] = m.mul(q[k], difference(i + k));
+		for (; i < primes.pair_count; ++i) q[0] = m.mul(q[0], difference(i));
+		U g = std::gcd(m.mul(m.mul(q[0], q[1]), m.mul(q[2], q[3])), m.mod);
+		if (g < m.mod) return g == 1 ? 0 : g;
+		for (auto value : q) {
+			g = std::gcd(value, m.mod);
+			if (g > 1 && g < m.mod) return g;
+		}
+		return m.mod;
+	}
+	template <int bound, int limit>
+	static U smooth_factor(const RhoArithmetic &m) {
+		static constexpr int giants = (limit + stride / 2) / stride;
+		static constexpr auto primes = make_plan<bound, limit>();
 		auto power = [&](U x, unsigned e) {
 			U y = x;
 			for (int j = int(std::bit_width(e)) - 2; j >= 0; --j) {
@@ -956,7 +1007,7 @@ struct Factorizer {
 			return y;
 		};
 		U x = 2 * m.one;
-		for (int i = 0; i < primes.first; ++i) x = power(x, primes.value[i]);
+		for (int i = 0; i < primes.power_count; ++i) x = power(x, primes.powers[i]);
 		U g = std::gcd(x + m.mod - m.one, m.mod);
 		if (g > 1) return g < m.mod ? g : 0;
 		U baby[stride / 4 + 1], giant[giants + 1];
@@ -974,23 +1025,10 @@ struct Factorizer {
 			giant[i] = m.mul(giant[i - 1], delta);
 			delta = m.mul(delta, step);
 		}
-		U q[4] = {m.one, m.one, m.one, m.one};
-		auto difference = [&](int i) {
-			auto [j, r] = primes.pairs[i];
-			return giant[j] + 2 * m.mod - baby[r];
-		};
-		int i = 0;
-		for (; i + 4 <= primes.count; i += 4)
-			for (int k = 0; k < 4; ++k) q[k] = m.mul(q[k], difference(i + k));
-		for (; i < primes.count; ++i) q[0] = m.mul(q[0], difference(i));
-		g = std::gcd(m.mul(m.mul(q[0], q[1]), m.mul(q[2], q[3])), m.mod);
-		if (g < m.mod) return g == 1 ? 0 : g;
-		for (auto value : q) {
-			g = std::gcd(value, m.mod);
-			if (g > 1 && g < m.mod) return g;
-		}
-		return 0;
+		g = paired_factor(m, primes, baby, giant);
+		return g == m.mod ? 0 : g;
 	}
+
 	struct MontgomeryCurve {
 		const RhoArithmetic &m;
 		U numerator, denominator;
@@ -1006,13 +1044,11 @@ struct Factorizer {
 			U a = m.mul(p.x + p.z, diff(q.x, q.z)), b = m.mul(q.x + q.z, diff(p.x, p.z));
 			return {m.mul(delta.z, sq(a + b)), m.mul(delta.x, sq(diff(a, b)))};
 		}
+		static constexpr int bound = 165, limit = 7770;
 		Point stage1(Point p) const {
-			static constexpr unsigned bound = 155;
-			static constexpr auto plan = [] {
-				struct Plan {
-					unsigned chains[bound]{};
-					int count = 0;
-				} plan;
+			static constexpr auto chains = [] {
+				constexpr auto primes = make_plan<bound, limit, true>();
+				std::array<unsigned, primes.power_count - 1> chains{};
 				unsigned best[bound + 1]{};
 				for (unsigned code = 1; code < 1024; ++code) {
 					unsigned a = 1, b = 2;
@@ -1022,19 +1058,12 @@ struct Factorizer {
 					}
 					if (a + b <= bound && !best[a + b]) best[a + b] = code;
 				}
-				bool composite[bound + 1]{};
-				for (unsigned r = 3; r <= bound; r += 2) if (!composite[r]) {
-					for (unsigned j = r * r; j <= bound; j += 2 * r) composite[j] = true;
-					unsigned power = r;
-					while (power <= bound / r) power *= r;
-					plan.chains[plan.count++] = best[power];
-				}
-				return plan;
+				for (int i = 1; i < primes.power_count; ++i) chains[i - 1] = best[primes.powers[i]];
+				return chains;
 			}();
-			static_assert(std::all_of(plan.chains, plan.chains + plan.count, [](unsigned c) { return c != 0; }));
+			static_assert(std::all_of(chains.begin(), chains.end(), [](unsigned c) { return c != 0; }));
 			for (unsigned i = 2; i <= bound; i *= 2) p = twice(p);
-			for (int k = 0; k < plan.count; ++k) {
-				unsigned code = plan.chains[k];
+			for (unsigned code : chains) {
 				Point a = p, b = twice(p), d = p;
 				for (; code > 1; code >>= 1) {
 					Point c = add(a, b, d);
@@ -1046,38 +1075,55 @@ struct Factorizer {
 			return p;
 		}
 		U stage2(Point p) const {
-			static constexpr int offset[] = {1, 7, 11, 13, 17, 19, 23, 29};
-			Point baby[30];
-			Point two = twice(p);
-			baby[1] = p;
-			baby[3] = add(p, two, p);
-			for (int i = 5; i < 30; i += 2) baby[i] = add(baby[i - 2], two, baby[i - 4]);
-			Point step = twice(twice(baby[15])), a = step, b = twice(step);
-			U prod[4] = {m.one, m.one, m.one, m.one};
-			for (int k = 60; k <= 4320; k += 60) {
-#pragma GCC unroll 8
-				for (int i = 0; i < 8; ++i) {
-					const auto &q = baby[offset[i]];
-					prod[i % 4] = m.mul(prod[i % 4], diff(m.mul(a.x, q.z), m.mul(a.z, q.x)));
-				}
-				Point c = add(b, step, a);
-				a = b;
-				b = c;
+			static constexpr int giants = (limit + stride / 2) / stride;
+			static constexpr auto plan = make_plan<bound, limit, true>();
+			static constexpr int babies = stride / 6, count = babies + giants;
+			Point points[count];
+			Point two = twice(p), three = add(p, two, p), six = twice(three);
+			points[0] = p;
+			points[1] = add(three, two, p);
+			points[2] = add(six, p, points[1]);
+			points[3] = add(six, points[1], p);
+			for (int i = 4; i < babies; ++i) points[i] = add(points[i - 2], six, points[i - 4]);
+			auto *giant = points + babies - 1;
+			giant[1] = twice(add(points[babies - 1], two, points[babies - 2]));
+			giant[2] = twice(giant[1]);
+			giant[3] = add(giant[2], giant[1], giant[1]);
+			giant[4] = twice(giant[2]);
+			for (int i = 5; i <= giants; ++i) giant[i] = add(giant[i - 2], giant[2], giant[i - 4]);
+			U x[count], a = m.one, b = m.one;
+			for (int i = 0; i < count; ++i) {
+				U &prefix = i % 2 ? b : a;
+				x[i] = m.mul(points[i].x, prefix);
+				prefix = m.mul(prefix, points[i].z);
 			}
-			return std::gcd(m.mul(m.mul(prod[0], prod[1]), m.mul(prod[2], prod[3])), m.mod);
+			U product = m.mul(a, b);
+			for (int i = count - 1; i >= 0; --i) {
+				U &suffix = i % 2 ? a : b;
+				x[i] = m.mul(x[i], suffix);
+				suffix = m.mul(suffix, points[i].z);
+			}
+			U factor = paired_factor(m, plan, x, x + babies - 1);
+			return factor == m.mod ? std::gcd(product, m.mod) : factor;
+		}
+		U factor(Point start) const {
+			auto p = stage1(start);
+			U g = std::gcd(m.mod, p.z);
+			if (g == 1) g = stage2(p);
+			return g > 1 && g < m.mod ? g : 0;
 		}
 	};
 	static U elliptic_factor(const RhoArithmetic &m) {
-		for (U sigma = 6; sigma < 28; ++sigma) {
+		const MontgomeryCurve first{m, 83521, 57600};
+		if (U g = first.factor({25, 8})) return g;
+		for (U sigma = 6; sigma < 36; ++sigma) {
 			U u = sigma * sigma - 5, v = 4 * sigma, d = u - v;
-			MontgomeryCurve c{m, m.mod - d * d * d * (3 * u + v), 16 * u * u * u * v};
-			auto p = c.stage1({u * u * u, v * v * v});
-			U g = std::gcd(m.mod, p.z);
-			if (g == 1) g = c.stage2(p);
-			if (g > 1 && g < m.mod) return g;
+			MontgomeryCurve curve{m, m.mod - d * d * d * (3 * u + v), 16 * u * u * u * v};
+			if (U g = curve.factor({u * u * u, v * v * v})) return g;
 		}
 		return 0;
 	}
+
 	U rho_parallel(const Montgomery64 &original) {
 		RhoArithmetic m(original);
 		const U n = m.mod;
@@ -1093,10 +1139,10 @@ struct Factorizer {
 					if ((n & 3) == 1) {
 						if (U d = root_factor(original)) return d;
 					}
-					if (U d = smooth_factor(m)) return d;
 					if (n >= (U(1) << 54) && n < (U(1) << 60)) {
+						if (U d = smooth_factor<320, 9100>(m)) return d;
 						if (U d = elliptic_factor(m)) return d;
-					}
+					} else if (U d = smooth_factor<640, 16000>(m)) return d;
 				}
 				const U x1 = y1 + 2 * n, x2 = y2 + 2 * n;
 				for (int k = 0; k < length; k += 1024) {
@@ -1240,9 +1286,12 @@ inline std::vector<std::uint64_t> divisors(std::uint64_t n, bool sorted = true) 
 }
 
 
-#line 9 "math/discrete_log.hpp"
-#include <optional>
 #line 11 "math/discrete_log.hpp"
+#include <optional>
+#line 13 "math/discrete_log.hpp"
+#if CP_GNU_X86
+#include <immintrin.h>
+#endif
 
 namespace discrete_log_detail {
 inline std::uint32_t inverse(std::uint32_t x, std::uint32_t mod) {
@@ -1253,6 +1302,75 @@ inline std::uint32_t inverse(std::uint32_t x, std::uint32_t mod) {
 	}
 	return std::uint32_t(u < 0 ? u + mod : u);
 }
+
+#if CP_GNU_X86
+[[gnu::target("avx2")]]
+inline std::uint32_t rho(std::uint32_t a, std::uint32_t b, const Barrett32 &m, std::uint32_t order) {
+	using U = std::uint32_t;
+	using V = __m256i;
+	constexpr int groups = 3, lanes = groups * 8;
+	struct Hit { U value, exponent, round; };
+	Hit table[512]{};
+	SplitMix64 rng((std::uint64_t(a) << 32) | b);
+	alignas(32) U jump[8], factor[8], quotient[8], values[lanes], powers[lanes];
+	for (int i = 0; i < 8; ++i) {
+		jump[i] = rng() % order;
+		factor[i] = m.mul(b, m.pow(a, jump[i]));
+		quotient[i] = (std::uint64_t(factor[i]) << 32) / m.mod;
+	}
+	for (int i = 0; i < lanes; ++i) {
+		values[i] = i ? m.mul(values[i - 1], a) : 1;
+		powers[i] = i;
+	}
+	const U root = std::sqrt(double(order));
+	const U interval = std::bit_floor(root / 64);
+	const auto mask = _mm256_set1_epi32((interval - 1) * 8);
+	const auto p = _mm256_set1_epi32(m.mod), q = _mm256_set1_epi32(order);
+	const auto step = _mm256_load_si256(reinterpret_cast<const V *>(jump));
+	const auto multipliers = _mm256_load_si256(reinterpret_cast<const V *>(factor));
+	const auto quotients = _mm256_load_si256(reinterpret_cast<const V *>(quotient));
+	V state[groups], exponent[groups];
+	for (int i = 0; i < groups; ++i) {
+		state[i] = _mm256_load_si256(reinterpret_cast<const V *>(values + 8 * i));
+		exponent[i] = _mm256_load_si256(reinterpret_cast<const V *>(powers + 8 * i));
+	}
+	const U limit = 5 * root / lanes + 5 * interval;
+	for (U t = 1; t <= limit; ++t) {
+		U hits = 0;
+#pragma GCC unroll 3
+		for (int i = 0; i < groups; ++i) {
+			auto x = state[i];
+			auto r = _mm256_permutevar8x32_epi32(multipliers, x);
+			auto s = _mm256_permutevar8x32_epi32(quotients, x);
+			auto e = _mm256_add_epi32(exponent[i], _mm256_permutevar8x32_epi32(step, x));
+			exponent[i] = _mm256_min_epu32(e, _mm256_sub_epi32(e, q));
+			auto even = _mm256_mul_epu32(x, s);
+			auto odd = _mm256_mul_epu32(_mm256_srli_epi64(x, 32), _mm256_srli_epi64(s, 32));
+			auto approx = _mm256_blend_epi32(_mm256_srli_epi64(even, 32), odd, 0xaa);
+			auto v = _mm256_sub_epi32(_mm256_mullo_epi32(x, r), _mm256_mullo_epi32(approx, p));
+			state[i] = _mm256_min_epu32(v, _mm256_sub_epi32(v, p));
+			auto hit = _mm256_cmpeq_epi32(_mm256_and_si256(state[i], mask), _mm256_setzero_si256());
+			hits |= U(_mm256_movemask_ps(_mm256_castsi256_ps(hit))) << (8 * i);
+		}
+		if (!hits) continue;
+		for (int i = 0; i < groups; ++i) {
+			_mm256_store_si256(reinterpret_cast<V *>(values + 8 * i), state[i]);
+			_mm256_store_si256(reinterpret_cast<V *>(powers + 8 * i), exponent[i]);
+		}
+		do {
+			int i = std::countr_zero(hits);
+			hits &= hits - 1;
+			auto &h = table[(values[i] * 0x9e3779b9u) >> 23];
+			if (h.value == values[i] && h.round != t) {
+				U d = std::uint64_t(h.exponent + order - powers[i]) * inverse(t - h.round, order) % order;
+				return m.pow(a, d) == b ? d : 0;
+			}
+			h = {values[i], powers[i], t};
+		} while (hits);
+	}
+	return 0;
+}
+#endif
 
 struct BabySteps {
 	std::vector<std::uint64_t> table;
@@ -1274,6 +1392,11 @@ inline std::optional<std::uint32_t> search(std::uint32_t a, std::uint32_t b, con
 		if (value == b) return j;
 		if (j && value == 1) return std::nullopt;
 	}
+#if CP_GNU_X86
+	if (order >= (1u << 18) && m.mod < (1u << 31) && __builtin_cpu_supports("avx2")) {
+		if (auto d = rho(a, b, m, order)) return d;
+	}
+#endif
 	if (steps.table.empty()) {
 		const std::uint64_t work = std::uint64_t(order) * steps.digits;
 		steps.step = std::sqrt(double(work));
@@ -1331,7 +1454,7 @@ inline std::optional<std::uint32_t> discrete_log(std::uint64_t a, std::uint64_t 
 	for (auto &[p, e] : factors) while (e && m.pow(a, order / p) == 1) order /= p, --e;
 	if (m.pow(b, order) != 1) return std::nullopt;
 	std::uint64_t answer = 0, period = 1;
-	std::uint32_t inverse_a = m.pow(a, order - 1);
+	std::uint32_t inverse_a = 0;
 	for (auto [p, e] : factors) if (e) {
 		discrete_log_detail::BabySteps steps(e);
 		std::uint32_t base = m.pow(a, order / p), target = b, residue = 0, power = 1, exponent = order;
@@ -1341,7 +1464,10 @@ inline std::optional<std::uint32_t> discrete_log(std::uint64_t a, std::uint64_t 
 			if (!digit) return std::nullopt;
 			std::uint32_t term = *digit * power;
 			residue += term, power *= p;
-			target = m.mul(target, m.pow(inverse_a, term));
+			if (i + 1 < e) {
+				if (!inverse_a) inverse_a = m.pow(a, order - 1);
+				target = m.mul(target, m.pow(inverse_a, term));
+			}
 		}
 		std::uint32_t delta = (std::uint64_t(residue) + power - answer % power) % power;
 		delta = std::uint64_t(delta) * discrete_log_detail::inverse(period % power, power) % power;

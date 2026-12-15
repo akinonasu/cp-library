@@ -5,9 +5,14 @@
 #include <cassert>
 #include <cstddef>
 #include <limits>
+#include <memory>
+#include <type_traits>
 #include <vector>
 
 namespace flow_detail {
+template<class Total>
+using CostSum = std::conditional_t<std::is_integral_v<Total> || std::is_same_v<Total, __int128_t>, __uint128_t, Total>;
+
 template<class Cap> struct Graph {
 	struct Arc { int to; Cap cap; };
 	int n;
@@ -42,49 +47,90 @@ template<class Cap> struct Graph {
 };
 
 template<bool Single = false, class Cap, class Allow>
-[[gnu::noinline]] Cap dinic(Graph<Cap>& g, int s, int t, Cap limit, Allow allow) {
-	std::vector<int> level(g.n), iter(g.n), queue(g.n);
-	struct Frame { int v; Cap limit, sent; };
+[[gnu::noinline]] Cap dinic(Graph<Cap>& g, int s, int t, Cap limit, Allow allow, bool* resume = nullptr, int depth_limit = 24) {
+	std::vector<int> level(g.n);
+	auto iter = std::make_unique_for_overwrite<int[]>(g.n);
+	auto queue = std::make_unique_for_overwrite<int[]>(g.n);
+	struct Frame { int v, incoming; Cap limit, sent; };
 	std::vector<Frame> stack;
-	stack.reserve(g.n);
+	if (resume) *resume = false;
+	int phases = 0;
 	Cap total = 0;
 	while (total < limit) {
-		std::fill(level.begin(), level.end(), -1);
-		level[s] = 0;
-		int head = 0, tail = 0;
-		queue[tail++] = s;
-		while (head < tail && level[t] < 0) {
-			int v = queue[head++];
-			for (int i = g.start[v]; i < g.start[v + 1]; ++i) {
-				const auto& e = g.arcs[g.order[i]];
-				if (!e.cap || level[e.to] >= 0 || !allow(g.order[i])) continue;
-				level[e.to] = level[v] + 1;
-				queue[tail++] = e.to;
+		if (phases) std::fill(level.begin(), level.end(), 0);
+		level[s] = 1, level[t] = -1;
+		int left = 1, right = -1;
+		int lo = 0, hi = g.n, prefix = 1, suffix = g.n - 1;
+		queue[0] = s, queue[suffix] = t;
+		int forward_work = g.start[s + 1] - g.start[s], reverse_work = g.start[t + 1] - g.start[t];
+		auto expand = [&]<bool Reverse>() {
+			constexpr int step = Reverse ? -1 : 1;
+			int end = Reverse ? suffix : prefix;
+			int& head = Reverse ? hi : lo;
+			int& tail = Reverse ? suffix : prefix;
+			int& depth = Reverse ? right : left;
+			int work = 0;
+			while (head != end) {
+				int v = Reverse ? queue[--head] : queue[head++];
+				for (int j = g.start[v]; j < g.start[v + 1]; ++j) {
+					int id = g.order[j], u = g.arcs[id].to;
+					if (level[u] * step > 0 || !g.arcs[id ^ Reverse].cap || !allow(id ^ Reverse)) continue;
+					if (level[u]) return true;
+					level[u] = depth + step;
+					if constexpr (Reverse) queue[--tail] = u;
+					else queue[tail++] = u;
+					work += g.start[u + 1] - g.start[u];
+				}
 			}
+			(Reverse ? reverse_work : forward_work) = work;
+			depth += step;
+			return false;
+		};
+		while (forward_work && reverse_work) {
+			if (!Single && resume && (left - right >= depth_limit || phases >= 10)) {
+				*resume = true;
+				return total;
+			}
+			if (forward_work <= reverse_work ? expand.template operator()<false>() : expand.template operator()<true>()) break;
 		}
-		if (level[t] < 0) break;
-		std::copy_n(g.start.begin(), g.n, iter.begin());
-		stack.push_back({t, Cap(limit - total), Cap(0)});
+		if (!forward_work || !reverse_work) break;
+		std::copy_n(g.start.begin(), g.n, iter.get());
+		if (stack.capacity() < std::size_t(left - right)) stack.reserve(left - right);
+		stack.push_back({t, -1, Cap(limit - total), Cap(0)});
 		while (!stack.empty()) {
 			auto& frame = stack.back();
 			int v = frame.v;
-			if (v == s || frame.sent == frame.limit || iter[v] == g.start[v + 1]) {
-				Cap sent = v == s ? frame.limit : frame.sent;
-				if (sent < frame.limit) level[v] = g.n;
+			if (frame.sent == frame.limit || iter[v] == g.start[v + 1]) {
+				Cap sent = frame.sent;
+				if (sent < frame.limit) level[v] = 0;
+				int id = frame.incoming;
 				stack.pop_back();
 				if (stack.empty()) { total += sent; break; }
 				auto& parent = stack.back();
-				int id = g.order[iter[parent.v]];
-				g.arcs[id].cap += sent, g.arcs[id ^ 1].cap -= sent;
-				parent.sent += sent;
+				if (sent) {
+					g.arcs[id].cap += sent, g.arcs[id ^ 1].cap -= sent;
+					parent.sent += sent;
+				}
 				if (parent.sent < parent.limit) ++iter[parent.v];
 			} else {
-				int id = g.order[iter[v]], u = g.arcs[id].to;
-				if (level[u] < 0 || level[u] >= level[v] || !g.arcs[id ^ 1].cap || !allow(id ^ 1)) ++iter[v];
-				else stack.push_back({u, std::min<Cap>(frame.limit - frame.sent, g.arcs[id ^ 1].cap), Cap(0)});
+				const int target = level[v] == right ? left : level[v] - 1, end = g.start[v + 1];
+				int& j = iter[v];
+				for (; j < end; ++j) {
+					int id = g.order[j], u = g.arcs[id].to;
+					if (level[u] != target || !g.arcs[id ^ 1].cap || !allow(id ^ 1)) continue;
+					Cap amount = std::min<Cap>(frame.limit - frame.sent, g.arcs[id ^ 1].cap);
+					if (u != s) {
+						stack.push_back({u, id, amount, Cap(0)});
+						break;
+					}
+					g.arcs[id].cap += amount, g.arcs[id ^ 1].cap -= amount;
+					frame.sent += amount;
+					if (frame.sent == frame.limit) break;
+				}
 			}
 		}
 		if constexpr (Single) break;
+		++phases;
 	}
 	return total;
 }

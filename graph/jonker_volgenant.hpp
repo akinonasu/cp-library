@@ -40,38 +40,12 @@ struct JonkerVolgenant {
 	}
 
   private:
-	template<class Work, class Value>
-	int augmenting_row_reduction(int n, int remaining, const Value &value, std::vector<Work> &price) {
-		for (int pass = 0; pass < 2 && remaining; ++pass)
-			for (int row = 0; row < n; ++row) if (row_to_col[row] == -1) {
-				int first = 0;
-				Work best = value(row, 0) - price[0], next = std::numeric_limits<Work>::max();
-				for (int j = 1; j < n; ++j) {
-					Work reduced = value(row, j) - price[j];
-					if (reduced < best) {
-						next = best;
-						first = j, best = reduced;
-					} else {
-						next = std::min(next, reduced);
-						if (reduced == best && col_to_row[first] != -1 && col_to_row[j] == -1) first = j;
-					}
-				}
-				if (best < next) price[first] -= next - best;
-				int displaced = col_to_row[first];
-				if (displaced != -1) row_to_col[displaced] = -1;
-				else --remaining;
-				row_to_col[row] = first;
-				col_to_row[first] = row;
-			}
-		return remaining;
-	}
 	template<class Work, class T>
 	void assign(int n, const std::vector<const T *> &a) {
 		auto value = [&](int i, int j) { return Work(a[i][j]); };
 		std::vector<Work> price(n);
-		int matched = dense_assignment_detail::column_reduction<false, true>(n, a, value, price, row_to_col, col_to_row);
-		if (augmenting_row_reduction(n, n - matched, value, price))
-			dense_assignment_detail::augment<true>(n, n, value, price, row_to_col, col_to_row);
+		if (!dense_assignment_detail::reduce_square<false>(n, a, value, price, row_to_col, col_to_row))
+			dense_assignment_detail::augment<false>(n, n, a, price, row_to_col, col_to_row);
 	}
 	template<class T>
 	void solve(int n, const std::vector<const T *> &a) {

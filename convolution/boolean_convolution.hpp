@@ -5,6 +5,7 @@
 #include <bit>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <type_traits>
 #include <vector>
@@ -23,6 +24,7 @@ std::vector<T> multiply(const std::vector<T> &a, const std::vector<T> &b) {
 	if constexpr (index < 3 || index == 5) n = std::bit_ceil(n);
 	assert(n <= std::size_t(1) << 30);
 	constexpr U full = std::is_same_v<T, bool> ? U(1) : U(~U(0));
+	using Count = std::conditional_t<index == 5, std::uint32_t, std::uint64_t>;
 	U mask = 0, active = 0;
 	for (std::size_t i = index == 3 || index == 4; i < a.size() && mask != full; ++i) {
 		U value = U(a[i]);
@@ -35,10 +37,10 @@ std::vector<T> multiply(const std::vector<T> &a, const std::vector<T> &b) {
 	std::vector<T> result(n, dual ? T(~U(0)) : T(0));
 	for (; active; active &= active - 1) {
 		int bit = std::countr_zero(active);
-		std::vector<__int128_t> x(n), y(n);
+		std::vector<Count> x(n), y(n);
 		for (std::size_t i = index == 3 || index == 4; i < a.size(); ++i) x[i] = ((U(a[i]) >> bit) & 1) ^ dual;
 		for (std::size_t i = index == 3 || index == 4; i < b.size(); ++i) y[i] = ((U(b[i]) >> bit) & 1) ^ dual;
-		std::vector<__int128_t> counts;
+		std::vector<Count> counts;
 		if constexpr (index < 3) counts = bitwise_convolution_detail::multiply<index>(std::move(x), std::move(y));
 		else if constexpr (index == 5) counts = subset_convolution(std::move(x), std::move(y));
 		else counts = gcd_lcm_convolution_detail::multiply<index == 3>(std::move(x), std::move(y));

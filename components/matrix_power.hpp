@@ -241,15 +241,45 @@ struct FrobeniusPower {
 	optional<vector<T>> run(uint64_t exponent) {
 		auto relations = decompose();
 		if (!relations) return nullopt;
-		vector<T> b(size_t(n) * n), companion(b.size());
-		for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j)
-			b[size_t(j) * n + i] = T::raw(basis[i][j]);
+		Row columns(size_t(n) * n);
 		int start = 0;
+#if CP_GNU_X86
+		constexpr int batch = 32;
+		vector<int32_t> rows;
+#endif
 		for (const auto &relation : *relations) {
 			const int d = int(relation.size());
 			Row p = evaluate(relation, exponent);
+#if CP_GNU_X86
+			if (block && d >= 8) {
+				rows.resize(size_t(min(batch, d)) * d);
+				auto *to = packed.data();
+				for (int j = 0; j < n; j += block) {
+					const int width = min(block, n - j);
+					for (int i = 0; i < d; ++i) for (int t = 0; t < width; ++t)
+						*to++ = center<Ops::mod>(basis[start + i][j + t]);
+				}
+			}
+#endif
 			for (int j = 0; j < d; ++j) {
-				for (int i = 0; i < d; ++i) companion[size_t(start + i) * n + start + j] = T::raw(p[i]);
+#if CP_GNU_X86
+				if (block && d >= 8) {
+					int at = j % batch;
+					for (int i = 0; i < d; ++i) rows[size_t(at) * d + i] = center<Ops::mod>(p[i]);
+					if (at + 1 == batch || j + 1 == d) {
+						auto *to = columns.data() + size_t(start + j - at) * n;
+#if CP_LIBRARY_AVX512
+						if (block == 16) product_packed_avx512<Ops::mod>(rows.data(), packed.data(), to, at + 1, d, n);
+						else
+#endif
+						product_packed_avx2<Ops::mod>(rows.data(), packed.data(), to, at + 1, d, n);
+					}
+				} else
+#endif
+				{
+					auto *to = columns.data() + size_t(start + j) * n;
+					for (int i = 0; i < d; ++i) if (p[i]) Ops::axpy(to, basis[start + i].data(), n, p[i]);
+				}
 				if (j + 1 == d) break;
 				V lead = p.back();
 				std::move_backward(p.begin(), p.end() - 1, p.end());
@@ -258,10 +288,6 @@ struct FrobeniusPower {
 			}
 			start += d;
 		}
-		auto result = multiply(b, companion, n, n, n);
-		Row columns(result.size());
-		for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j)
-			columns[size_t(j) * n + i] = result[size_t(i) * n + j].val();
 		for (int j = 0; j < n; ++j) {
 			auto *column = columns.data() + size_t(j) * n;
 			for (int i = 0; i < j; ++i) if (upper[size_t(i) * n + j])
@@ -273,6 +299,7 @@ struct FrobeniusPower {
 			for (int i = j + 1; i < n; ++i) if (reduced[j][pivots[i]])
 				Ops::axpy(column, columns.data() + size_t(i) * n, n, Ops::neg(reduced[j][pivots[i]]));
 		}
+		vector<T> result(columns.size());
 		for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j)
 			result[size_t(i) * n + pivots[j]] = T::raw(columns[size_t(j) * n + i]);
 		return result;

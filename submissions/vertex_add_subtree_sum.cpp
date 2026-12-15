@@ -138,30 +138,31 @@ public:
 				out[parents[v]] += out[v];
 			}
 			in[root_] = 0;
-			order[root_] = 1;
 			for (int i = 1; i < n; ++i) {
 				int v = vertex(i), p = parents[v];
-				in[v] = order[p];
-				order[p] += out[v];
-				order[v] = in[v] + 1;
+				in[v] = in[p] + 1;
+				in[p] += out[v];
 			}
-			for (int v = 0; v < n; ++v) out[v] += in[v], order[in[v]] = v;
+			for (int v = 0; v < n; ++v) {
+				int end = in[v] + 1;
+				in[v] = end - out[v];
+				out[v] = end;
+				order[in[v]] = v;
+			}
 		};
 		if (ordered) { finish([](int v) { return v; }); return; }
 		std::vector<int> start(std::size_t(n) + 1), adjacent(std::size_t(n) - 1);
-		for (int p : parents) if (p >= 0) ++start[std::size_t(p) + 1];
+		for (int p : parents) if (p >= 0) ++start[p];
 		for (int v = 0; v < n; ++v) start[v + 1] += start[v];
-		auto cursor = start;
-		for (int v = 0; v < n; ++v) if (parents[v] >= 0) adjacent[cursor[parents[v]]++] = v;
-		std::vector<int> traversal;
-		traversal.reserve(n);
-		traversal.push_back(root_);
-		for (std::size_t i = 0; i < traversal.size(); ++i) {
-			int v = traversal[i];
-			for (int j = start[v]; j < start[v + 1]; ++j) traversal.push_back(adjacent[j]);
+		for (int v = n - 1; v >= 0; --v) if (parents[v] >= 0) adjacent[--start[parents[v]]] = v;
+		order[0] = root_;
+		int count = 1;
+		for (int i = 0; i < count; ++i) {
+			int v = order[i];
+			for (int j = start[v]; j < start[v + 1]; ++j) order[count++] = adjacent[j];
 		}
-		assert(traversal.size() == std::size_t(n));
-		finish([&](int i) { return traversal[i]; });
+		assert(count == n);
+		finish([&](int i) { return order[i]; });
 	}
 	std::pair<int, int> subtree(int v, bool edge = false) const { check(v); return {in[v] + int(edge), out[v]}; }
 	bool is_ancestor(int u, int v) const {
@@ -834,20 +835,17 @@ void read_signed_records(FastInput &input, std::size_t count, Emit emit) {
 }
 
 
-#line 6 "test/hld_subtree_sum.test.cpp"
+#line 8 "test/hld_subtree_sum.test.cpp"
 
 int main() {
 	FastInput input;
 	FastOutput output;
 	int n, q;
 	input.read(n), input.read(q);
-	std::vector<long long> a(n);
-	std::size_t offset = 0;
-	read_unsigned_blocks(input, n, [&](const std::uint32_t *values, std::size_t count) {
-		for (std::size_t i = 0; i < count; ++i) a[offset++] = values[i];
-	});
+	std::vector<std::uint32_t> a(n);
+	read_unsigned(input, a);
 	std::vector<int> parents(n, -1);
-	offset = 1;
+	std::size_t offset = 1;
 	read_unsigned_blocks(input, n - 1, [&](const std::uint32_t *values, std::size_t count) {
 		for (std::size_t i = 0; i < count; ++i) parents[offset++] = values[i];
 	});
@@ -855,18 +853,24 @@ int main() {
 	tree.build_from_parents(std::move(parents));
 
 	std::vector<long long> ordered(n);
-	for (int v = 0; v < n; ++v) ordered[tree.in[v]] = a[v];
+	for (int v = 0; v < n; ++v) ordered[v] = a[tree.order[v]];
 	FenwickTree<long long> seg(ordered);
-	while (q--) {
-		int type, v;
-		input.read(type), input.read(v);
-		if (type == 0) {
-			long long x;
-			input.read(x);
-			seg.add(tree.in[v], x);
-		} else {
-			auto [l, r] = tree.subtree(v);
-			output.println(seg.sum(l, r));
+	constexpr std::size_t batch = 1 << 16;
+	std::uint32_t queries[batch + 2];
+	while (q) {
+		const auto count = std::min(batch, 2 * std::size_t(q));
+		read_unsigned(input, {queries, count});
+		for (std::size_t i = 0; i < count; --q) {
+			const bool update = queries[i] == 0;
+			const auto end = i + 2 + update;
+			if (end > count) read_unsigned(input, {queries + count, end - count});
+			const int v = queries[i + 1];
+			if (update) seg.add(tree.in[v], queries[i + 2]);
+			else {
+				auto [l, r] = tree.subtree(v);
+				output.println(seg.sum(l, r));
+			}
+			i = end;
 		}
 	}
 }

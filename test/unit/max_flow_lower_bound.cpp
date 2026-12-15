@@ -209,6 +209,19 @@ template<class Cap> void one_sided_check() {
 	auto full_width = span.solve();
 	assert(full_width && full_width->flow[0] == largest);
 	validate(span, *full_width);
+	Graph relay(3);
+	relay.set_supply(0, largest), relay.set_supply(2, Cap(-largest));
+	relay.add_edge(0, 2, smallest, smallest);
+	for (int i = 0; i < 2; ++i) {
+		relay.add_edge(0, 1, largest);
+		relay.add_edge(1, 2, largest);
+	}
+	relay.add_edge(0, 1, 1);
+	assert(!relay.solve());
+	relay.add_edge(1, 2, 1);
+	auto routed = relay.solve();
+	assert(routed && routed->flow[0] == smallest);
+	validate(relay, *routed);
 	span.reset_supply();
 	span.change_edge(0, Cap(0), largest);
 	auto finite = span.max_flow(0, 1);
@@ -528,6 +541,24 @@ void negative_upper_continuation_check() {
 	validate_state(graph, {1, -1, 0});
 }
 
+void reroute_check() {
+	MaxFlowLowerBound<> graph(4);
+	graph.add_edge(0, 2, 1);
+	graph.add_edge(0, 3, 1);
+	graph.add_edge(1, 2, 1);
+	graph.set_supply(0, 1), graph.set_supply(1, 1);
+	graph.set_supply(2, -1), graph.set_supply(3, -1);
+	assert(graph.flow(0, 2, 0) == 0);
+	assert(graph.get_edge(0).flow == 0);
+	validate_state(graph, {1, 1, -1, -1});
+	assert(graph.flow(0, 2, 1) == 1);
+	graph.add_edge(1, 3, 1, 1);
+	assert(!graph.flow(1, 3, 0));
+	assert(graph.get_edge(3).flow == 0);
+	assert(graph.flow(1, 3, 1) == 1);
+	validate_state(graph, {2, 2, -2, -2});
+}
+
 void configuration_reset_check() {
 	MaxFlowLowerBound<> graph(2);
 	graph.add_edge(0, 1, 4);
@@ -615,6 +646,7 @@ int main() {
 	incremental_edges_check<std::int8_t>(150);
 	incremental_edges_check<std::int64_t>(150);
 	negative_upper_continuation_check();
+	reroute_check();
 	configuration_reset_check();
 	exhausted_flow_check();
 }

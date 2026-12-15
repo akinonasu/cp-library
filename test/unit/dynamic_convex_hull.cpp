@@ -50,6 +50,10 @@ int main() {
 		check(copy, {{0, 0}}, random);
 		check(moved, points, random);
 	}
+	DynamicConvexHull<> triangle({{-4, 0}, {0, -4}, {4, -4}});
+	assert(triangle.contains({-2, -1}) == Location::boundary);
+	triangle.insert({0, 4});
+	assert(triangle.contains({-2, -1}) == Location::inside);
 	std::vector<IPoint> parabola;
 	for (int x = -2048; x < 2048; ++x) parabola.push_back({x, std::int64_t(x) * x});
 	std::shuffle(parabola.begin(), parabola.end(), random);

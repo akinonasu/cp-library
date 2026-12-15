@@ -4,18 +4,88 @@
 
 
 
+#line 1 "components/level_ancestor.hpp"
+
+
+
 #include <algorithm>
-#include <array>
-#include <cassert>
+#include <bit>
 #include <cstddef>
-#include <limits>
-#include <utility>
+#include <cstdint>
 #include <vector>
+
+namespace tree_detail {
+class LevelAncestor {
+	static constexpr unsigned stride = 4;
+	std::vector<int> ladder;
+	std::vector<std::size_t> sample;
+
+public:
+	static constexpr int min_jump = 2 * stride;
+	void build(const std::vector<int> &parent, const std::vector<int> &depth, const std::vector<int> &preorder) {
+		ladder.clear();
+		ladder.reserve(preorder.size());
+		sample.assign(1, 0);
+		sample.reserve(1 + 2 * preorder.size() / stride);
+		std::vector<int> leaf(parent.size());
+		for (int v : preorder) leaf[v] = v;
+		for (auto it = preorder.rbegin(); it != preorder.rend(); ++it) {
+			int v = *it, p = parent[v];
+			if (p >= 0 && depth[leaf[p]] < depth[leaf[v]]) leaf[p] = leaf[v];
+		}
+		std::vector<std::size_t> offset(parent.size());
+		for (int v : preorder) if (parent[v] < 0 || leaf[v] != leaf[parent[v]]) {
+			int u = leaf[v], bottom = depth[u];
+			if (bottom - depth[v] < int(stride)) continue;
+			auto length = std::min<std::int64_t>(bottom + 1LL, 5LL * (bottom - depth[v] + 1));
+			auto origin = ladder.size() + bottom - stride;
+			for (unsigned i = 0; i < stride; ++i) u = parent[u];
+			for (int i = stride; i < length; ++i, u = parent[u]) {
+				if (depth[u] >= depth[v]) offset[u] = origin;
+				ladder.push_back(u);
+			}
+		}
+		auto &path = leaf;
+		std::size_t time = 0, length = 0;
+		auto visit = [&] {
+			if (++time % stride) return;
+			auto distance = time & -time;
+			sample.push_back(distance < length ? offset[path[length - 1 - distance]] : 0);
+		};
+		for (int v : preorder) {
+			while (length > unsigned(depth[v])) --length, visit();
+			path[length++] = v;
+			visit();
+		}
+		while (length) --length, visit();
+	}
+	int ancestor(int preorder_index, int depth, unsigned k) const {
+		std::size_t time = 2 * static_cast<std::size_t>(preorder_index) + 1 - depth;
+		std::size_t step = std::bit_floor(k / 2);
+		auto near = (time & -step) | step;
+		return ladder[sample[near / stride] - (depth - k)];
+	}
+};
+}
+
+
+#line 6 "tree/hld.hpp"
+#include <array>
+#line 8 "tree/hld.hpp"
+#include <cassert>
+#line 10 "tree/hld.hpp"
+#include <limits>
+#include <optional>
+#include <utility>
+#line 14 "tree/hld.hpp"
 
 class HLD {
 	int shape_ = 0, center_ = 0;
 	struct Node { int position, head, parent, offset; };
 	std::vector<Node> nodes;
+	std::vector<unsigned> asc;
+	std::vector<int> jump_parent;
+	std::optional<tree_detail::LevelAncestor> levels;
 	void check([[maybe_unused]] int v) const { assert(0 <= v && v < n && int(in.size()) == n); }
 
 	void initialize() {
@@ -23,7 +93,8 @@ class HLD {
 		size.assign(n, 1);
 		heavy.assign(n, -1);
 		head.resize(n), in.resize(n), out.resize(n), order.resize(n);
-		nodes.resize(n);
+		nodes.clear();
+		asc.clear(), jump_parent.clear(), levels.reset();
 		shape_ = center_ = 0;
 	}
 	void finish(int root) {
@@ -37,6 +108,8 @@ class HLD {
 		}
 		for (int v = 0; v < n; ++v) out[v] = in[v] + size[v], order[in[v]] = v;
 		parent[root] = -1;
+		if (shape_ == 1) return;
+		nodes.resize(n);
 		for (int v = 0; v < n; ++v) nodes[v] = {in[v], in[head[v]], parent[head[v]], depth[v] - in[v]};
 	}
 
@@ -60,10 +133,10 @@ class HLD {
 	void build(int root = 0) {
 		assert(n >= 0 && edges.size() == std::size_t(std::max(0, n - 1)));
 		assert(!n || (0 <= root && root < n));
-		parent.assign(n, -1);
+		parent.assign(n, 0);
 		initialize();
 		if (!n) return;
-		std::vector<int> degree(n), neighbors(n);
+		auto &degree = depth, &neighbors = parent;
 		for (auto [u, v] : edges) {
 			++degree[u], ++degree[v];
 			neighbors[u] ^= v, neighbors[v] ^= u;
@@ -75,13 +148,13 @@ class HLD {
 		for (int v = 0; v < n; ++v) if (degree[v] == 1) order[count++] = v;
 		for (int i = 0; i < count; ++i) {
 			int v = order[i], p = neighbors[v];
-			parent[v] = p;
 			size[p] += size[v];
 			if (heavy[p] == -1 || size[heavy[p]] < size[v]) heavy[p] = v;
 			neighbors[p] ^= v;
 			if (--degree[p] == 1) order[count++] = p;
 		}
 		assert(count == n - 1);
+		depth[root] = 0;
 		finish(root);
 	}
 	void build_from_parents(std::vector<int> parents) {
@@ -134,10 +207,41 @@ class HLD {
 		}
 		finish(root);
 	}
+	void prepare_lca() {
+		assert(int(order.size()) == n);
+		if (shape_ || !n || !asc.empty()) return;
+		jump_parent.resize(n + 1);
+		asc.resize(n);
+		for (int v : order) {
+			unsigned bit = std::bit_floor(unsigned(in[v] ^ out[v]));
+			int p = parent[v];
+			unsigned mask = p < 0 ? 0 : asc[p];
+			asc[v] = mask | bit;
+			if (!(mask & bit)) jump_parent[out[v] & -bit] = p < 0 ? -1 : in[p];
+		}
+	}
+	void prepare_ancestor() {
+		assert(int(order.size()) == n);
+		if (shape_ || !n || levels) return;
+		tree_detail::LevelAncestor index;
+		index.build(parent, depth, order);
+		levels.emplace(std::move(index));
+	}
 	int lca(int u, int v) const {
 		check(u), check(v);
 		if (shape_ == 1) return head[u] != head[v] ? order[0] : in[u] < in[v] ? u : v;
 		if (shape_ == 2) return u == v ? u : u == order[0] || v == order[0] ? order[0] : center_;
+		if (!asc.empty()) {
+			if (u == v) return u;
+			unsigned x = in[u] + 1, y = in[v] + 1;
+			unsigned common = asc[u] & asc[v] & -std::bit_floor(x ^ y);
+			unsigned below = (common & -common) - 1;
+			auto enter = [&](unsigned pos, unsigned mask) {
+				unsigned bit = std::bit_floor(mask & below);
+				return bit ? jump_parent[(pos & -bit) | bit] : int(pos) - 1;
+			};
+			return order[std::min(enter(x, asc[u]), enter(y, asc[v]))];
+		}
 		while (nodes[u].head != nodes[v].head) {
 			if (nodes[u].position > nodes[v].position) u = nodes[u].parent;
 			else v = nodes[v].parent;
@@ -155,6 +259,12 @@ class HLD {
 	}
 	int ancestor(int v, int k) const {
 		check(v);
+		if (levels) {
+			if (k < 0 || k > depth[v]) return -1;
+			if (k >= levels->min_jump) return levels->ancestor(in[v], depth[v], k);
+			while (k--) v = parent[v];
+			return v;
+		}
 		if (shape_) {
 			if (k < 0 || k > depth[v]) return -1;
 			if (!k) return v;
@@ -186,6 +296,11 @@ class HLD {
 			int d = (u != center_) + (v != center_);
 			if (u == v || k > d) return -1;
 			return k == d ? v : center_;
+		}
+		if (!asc.empty() && levels) {
+			int w = lca(u, v), up = depth[u] - depth[w];
+			if (k <= up) return ancestor(u, k);
+			return ancestor(v, up + depth[v] - depth[w] - k);
 		}
 		int from = u, to = v, target = nodes[u].position + nodes[u].offset - k;
 		while (nodes[u].head != nodes[v].head) {
@@ -296,12 +411,9 @@ class HLD {
 
 
 
-#line 6 "components/fast_io.hpp"
-#include <bit>
 #line 8 "components/fast_io.hpp"
 #include <charconv>
-#line 10 "components/fast_io.hpp"
-#include <cstdint>
+#line 11 "components/fast_io.hpp"
 #include <cstdio>
 #include <cstring>
 #include <memory>

@@ -15,11 +15,11 @@
 #define CP_FPS_EVAL_API 1
 template<class T>
 std::vector<T> multipoint_eval(const FormalPowerSeries<T> &f, const std::vector<T> &xs) {
+	if (xs.empty()) return {};
 	using W = FormalPowerSeries<mint>;
 	using base = std::vector<T>;
 	using O = fps_detail::Operations<T>;
 	if constexpr (!std::is_same_v<T, mint>) return O::export_work(W(multipoint_eval<mint>(O::import_work(f), O::import_work(xs))));
-	if (xs.empty()) return {};
 	if (f.size() <= 32 || xs.size() <= 32) {
 #if CP_X86
 		if constexpr (std::is_same_v<T, mint>) {

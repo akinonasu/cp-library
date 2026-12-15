@@ -153,9 +153,65 @@ template<class Cost> void initial_potentials() {
 	for (int v = 0; v < 8; ++v) assert(q[v] == -v);
 	assert(q[8] == 0);
 	assert(cyclic.flow(0, 7).second == -7);
+
+	MinCostFlow<int, Cost> ring(160);
+	for (int v = 159; v > 0; --v) ring.add_edge(v - 1, v, 2, v == 80 ? 1 : -1);
+	ring.add_edge(159, 0, 1, 157);
+	assert(ring.potentials()[159] == -157);
+	assert(ring.flow(0, 159, 1).second == -157);
+	ring.add_edge(159, 159, 1, 0);
+	assert(ring.potentials()[159] == -157);
 }
 
 int main() {
+	{
+		const int n = 16385;
+		MinCostFlow<int, int, int> graph(n);
+		for (int i = 1; i < n; ++i) graph.add_edge(i - 1, i, 2, i % 2 ? 2 : -1);
+		assert((graph.flow(0, n - 1, 1) == std::pair{1, n / 2}));
+		const auto& p = graph.potentials();
+		for (auto e : graph.edges()) assert(e.cost + p[e.from] == p[e.to]);
+		assert((graph.flow(0, n - 1) == std::pair{1, n / 2}));
+		graph.reset_flow();
+		assert(graph.slope(0, n - 1, 1).back().second == n / 2);
+		assert((graph.flow(n - 1, 0, 1) == std::pair{1, -n / 2}));
+	}
+	{
+		MinCostFlow<int, int, int> graph(6);
+		graph.add_edge(0, 5, 2, 3);
+		graph.add_edge(2, 5, 2, 5);
+		graph.add_edge(0, 1, 1, -4);
+		graph.add_edge(1, 2, 3, -3);
+		graph.add_edge(0, 5, 2, -2);
+		graph.add_edge(0, 4, 0, -10);
+		graph.add_edge(4, 5, 3, 0);
+		assert((graph.slope(0, 5, 4) == std::vector<std::pair<int, int>>{{0, 0}, {3, -6}, {4, -3}}));
+		for (int i = 0; i < 4; ++i) assert(graph.get_edge(i).flow == 1);
+		const auto& p = graph.potentials();
+		for (auto e : graph.edges()) {
+			int reduced = e.cost + p[e.from] - p[e.to];
+			if (e.flow < e.cap) assert(reduced >= 0);
+			if (e.flow) assert(reduced <= 0);
+		}
+		assert((graph.flow(5, 0, 2) == std::pair{2, -1}));
+		graph.reset_flow();
+		assert((graph.flow(0, 5) == std::pair{5, 0}));
+		graph.add_edge(1, 3, 1, -17);
+		const auto& appended = graph.potentials();
+		assert(appended[3] <= appended[1] - 17);
+	}
+	{
+		const int n = 24;
+		MinCostFlow<int, int, int> graph(n);
+		for (int v = n - 1; v > 0; --v) graph.add_edge(v - 1, v, 1, -1);
+		for (int i = 0; i < n; ++i)
+			for (int j = 0; j < n; ++j) graph.add_edge(i, j, 1, n);
+		const auto& p = graph.potentials();
+		for (int v = 0; v < n; ++v) assert(p[v] == -v);
+		auto result = graph.flow(0, n - 1, 17);
+		graph.reset_flow();
+		assert(result == graph.slope(0, n - 1, 17).back());
+	}
 	for (int n : {24, 2000}) {
 		MinCostFlow<int, int, int> graph(n);
 		for (int i = 1; i <= 20; ++i) {
@@ -209,6 +265,11 @@ int main() {
 	assert(boundary.flow(1, 0, 1).second == -126);
 	boundary.reset_flow();
 	assert(boundary.flow(0, 1, 1).second == 126);
+	MinCostFlow<int, std::int8_t> detour(3);
+	detour.add_edge(0, 1, 1, 120);
+	detour.add_edge(1, 2, 1, 100);
+	detour.add_edge(0, 2, 1, 126);
+	assert(detour.slope(0, 2, 1).back().second == 126);
 	MinCostFlow<int, std::int8_t> appended(6);
 	appended.add_edge(0, 1, 1, -30);
 	appended.add_edge(1, 2, 1, -30);

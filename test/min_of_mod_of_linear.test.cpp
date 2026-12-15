@@ -1,6 +1,6 @@
 #define PROBLEM "https://judge.yosupo.jp/problem/min_of_mod_of_linear"
 #include "math/min_of_mod_of_linear.hpp"
-#include "components/fast_io.hpp"
+#include "components/fast_io_bulk.hpp"
 #include <cstdint>
 
 int main() {
@@ -8,9 +8,7 @@ int main() {
 	FastOutput output;
 	int t = 0;
 	input.read(t);
-	while (t--) {
-		std::uint32_t n = 0, m = 0, a = 0, b = 0;
-		input.read(n), input.read(m), input.read(a), input.read(b);
+	read_unsigned_records<4>(input, t, [&](std::uint32_t n, std::uint32_t m, std::uint32_t a, std::uint32_t b) {
 		output.println(std::uint32_t(min_of_mod_of_linear(n, m, a, b)));
-	}
+	});
 }

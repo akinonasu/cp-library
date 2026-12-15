@@ -26,20 +26,27 @@ std::optional<Distance> monge_d_edge_shortest_path(int n, int d, Weight weight) 
 			throw std::overflow_error("Monge shortest path distance");
 		return Distance(value);
 	};
-	Wide single = weight(0, n - 1);
-	if (d == 1) return result(single);
-	std::vector<Wide> adjacent(n - 1);
-	Wide full = 0;
-	for (int i = 0; i < n - 1; ++i) full += adjacent[i] = weight(i, i + 1);
-	if (d == n - 1) return result(full);
-	Wide two = Wide(weight(0, 1)) + Wide(weight(1, n - 1));
-	Wide removed = Wide(weight(0, 2)) - adjacent[0] - adjacent[1];
-	for (int i = 2; i < n - 1; ++i) {
-		two = std::min(two, Wide(weight(0, i)) + Wide(weight(i, n - 1)));
-		removed = std::min(removed, Wide(weight(i - 1, i + 1)) - adjacent[i - 1] - adjacent[i]);
+	if (d == 1) return result(weight(0, n - 1));
+	Wide two = 0;
+	if (d < n - 2 || d == 2) {
+		two = Wide(weight(0, 1)) + Wide(weight(1, n - 1));
+		for (int i = 2; i < n - 1; ++i)
+			two = std::min(two, Wide(weight(0, i)) + Wide(weight(i, n - 1)));
+		if (d == 2) return result(two);
 	}
-	if (d == 2) return result(two);
+	Wide previous = weight(0, 1), full = previous, removed = 0;
+	for (int i = 1; i < n - 1; ++i) {
+		Wide next = weight(i, i + 1);
+		full += next;
+		if (d != n - 1) {
+			Wide delta = Wide(weight(i - 1, i + 1)) - previous - next;
+			if (i == 1 || delta < removed) removed = delta;
+		}
+		previous = next;
+	}
+	if (d == n - 1) return result(full);
 	if (d == n - 2) return result(full + removed);
+	Wide single = weight(0, n - 1);
 	Wide low = removed, high = single - two;
 	assert(low <= high);
 	std::vector<Wide> distance(n);

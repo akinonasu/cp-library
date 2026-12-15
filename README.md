@@ -182,7 +182,7 @@
 
 | ファイル | 内容 | 使い方 |
 | --- | --- | --- |
-| `data_structure/union_find.hpp` | Union-Find・連結成分の列挙 | [使い方](docs/union_find.md) |
+| `data_structure/dsu.hpp` | dsu（Union-Find）・連結成分の列挙 | [使い方](docs/dsu.md) |
 | `data_structure/weighted_union_find.hpp` | 重み付き Union-Find | [使い方](docs/weighted_union_find.md) |
 | `data_structure/rollback_union_find.hpp` | Rollback Union Find | [使い方](docs/rollback_union_find.md) |
 
@@ -263,11 +263,17 @@
 | --- | --- | --- |
 | `graph/range_edge_graph.hpp` | 区間辺グラフ・頂点／区間間の有向辺の圧縮 | [使い方](docs/range_edge_graph.md) |
 | `graph/topological_sort.hpp` | トポロジカルソート・辞書順最小・閉路判定 | [使い方](docs/topological_sort.md) |
+| `graph/cycle_detection.hpp` | 有向・無向グラフの閉路復元（頂点列・辺 ID 列） | [使い方](docs/cycle_detection.md) |
 | `graph/functional_graph.hpp` | 閉路と木への分解・移動・到達距離 | [使い方](docs/functional_graph.md) |
 | `graph/eulerian_trail.hpp` | 有向・無向 Euler 路（頂点列・辺 ID 列） | [使い方](docs/eulerian_trail.md) |
 | `graph/undirected_chinese_postman.hpp` | 無向グラフの中国人郵便配達問題 | [使い方](docs/undirected_chinese_postman.md) |
 | `graph/directed_chinese_postman.hpp` | 有向グラフの中国人郵便配達問題 | [使い方](docs/directed_chinese_postman.md) |
 | `graph/enumerate_triangles.hpp` | 無向単純グラフの三角形列挙 | [使い方](docs/enumerate_triangles.md) |
+| `graph/counting_c4.hpp` | 長さ 4 の閉路数・辺ごとの閉路数 | [使い方](docs/counting_c4.md) |
+| `graph/enumerate_cliques.hpp` | 全クリークの列挙 | [使い方](docs/enumerate_cliques.md) |
+| `graph/maximum_clique.hpp` | 最大クリーク・頂点集合の復元 | [使い方](docs/maximum_clique.md) |
+| `graph/maximum_independent_set.hpp` | 一般グラフの最大独立集合 | [使い方](docs/maximum_independent_set.md) |
+| `graph/chromatic_number.hpp` | 彩色数・最小頂点彩色 | [使い方](docs/chromatic_number.md) |
 | `graph/two_sat.hpp` | 2-SAT | [使い方](docs/two_sat.md) |
 
 ### graph/connectivity
@@ -277,11 +283,14 @@
 | `graph/dynamic_connectivity.hpp` | Online Dynamic Connectivity | [使い方](docs/dynamic_connectivity.md) |
 | `graph/offline_dynamic_connectivity.hpp` | Offline Dynamic Connectivity（クエリ先読み） | [使い方](docs/offline_dynamic_connectivity.md) |
 | `graph/scc.hpp` | 強連結成分分解・縮約 DAG | [使い方](docs/scc.md) |
+| `graph/incremental_scc.hpp` | 辺追加に対応する強連結成分分解 | [使い方](docs/incremental_scc.md) |
 | `graph/dominator_tree.hpp` | Dominator Tree・直接支配頂点・支配関係 | [使い方](docs/dominator_tree.md) |
 | `graph/low_link.hpp` | Low-Link | [使い方](docs/low_link.md) |
 | `graph/complement_connected_components.hpp` | 補グラフの連結成分分解 | [使い方](docs/complement_connected_components.md) |
 | `graph/two_edge_connected_components.hpp` | 二辺連結成分分解・橋の森 | [使い方](docs/two_edge_connected_components.md) |
 | `graph/block_cut_tree.hpp` | 二重頂点連結成分・Block Cut Tree | [使い方](docs/block_cut_tree.md) |
+| `graph/gomory_hu_tree.hpp` | Gomory–Hu 木・全点対最小カット | [使い方](docs/gomory_hu_tree.md) |
+| `graph/stoer_wagner.hpp` | Stoer–Wagner 法・無向グラフの大域最小カット | [使い方](docs/stoer_wagner.md) |
 
 ### flow
 
@@ -299,6 +308,7 @@
 | --- | --- | --- |
 | `graph/bipartite_graph.hpp` | 二部グラフの自動色分け・最大独立集合・最小頂点被覆 | [使い方](docs/bipartite_graph.md) |
 | `graph/bipartite_matching.hpp` | 二部マッチング・最小頂点被覆・最大独立集合・辺の分類 | [使い方](docs/bipartite_matching.md) |
+| `graph/bipartite_edge_coloring.hpp` | 二部グラフの最小辺彩色 | [使い方](docs/bipartite_edge_coloring.md) |
 | `graph/general_matching.hpp` | General Matching（一般グラフ最大マッチング） | [使い方](docs/general_matching.md) |
 | `graph/general_weighted_matching.hpp` | General Weighted Matching（一般グラフ最大重みマッチング） | [使い方](docs/general_weighted_matching.md) |
 | `graph/hungarian.hpp` | Hungarian Algorithm（割当問題） | [使い方](docs/hungarian.md) |
@@ -322,6 +332,7 @@
 | `graph/kruskal.hpp` | Kruskal・最小全域木／最小全域森 | [使い方](docs/kruskal.md) |
 | `graph/incremental_msf.hpp` | 辺追加に対応する最小全域森・経路の最大辺 | [使い方](docs/incremental_msf.md) |
 | `graph/directed_mst.hpp` | 有向最小全域木・採用辺と親の復元 | [使い方](docs/directed_mst.md) |
+| `graph/matrix_tree.hpp` | 行列木定理・有向と無向の全域木の個数 | [使い方](docs/matrix_tree.md) |
 | `graph/steiner_tree.hpp` | 最小シュタイナー木・採用辺の復元 | [使い方](docs/steiner_tree.md) |
 
 ### math
@@ -473,6 +484,7 @@
 | `string/longest_common_substring.hpp` | 最長共通部分文字列 | [使い方](docs/longest_common_substring.md) |
 | `string/suffix_array.hpp` | Suffix Array・整数列対応 | [使い方](docs/suffix_array_public.md) |
 | `string/lcp_array.hpp` | LCP Array | [使い方](docs/lcp_array.md) |
+| `string/distinct_substrings.hpp` | 相異なる非空部分文字列の個数 | [使い方](docs/distinct_substrings.md) |
 | `string/run_enumerate.hpp` | Run 列挙 | [使い方](docs/run_enumerate.md) |
 | `string/suffix_automaton.hpp` | Suffix Automaton・文字追加・部分文字列検索・出現回数 | [使い方](docs/suffix_automaton.md) |
 | `string/suffix_tree.hpp` | Suffix Tree（静的文字列） | [使い方](docs/suffix_tree.md) |
@@ -527,6 +539,7 @@
 | `components/multivariate_ranked.hpp` | 小さい次元の多変数畳み込み | [使い方](docs/multivariate_ranked.md) |
 | `components/min_plus_convolution_envelope.hpp` | 凹列と任意列の畳み込み | [使い方](docs/min_plus_convolution_envelope.md) |
 | `components/subset_convolution_modular.hpp` | Subset 畳み込みの modint 用処理 | [使い方](docs/subset_convolution_modular.md) |
+| `components/subset_convolution_interpolation.hpp` | Subset 畳み込みの補間処理 | [使い方](docs/subset_convolution_interpolation.md) |
 | `components/ntt_mod_blocked.hpp` | 任意法畳み込みのブロック変換 | [使い方](docs/ntt_mod_blocked.md) |
 | `components/convolution_dispatch.hpp` | 畳み込みの型別振り分け | [使い方](docs/convolution_dispatch.md) |
 | `components/gcd_convolution_mint.hpp` | modint998244353 の GCD 畳み込み | [使い方](docs/gcd_convolution_mint.md) |
@@ -638,11 +651,14 @@
 | `components/flow_graph.hpp` | フローの残余グラフ | [使い方](docs/flow_graph.md) |
 | `components/flow_bounds.hpp` | 符号付き流量と上下限の差の変換 | [使い方](docs/flow_bounds.md) |
 | `components/undirected_csr.hpp` | 無向グラフの CSR | [使い方](docs/undirected_csr.md) |
+| `components/clique_search.hpp` | クリークと独立集合の分枝限定法 | [使い方](docs/clique_search.md) |
+| `components/undirected_cut_graph.hpp` | 無向グラフの最小カット用の分解 | [使い方](docs/undirected_cut_graph.md) |
 | `components/chinese_postman.hpp` | 中国人郵便配達問題の辺の管理・巡回路の復元 | [使い方](docs/chinese_postman_component.md) |
 | `components/push_relabel.hpp` | Push-Relabel の内部演算 | [使い方](docs/push_relabel.md) |
 | `components/min_cost_circulation.hpp` | 最小費用流の容量スケーリング | [使い方](docs/min_cost_circulation.md) |
 | `components/min_cost_simplex.hpp` | 最小費用流の Network Simplex | [使い方](docs/min_cost_simplex.md) |
 | `components/weighted_blossom.hpp` | 最大重みマッチングの内部部品 | [使い方](docs/weighted_blossom.md) |
+| `components/sparse_weighted_blossom.hpp` | 疎な一般グラフの最大重みマッチングの内部部品 | [使い方](docs/sparse_weighted_blossom.md) |
 | `components/bipartite_matching_core.hpp` | 二部マッチングの内部演算 | [使い方](docs/bipartite_matching_core.md) |
 | `components/dense_assignment.hpp` | 費用行列の最小費用割当の共通処理 | [使い方](docs/dense_assignment.md) |
 | `components/dijkstra_queue.hpp` | Dijkstra の内部キュー | [使い方](docs/dijkstra_queue.md) |

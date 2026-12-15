@@ -27,7 +27,7 @@ Block Cut Tree のように一般のグラフを入力にするものは `graph/
 #include "lib/flow/max_flow.hpp"
 #include "lib/graph/dijkstra.hpp"
 #include "lib/data_structure/persistent_segtree.hpp"
-#include "lib/data_structure/union_find.hpp"
+#include "lib/data_structure/dsu.hpp"
 ```
 
 通常版と軽量版は同じフォルダに配置し、実装が異なる場合はファイル名の `_light` で区別します。

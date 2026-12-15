@@ -170,6 +170,14 @@ void shifts(const Bits &bits, std::size_t shift) {
 		actual = x;
 		if (left) actual.or_shift_left(shift); else actual.or_shift_right(shift);
 		assert(actual == make(expected));
+		expected = bits;
+		if (!bits.empty()) {
+			auto k = shift % bits.size();
+			std::rotate(expected.begin(), left ? expected.end() - k : expected.begin() + k, expected.end());
+		}
+		actual = x;
+		if (left) actual.rotate_left(shift); else actual.rotate_right(shift);
+		assert(actual == make(expected));
 	}
 }
 
