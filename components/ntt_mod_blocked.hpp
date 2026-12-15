@@ -39,7 +39,7 @@ class Blocked {
 		const Vec ni = broadcast(neg_inverse), p = broadcast(P);
 		even = _mm256_add_epi64(even, _mm256_mul_epu32(_mm256_mul_epu32(even, ni), p));
 		odd = _mm256_add_epi64(odd, _mm256_mul_epu32(_mm256_mul_epu32(odd, ni), p));
-		return low(_mm256_blend_epi32(_mm256_srli_epi64(even, 32), odd, 0xaa));
+		return _mm256_blend_epi32(_mm256_srli_epi64(even, 32), odd, 0xaa);
 	}
 	static std::size_t slot(std::size_t k) { return (k >> 3 << 4) | (k & 7); }
 	static Factor entry(const Word *r, std::size_t k) { return Factor(r[slot(k)], r[slot(k) + 8]); }
@@ -116,6 +116,7 @@ class Blocked {
 			store(w[t].word, reduce(t % 2 ? _mm256_sub_epi32(broadcast(2 * P), wa) : wa, P));
 		}
 	}
+	template <bool lazy = false>
 	static Vec leaf_product(const Window &w, const Word *b) {
 		Vec even = _mm256_setzero_si256(), odd = even;
 #pragma GCC unroll 8
@@ -126,7 +127,8 @@ class Blocked {
 			even = _mm256_add_epi64(even, _mm256_mul_epu32(lo, bi));
 			odd = _mm256_add_epi64(odd, _mm256_mul_epu32(hi, bi));
 		}
-		return montgomery(even, odd);
+		const Vec result = montgomery(even, odd);
+		return lazy ? result : low(result);
 	}
 	template <bool multiplying, bool transformed = false>
 	void bottom(Word *a, const Word *b, std::size_t count, std::size_t first) const {
@@ -201,7 +203,11 @@ class Blocked {
 	std::size_t n_;
 	fps_detail::FpsWords table_;
 	Word *roots_, *inverse_;
+	struct Lazy;
 public:
+	void multiply_lazy(const Word *left, const Word *right, Word *out, Word *work, Word factor, bool full) const {
+		Lazy{roots_, inverse_}.run(left, right, out, work, n_, factor, full);
+	}
 	static constexpr std::size_t table_words(std::size_t n) { return n / 4 + 64; }
 	explicit Blocked(std::size_t n, Word *workspace = nullptr) : n_(n), table_(workspace ? fps_detail::FpsWords{} : fps_detail::allocate_fps_words(table_words(n))), roots_(workspace ? workspace : table_.get()), inverse_(roots_ + n / 8 + 32) {
 		assert(std::has_single_bit(n) && n >= 64 && (P - 1) % (n / 8) == 0);

@@ -37,11 +37,11 @@ void check() {
 			for (std::size_t i = 0; i < scaled.size(); ++i) assert(scaled[i] == (expected[i] ? P - expected[i] : 0));
 		}
 	}
-	for (auto [n, m] : {std::pair{33, 1000}, {255, 2041}, {256, 2048}, {257, 20000}, {512, 512}, {513, 512}, {1000, 777}, {2048, 40000}}) {
+	for (auto [n, m] : {std::pair{33, 1000}, {255, 2041}, {256, 2048}, {257, 20000}, {100, 32768}, {1000, 32768}, {512, 512}, {513, 512}, {1000, 777}, {2048, 40000}}) {
 		std::vector<std::uint32_t> a(n), b(m);
 		for (auto &x : a) x = random() % P;
 		for (auto &x : b) x = random() % P;
-		const std::size_t length = std::bit_ceil(unsigned(m / n >= 8 ? 2 * n - 1 : n + m - 1));
+		const std::size_t length = ntt_mod_detail::ConvolutionShape(n, m).n;
 		const auto words = ntt_mod_detail::blocked_workspace_words(length);
 		auto storage = fps_detail::allocate_fps_words(words + 16);
 		std::fill_n(storage.get(), words + 16, 0xdeadbeefu);

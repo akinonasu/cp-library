@@ -1,7 +1,7 @@
 #define PROBLEM "https://judge.yosupo.jp/problem/convolution_mod_1000000007"
 #include "../convolution/convolution_mod.hpp"
 #include "../components/fast_io_bulk.hpp"
-#include <array>
+#include "../components/fast_io_residues.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -12,16 +12,17 @@ int main() {
 	int n = 0, m = 0;
 	input.read(n);
 	input.read(m);
-	std::vector<std::uint32_t> a(n), b(m);
-	for (auto *values : {&a, &b}) {
-		std::size_t offset = 0;
-		read_unsigned_blocks(input, values->size(), [&](const std::uint32_t *block, std::size_t count) {
-			std::copy(block, block + count, values->data() + offset);
-			offset += count;
-		});
+#if CP_GCC_LINUX64
+	if (convolution_mod_detail::CrtProduct::fits(n, m)) {
+		convolution_mod_detail::CrtProduct plan(n, m);
+		read_unsigned(input, {n >= m ? plan.large() : plan.small(), std::size_t(n)});
+		read_unsigned(input, {n >= m ? plan.small() : plan.large(), std::size_t(m)});
+		fast_io_detail::write_residues(output, {plan.multiply(), std::size_t(n + m - 1)});
+		return 0;
 	}
-	auto result = convolution_mod(a, b, 1000000007);
-	write_unsigned_records<1>(output, result.size(), [&](std::size_t i) {
-		return std::array<std::uint32_t, 1>{result[i]};
-	});
+#endif
+	std::vector<std::uint32_t> a(n), b(m);
+	read_unsigned(input, a);
+	read_unsigned(input, b);
+	fast_io_detail::write_residues(output, convolution_mod(a, b, 1000000007));
 }

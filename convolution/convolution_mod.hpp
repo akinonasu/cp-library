@@ -9,13 +9,14 @@ namespace convolution_mod_detail { using DefaultBackend = FullBackend; }
 
 #include "../components/convolution_mod_core.hpp"
 #include "../components/ntt_mod.hpp"
-#include "../components/ntt_mod_blocked.hpp"
+#include "../components/convolution_mod_crt.hpp"
 
 namespace convolution_mod_detail {
 struct FullBackend {
 	static constexpr bool specialized = true;
 #if defined(__linux__) && defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
 	static constexpr bool accelerated = true;
+	using Dense = CrtProduct;
 	static bool enabled(std::size_t n) { return n >= 1024 && __builtin_cpu_supports("avx2"); }
 	template <Word P, Word Root, class T>
 	static std::vector<Word> multiply(const std::vector<T> &a, const std::vector<T> &b, Word factor, Word *workspace) {
