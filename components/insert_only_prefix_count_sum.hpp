@@ -21,7 +21,8 @@ struct CountSum {
 	CountSum &operator-=(const CountSum &other) { sum -= other.sum; count -= other.count; return *this; }
 };
 class Packed {
-	std::array<std::vector<std::array<std::uint64_t, 16>>, level_count> levels;
+	struct alignas(64) Block { std::array<std::uint64_t, 16> bins; };
+	std::array<std::vector<Block>, level_count> levels;
 	FenwickSum<CountSum> coarse;
 	__int128_t base;
 	std::uint64_t sum_mask;
@@ -32,22 +33,21 @@ class Packed {
 	}
 #if defined(__x86_64__) || defined(__i386__)
 	__attribute__((target("avx2"), always_inline)) static void add_avx2(std::uint64_t *values, int first, std::uint64_t delta) {
-		if (first == 16) return;
-		int i = first & ~3;
+		auto start = _mm256_set1_epi64x(first - 1);
 		auto change = _mm256_set1_epi64x(static_cast<long long>(delta));
-		auto active = _mm256_cmpgt_epi64(_mm256_setr_epi64x(i, i + 1, i + 2, i + 3), _mm256_set1_epi64x(first - 1));
-		auto p = reinterpret_cast<__m256i *>(values + i);
-		_mm256_storeu_si256(p, _mm256_add_epi64(_mm256_loadu_si256(p), _mm256_and_si256(change, active)));
-		for (i += 4; i < 16; i += 4) {
-			p = reinterpret_cast<__m256i *>(values + i);
-			_mm256_storeu_si256(p, _mm256_add_epi64(_mm256_loadu_si256(p), change));
+#pragma GCC unroll 4
+		for (int i = 0; i < 16; i += 4) {
+			auto p = reinterpret_cast<__m256i *>(values + i);
+			auto active = _mm256_cmpgt_epi64(_mm256_setr_epi64x(i, i + 1, i + 2, i + 3), start);
+			_mm256_store_si256(p, _mm256_add_epi64(_mm256_load_si256(p), _mm256_and_si256(change, active)));
 		}
 	}
 	__attribute__((target("avx2"))) void insert_avx2(unsigned p, std::uint64_t delta) {
 		auto encoded = (std::uint64_t(1) << sum_bits) + delta;
-		add_avx2(levels[0][p >> 4].data(), p & 15, encoded);
+		add_avx2(levels[0][p >> 4].bins.data(), p & 15, encoded);
+#pragma GCC unroll 3
 		for (int level = 1; level < level_count; ++level)
-			add_avx2(levels[level][p >> (4 * (level + 1))].data(), ((p >> (4 * level)) & 15) + 1, encoded);
+			add_avx2(levels[level][p >> (4 * (level + 1))].bins.data(), ((p >> (4 * level)) & 15) + 1, encoded);
 		coarse.add(p >> block_bits, {base + delta, 1});
 	}
 #endif
@@ -65,16 +65,16 @@ class Packed {
 		if (vectorized) { insert_avx2(unsigned(p), delta); return; }
 #endif
 		auto encoded = (std::uint64_t(1) << sum_bits) + delta;
-		add_scalar(levels[0][unsigned(p) >> 4].data(), p & 15, encoded);
+		add_scalar(levels[0][unsigned(p) >> 4].bins.data(), p & 15, encoded);
 		for (int level = 1; level < level_count; ++level)
-			add_scalar(levels[level][unsigned(p) >> (4 * (level + 1))].data(), ((unsigned(p) >> (4 * level)) & 15) + 1, encoded);
+			add_scalar(levels[level][unsigned(p) >> (4 * (level + 1))].bins.data(), ((unsigned(p) >> (4 * level)) & 15) + 1, encoded);
 		coarse.add(unsigned(p) >> block_bits, {base + delta, 1});
 	}
 	CountSum prefix(int r) const {
 		if (!r) return {};
 		unsigned p = unsigned(r - 1);
-		std::uint64_t encoded = levels[0][p >> 4][p & 15];
-		for (int level = 1; level < level_count; ++level) encoded += levels[level][p >> (4 * (level + 1))][(p >> (4 * level)) & 15];
+		std::uint64_t encoded = levels[0][p >> 4].bins[p & 15];
+		for (int level = 1; level < level_count; ++level) encoded += levels[level][p >> (4 * (level + 1))].bins[(p >> (4 * level)) & 15];
 		auto result = coarse.prefix(p >> block_bits);
 		int count = int(encoded >> sum_bits);
 		result.sum += __int128_t(encoded & sum_mask) + base * count;
