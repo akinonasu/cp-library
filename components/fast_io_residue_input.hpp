@@ -161,7 +161,8 @@ public:
 		const int fd = fileno(file);
 		if (__builtin_cpu_supports("avx2") && fd >= 0 && offset >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > offset) {
 			size = st.st_size;
-			mapping = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
+			const int flags = offset == 0 && size <= (1u << 24) ? MAP_PRIVATE | MAP_POPULATE : MAP_PRIVATE;
+			mapping = mmap(nullptr, size, PROT_READ, flags, fd, 0);
 			if (mapping != MAP_FAILED) {
 				p = static_cast<const char *>(mapping) + offset;
 				end = static_cast<const char *>(mapping) + size;

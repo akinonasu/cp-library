@@ -11,39 +11,61 @@
 _Pragma("GCC target(\"avx2,fma\")")
 #pragma GCC optimize("O3", "no-fast-math", "fp-contract=off")
 namespace convolution_mod_detail::mixed::fft {
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+using Vec = __m512d;
+#else
 using Vec = __m256d;
+#endif
+inline constexpr unsigned lanes = sizeof(Vec) / sizeof(double);
 struct Complex {
 	Vec r, i;
 };
 struct Root {
 	double r, i;
 };
-[[gnu::always_inline]] inline Vec broadcast(double val) { return _mm256_set1_pd(val); }
+[[gnu::always_inline]] inline Vec broadcast(double val) { return Vec{} + val; }
 [[gnu::always_inline]] inline Complex broadcast(Root a) { return {broadcast(a.r), broadcast(a.i)}; }
 [[gnu::always_inline]] inline Complex operator+(Complex a, Complex b) { return {a.r + b.r, a.i + b.i}; }
 [[gnu::always_inline]] inline Complex operator-(Complex a, Complex b) { return {a.r - b.r, a.i - b.i}; }
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+[[gnu::always_inline]] inline Complex multiply(Complex a, Complex b) {
+	return {_mm512_fmsub_pd(a.r, b.r, a.i * b.i), _mm512_fmadd_pd(a.r, b.i, a.i * b.r)};
+}
+[[gnu::always_inline]] inline Complex mul_conj(Complex a, Complex b) {
+	return {_mm512_fmadd_pd(a.r, b.r, a.i * b.i), _mm512_fmsub_pd(a.i, b.r, a.r * b.i)};
+}
+#else
 [[gnu::always_inline]] inline Complex multiply(Complex a, Complex b) {
 	return {_mm256_fmsub_pd(a.r, b.r, a.i * b.i), _mm256_fmadd_pd(a.r, b.i, a.i * b.r)};
 }
 [[gnu::always_inline]] inline Complex mul_conj(Complex a, Complex b) {
 	return {_mm256_fmadd_pd(a.r, b.r, a.i * b.i), _mm256_fmsub_pd(a.i, b.r, a.r * b.i)};
 }
+#endif
 [[gnu::always_inline]] inline Root multiply(Root a, Root b) {
 	return {__builtin_fma(a.r, b.r, -a.i * b.i), __builtin_fma(a.r, b.i, a.i * b.r)};
 }
 struct Buffer {
 	unsigned *words;
 	Buffer operator+(unsigned i) const { return {words + 2 * i}; }
-	Vec load() const { return _mm256_castsi256_pd(_mm256_load_si256(reinterpret_cast<const __m256i *>(words))); }
-	void store(Vec x) const { _mm256_store_si256(reinterpret_cast<__m256i *>(words), _mm256_castpd_si256(x)); }
+	Vec load() const {
+		Vec v;
+		__builtin_memcpy(&v, __builtin_assume_aligned(words, sizeof(v)), sizeof(v));
+		return v;
+	}
+	void store(Vec v) const { __builtin_memcpy(__builtin_assume_aligned(words, sizeof(v)), &v, sizeof(v)); }
 };
-[[gnu::always_inline]] inline Complex get(Buffer x) { return {x.load(), (x + 4).load()}; }
+[[gnu::always_inline]] inline Complex get(Buffer x) { return {x.load(), (x + lanes).load()}; }
 [[gnu::always_inline]] inline void put(Buffer x, Complex a) {
 	x.store(a.r);
-	(x + 4).store(a.i);
+	(x + lanes).store(a.i);
 }
 [[gnu::always_inline]] inline Vec get(const unsigned *x) {
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+	return _mm512_cvtepi32_pd(_mm256_load_si256(reinterpret_cast<const __m256i *>(x)));
+#else
 	return _mm256_cvtepi32_pd(_mm_load_si128(reinterpret_cast<const __m128i *>(x)));
+#endif
 }
 struct Factors {
 	Complex a, b, c;
@@ -93,13 +115,17 @@ inline constexpr auto small = angles<1>();
 inline constexpr auto direct = angles<2>();
 
 struct Table {
-	Factors packed[128];
+	Factors packed[512 / lanes];
 	Table() {
-		for (unsigned i = 0; i < 128; ++i) {
+		for (unsigned i = 0; i < 512 / lanes; ++i) {
 			auto combine = [&](Root Roots::*p) __attribute__((target("avx2,fma"))) {
-				const Roots *s = big.data() + i * 4;
-				return Complex{_mm256_setr_pd((s[0].*p).r, (s[1].*p).r, (s[2].*p).r, (s[3].*p).r),
-							   _mm256_setr_pd((s[0].*p).i, (s[1].*p).i, (s[2].*p).i, (s[3].*p).i)};
+				Complex t{};
+				for (unsigned j = 0; j < lanes; ++j) {
+					const Root &v = big[i * lanes + j].*p;
+					t.r[j] = v.r;
+					t.i[j] = v.i;
+				}
+				return t;
 			};
 			packed[i] = {combine(&Roots::a), combine(&Roots::b), combine(&Roots::c)};
 		}
@@ -111,7 +137,7 @@ struct Table {
 	}
 	[[gnu::always_inline]] inline Factors group(unsigned j) const {
 		const Roots &s = small[j >> 9];
-		const Factors &b = packed[(j & 511) >> 2];
+		const Factors &b = packed[(j & 511) / lanes];
 		return {multiply(b.a, broadcast(s.a)), multiply(b.b, broadcast(s.b)), multiply(b.c, broadcast(s.c))};
 	}
 };
@@ -130,6 +156,16 @@ struct Quad {
 	Complex u = q.a + q.b, v = q.a - q.b, w = q.c + q.d, z = q.c - q.d;
 	return {u + w, mul_conj({v.r + z.i, v.i - z.r}, t.a), mul_conj(u - w, t.b), mul_conj({v.r - z.i, v.i + z.r}, t.c)};
 }
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+[[gnu::always_inline]] inline void transpose4(Vec &a, Vec &b, Vec &c, Vec &d) {
+	Vec u = _mm512_unpacklo_pd(a, b), v = _mm512_unpackhi_pd(a, b), w = _mm512_unpacklo_pd(c, d),
+		x = _mm512_unpackhi_pd(c, d);
+	a = _mm512_permutex2var_pd(u, _mm512_setr_epi64(0, 1, 8, 9, 4, 5, 12, 13), w);
+	b = _mm512_permutex2var_pd(v, _mm512_setr_epi64(0, 1, 8, 9, 4, 5, 12, 13), x);
+	c = _mm512_permutex2var_pd(u, _mm512_setr_epi64(2, 3, 10, 11, 6, 7, 14, 15), w);
+	d = _mm512_permutex2var_pd(v, _mm512_setr_epi64(2, 3, 10, 11, 6, 7, 14, 15), x);
+}
+#else
 [[gnu::always_inline]] inline void transpose4(Vec &a, Vec &b, Vec &c, Vec &d) {
 	Vec u = _mm256_unpacklo_pd(a, b), v = _mm256_unpackhi_pd(a, b), w = _mm256_unpacklo_pd(c, d),
 		x = _mm256_unpackhi_pd(c, d);
@@ -138,6 +174,7 @@ struct Quad {
 	c = _mm256_permute2f128_pd(u, w, 0x31);
 	d = _mm256_permute2f128_pd(v, x, 0x31);
 }
+#endif
 [[gnu::always_inline]] inline Quad transpose(Quad q) {
 	transpose4(q.a.r, q.b.r, q.c.r, q.d.r);
 	transpose4(q.a.i, q.b.i, q.c.i, q.d.i);
@@ -153,26 +190,49 @@ struct Quad {
 	put(x + 3 * step, q.d);
 }
 [[gnu::always_inline]] inline void forward_stage(Buffer x, unsigned len, Factors t) {
-	for (unsigned k = 0; k < len / 2; k += 8) put4(x + k, len / 2, forward(get4(x + k, len / 2), t));
+#pragma GCC unroll 1
+	for (unsigned k = 0; k < len / 2; k += 2 * lanes) put4(x + k, len / 2, forward(get4(x + k, len / 2), t));
 }
 [[gnu::always_inline]] inline void inverse_stage(Buffer x, unsigned len, Factors t) {
-	for (unsigned k = 0; k < len / 2; k += 8) put4(x + k, len / 2, inverse(get4(x + k, len / 2), t));
+#pragma GCC unroll 1
+	for (unsigned k = 0; k < len / 2; k += 2 * lanes) put4(x + k, len / 2, inverse(get4(x + k, len / 2), t));
 }
 [[gnu::always_inline]] inline Quad mult(Quad a, Quad b) {
 	return {multiply(a.a, b.a), multiply(a.b, b.b), multiply(a.c, b.c), multiply(a.d, b.d)};
 }
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+inline Complex blend(Complex x, Complex y) {
+	return {_mm512_mask_blend_pd(0xf0, x.r, y.r), _mm512_mask_blend_pd(0xf0, x.i, y.i)};
+}
+inline Factors blend(Factors x, Factors y) { return {blend(x.a, y.a), blend(x.b, y.b), blend(x.c, y.c)}; }
+template <int ctrl> inline Complex join(Complex x, Complex y) {
+	return {_mm512_shuffle_f64x2(x.r, y.r, ctrl), _mm512_shuffle_f64x2(x.i, y.i, ctrl)};
+}
+inline Quad split(Quad t) {
+	return {join<0x44>(t.a, t.c), join<0xee>(t.a, t.c), join<0x44>(t.b, t.d), join<0xee>(t.b, t.d)};
+}
+inline Quad merge(Quad t) {
+	return {join<0x44>(t.a, t.b), join<0x44>(t.c, t.d), join<0xee>(t.a, t.b), join<0xee>(t.c, t.d)};
+}
+inline void leaf(Buffer x, Buffer y, unsigned j, const Table &p) {
+	Factors a = blend(p.at(j), p.at(j + 1)), b = p.group(4 * j);
+	Quad q = forward(transpose(forward(split(get4(x, 16)), a)), b);
+	Quad r = forward(transpose(forward(split(get4(y, 16)), a)), b);
+	put4(x, 16, merge(inverse(transpose(inverse(mult(q, r), b)), a)));
+}
+#else
 [[gnu::always_inline]] inline void leaf(Buffer x, Buffer y, unsigned j, const Table &p) {
 	Factors a = p.at(j), b = p.group(4 * j);
 	Quad q = forward(transpose(forward(get4(x, 8), a)), b);
 	Quad r = forward(transpose(forward(get4(y, 8), a)), b);
 	put4(x, 8, inverse(transpose(inverse(mult(q, r), b)), a));
 }
-
+#endif
 template <unsigned n> inline void solve(Buffer x, Buffer y, unsigned j, const Table &p) {
 	Factors a = p.at(j);
 	forward_stage(x, n, a);
 	forward_stage(y, n, a);
-	for (unsigned i = 0; i < 4; ++i) {
+	for (unsigned i = 0; i < 4; i += n == 64 ? lanes / 4 : 1) {
 		const unsigned offset = i * (n / 2);
 		if constexpr (n == 64) leaf(x + offset, y + offset, 4 * j + i, p);
 		else solve<n / 4>(x + offset, y + offset, 4 * j + i, p);
@@ -182,7 +242,7 @@ template <unsigned n> inline void solve(Buffer x, Buffer y, unsigned j, const Ta
 
 inline void top8(const unsigned *a, Buffer x, unsigned n, Factors u, Vec k) {
 	unsigned s = n / 8;
-	for (unsigned j = 0; j < s; j += 4) {
+	for (unsigned j = 0; j < s; j += lanes) {
 		auto part = [&](unsigned k0) __attribute__((target("avx2,fma"))) {
 			Vec c = get(a + j + k0 + n / 2) * k;
 			return Complex{get(a + j + k0) + c, c};
@@ -191,6 +251,7 @@ inline void top8(const unsigned *a, Buffer x, unsigned n, Factors u, Vec k) {
 	}
 }
 
+#if !defined(__AVX512F__) || !defined(__AVX512DQ__)
 inline void last2(Buffer x, Buffer out, unsigned n) {
 	Vec s = broadcast(1. / n), t = broadcast(0.7071067811865475244 / n);
 	for (unsigned j = 0; j < n / 2; j += 4) {
@@ -201,7 +262,7 @@ inline void last2(Buffer x, Buffer out, unsigned n) {
 		(out + n + n / 2 + j).store((v.i - v.r) * t);
 	}
 }
-
+#endif
 inline void approximate(const unsigned *a, const unsigned *b, Buffer out, Buffer work, unsigned n) {
 	static const Table p;
 	for (unsigned i = 0; i < 2; ++i) {
@@ -218,7 +279,9 @@ inline void approximate(const unsigned *a, const unsigned *b, Buffer out, Buffer
 		}
 		inverse_stage(x, n / 2, r);
 	}
+#if !defined(__AVX512F__) || !defined(__AVX512DQ__)
 	last2(work, out, n);
+#endif
 }
 }
 #pragma GCC pop_options

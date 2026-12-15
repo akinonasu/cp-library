@@ -43,10 +43,14 @@ static void check(std::size_t n) {
 }
 
 [[gnu::target("avx2,fma")]] static void residual() {
-	alignas(32) unsigned out[8] = {}, scratch[16] = {};
+	constexpr auto n = 1u << 15;
+	auto storage = fps_detail::allocate_fps_words(6 * n);
+	auto *out = storage.get(), *scratch = out + 2 * n;
+	std::fill_n(out, 6 * n, 0u);
 	mixed::fft::Buffer approx{scratch};
-	approx.store(_mm256_setr_pd(0, -1, 100000000, 0));
-	assert(!mixed::combine<false>(out, approx, 8));
+	assert(mixed::combine<false>(out, approx, n));
+	approx.store(mixed::real(mixed::fft::lanes == 8 ? n * 1e8 : 1e8));
+	assert(!mixed::combine<false>(out, approx, n));
 }
 #endif
 

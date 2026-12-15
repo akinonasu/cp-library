@@ -759,32 +759,36 @@ class Blocked {
 			}
 		}
 	}
-	template <bool inverse, bool identity>
-	static void stage(Vec *a, std::size_t h, const Word *r, std::size_t k) {
-		const Factor x = entry(r, k), y = entry(r, 2 * k), z = entry(r, 2 * k + 1);
+	template <bool inverse, bool identity, class Ops>
+	static void stage(typename Ops::Vec *a, std::size_t h, const Word *r, std::size_t k) {
+		const auto x = Ops::entry(r, k), y = Ops::entry(r, 2 * k), z = Ops::entry(r, 2 * k + 1);
 		for (std::size_t j = 0; j < h; ++j) {
-			const Vec f0 = a[j], f1 = a[j + h], f2 = a[j + 2 * h], f3 = a[j + 3 * h];
+			const auto f0 = a[j], f1 = a[j + h], f2 = a[j + 2 * h], f3 = a[j + 3 * h];
 			if constexpr (inverse) {
-				const Vec ab = low(add(f0, f1)), cd = low(add(f2, f3));
-				const Vec amb = identity ? low(diff(f0, f1)) : times(diff(f0, f1), y);
-				const Vec cmd = times(diff(f2, f3), z);
-				a[j] = low(add(ab, cd)); a[j + h] = low(add(amb, cmd));
-				a[j + 2 * h] = identity ? low(diff(ab, cd)) : times(diff(ab, cd), x);
-				a[j + 3 * h] = identity ? low(diff(amb, cmd)) : times(diff(amb, cmd), x);
+				const auto ab = Ops::low(Ops::add(f0, f1)), cd = Ops::low(Ops::add(f2, f3));
+				const auto amb = identity ? Ops::low(Ops::diff(f0, f1)) : Ops::times(Ops::diff(f0, f1), y);
+				const auto cmd = Ops::times(Ops::diff(f2, f3), z);
+				a[j] = Ops::low(Ops::add(ab, cd));
+				a[j + h] = Ops::low(Ops::add(amb, cmd));
+				a[j + 2 * h] = identity ? Ops::low(Ops::diff(ab, cd)) : Ops::times(Ops::diff(ab, cd), x);
+				a[j + 3 * h] = identity ? Ops::low(Ops::diff(amb, cmd)) : Ops::times(Ops::diff(amb, cmd), x);
 			} else {
-				const Vec f0l = low(f0), f1l = low(f1);
-				const Vec xc = identity ? low(f2) : times(f2, x), xd = identity ? low(f3) : times(f3, x);
-				const Vec ac = low(add(f0l, xc)), amc = low(diff(f0l, xc));
-				const Vec bd = identity ? low(add(f1l, xd)) : times(add(f1l, xd), y);
-				const Vec bmd = times(diff(f1l, xd), z);
-				a[j] = add(ac, bd); a[j + h] = diff(ac, bd);
-				a[j + 2 * h] = add(amc, bmd); a[j + 3 * h] = diff(amc, bmd);
+				const auto f0l = Ops::low(f0), f1l = Ops::low(f1);
+				const auto xc = identity ? Ops::low(f2) : Ops::times(f2, x), xd = identity ? Ops::low(f3) : Ops::times(f3, x);
+				const auto ac = Ops::low(Ops::add(f0l, xc)), amc = Ops::low(Ops::diff(f0l, xc));
+				const auto bd = identity ? Ops::low(Ops::add(f1l, xd)) : Ops::times(Ops::add(f1l, xd), y);
+				const auto bmd = Ops::times(Ops::diff(f1l, xd), z);
+				a[j] = Ops::add(ac, bd);
+				a[j + h] = Ops::diff(ac, bd);
+				a[j + 2 * h] = Ops::add(amc, bmd);
+				a[j + 3 * h] = Ops::diff(amc, bmd);
 			}
 		}
 	}
-	template <bool inverse>
-	static void stage(Vec *a, std::size_t h, const Word *r, std::size_t k) {
-		if (k) stage<inverse, false>(a, h, r, k); else stage<inverse, true>(a, h, r, k);
+	template <bool inverse, class Ops = Blocked>
+	static void stage(typename Ops::Vec *a, std::size_t h, const Word *r, std::size_t k) {
+		if (k) stage<inverse, false, Ops>(a, h, r, k);
+		else stage<inverse, true, Ops>(a, h, r, k);
 	}
 	static void forward_h1(Vec (&f)[4], const Word *r, std::size_t g) {
 		const Factor x = entry(r, g), y = entry(r, 2 * g), z = entry(r, 2 * g + 1);
@@ -845,23 +849,27 @@ class Blocked {
 			for (int t = 0; t < 4; ++t) store(a + 8 * t, canonical(f[t]));
 		}
 	}
-	template <bool multiplying, bool transformed = false>
+	template <bool multiplying, bool transformed = false, class Ops = Blocked>
 	void visit(Word *a, const Word *b, std::size_t nv, std::size_t k) const {
+		using Lane = typename Ops::Vec;
+		constexpr auto width = sizeof(Lane) / sizeof(Vec);
 		if (nv > 256) {
 			const std::size_t h = nv / 4;
-			if constexpr (!transformed) stage<false>(reinterpret_cast<Vec*>(a), h, roots_, k);
-			for (std::size_t t = 0; t < 4; ++t) visit<multiplying, transformed>(a + 8 * t * h, multiplying ? b + 8 * t * h : b, h, 4 * k + t);
-			if constexpr (multiplying) stage<true>(reinterpret_cast<Vec*>(a), h, inverse_, k);
+			if constexpr (!transformed) stage<false, Ops>(reinterpret_cast<Lane *>(a), h / width, roots_, k);
+			for (std::size_t t = 0; t < 4; ++t)
+				visit<multiplying, transformed, Ops>(a + 8 * t * h, multiplying ? b + 8 * t * h : b, h, 4 * k + t);
+			if constexpr (multiplying) stage<true, Ops>(reinterpret_cast<Lane *>(a), h / width, inverse_, k);
 			return;
 		}
-		if constexpr (!transformed) for (std::size_t h = nv / 4; h >= 4; h /= 4)
-			for (std::size_t j = 0, g = k * (nv / (4 * h)); j < nv; j += 4 * h, ++g)
-				stage<false>(reinterpret_cast<Vec*>(a + 8 * j), h, roots_, g);
+		if constexpr (!transformed)
+			for (std::size_t h = nv / 4; h >= 4; h /= 4)
+				for (std::size_t j = 0, g = k * (nv / (4 * h)); j < nv; j += 4 * h, ++g)
+					stage<false, Ops>(reinterpret_cast<Lane *>(a + 8 * j), h / width, roots_, g);
 		bottom<multiplying, transformed>(a, b, nv / 4, k * (nv / 4));
 		if constexpr (multiplying)
 			for (std::size_t h = 4; h < nv; h *= 4)
 				for (std::size_t j = 0, g = k * (nv / (4 * h)); j < nv; j += 4 * h, ++g)
-					stage<true>(reinterpret_cast<Vec*>(a + 8 * j), h, inverse_, g);
+					stage<true, Ops>(reinterpret_cast<Lane *>(a + 8 * j), h / width, inverse_, g);
 	}
 	template <bool multiplying, bool transformed = false>
 	void run(Word *a, const Word *b, Word factor) const {
@@ -901,6 +909,7 @@ class Blocked {
 	fps_detail::FpsWords table_;
 	Word *roots_, *inverse_;
 	struct Lazy;
+	struct Wide;
 public:
 	void multiply_halves(Word *out, Word *work, const Word *a, const Word *b) const;
 	void multiply_lazy(const Word *left, const Word *right, Word *out, Word *work, Word factor, bool full) const {
@@ -1290,39 +1299,61 @@ struct FullBackend {
 _Pragma("GCC target(\"avx2,fma\")")
 #pragma GCC optimize("O3", "no-fast-math", "fp-contract=off")
 namespace convolution_mod_detail::mixed::fft {
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+using Vec = __m512d;
+#else
 using Vec = __m256d;
+#endif
+inline constexpr unsigned lanes = sizeof(Vec) / sizeof(double);
 struct Complex {
 	Vec r, i;
 };
 struct Root {
 	double r, i;
 };
-[[gnu::always_inline]] inline Vec broadcast(double val) { return _mm256_set1_pd(val); }
+[[gnu::always_inline]] inline Vec broadcast(double val) { return Vec{} + val; }
 [[gnu::always_inline]] inline Complex broadcast(Root a) { return {broadcast(a.r), broadcast(a.i)}; }
 [[gnu::always_inline]] inline Complex operator+(Complex a, Complex b) { return {a.r + b.r, a.i + b.i}; }
 [[gnu::always_inline]] inline Complex operator-(Complex a, Complex b) { return {a.r - b.r, a.i - b.i}; }
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+[[gnu::always_inline]] inline Complex multiply(Complex a, Complex b) {
+	return {_mm512_fmsub_pd(a.r, b.r, a.i * b.i), _mm512_fmadd_pd(a.r, b.i, a.i * b.r)};
+}
+[[gnu::always_inline]] inline Complex mul_conj(Complex a, Complex b) {
+	return {_mm512_fmadd_pd(a.r, b.r, a.i * b.i), _mm512_fmsub_pd(a.i, b.r, a.r * b.i)};
+}
+#else
 [[gnu::always_inline]] inline Complex multiply(Complex a, Complex b) {
 	return {_mm256_fmsub_pd(a.r, b.r, a.i * b.i), _mm256_fmadd_pd(a.r, b.i, a.i * b.r)};
 }
 [[gnu::always_inline]] inline Complex mul_conj(Complex a, Complex b) {
 	return {_mm256_fmadd_pd(a.r, b.r, a.i * b.i), _mm256_fmsub_pd(a.i, b.r, a.r * b.i)};
 }
+#endif
 [[gnu::always_inline]] inline Root multiply(Root a, Root b) {
 	return {__builtin_fma(a.r, b.r, -a.i * b.i), __builtin_fma(a.r, b.i, a.i * b.r)};
 }
 struct Buffer {
 	unsigned *words;
 	Buffer operator+(unsigned i) const { return {words + 2 * i}; }
-	Vec load() const { return _mm256_castsi256_pd(_mm256_load_si256(reinterpret_cast<const __m256i *>(words))); }
-	void store(Vec x) const { _mm256_store_si256(reinterpret_cast<__m256i *>(words), _mm256_castpd_si256(x)); }
+	Vec load() const {
+		Vec v;
+		__builtin_memcpy(&v, __builtin_assume_aligned(words, sizeof(v)), sizeof(v));
+		return v;
+	}
+	void store(Vec v) const { __builtin_memcpy(__builtin_assume_aligned(words, sizeof(v)), &v, sizeof(v)); }
 };
-[[gnu::always_inline]] inline Complex get(Buffer x) { return {x.load(), (x + 4).load()}; }
+[[gnu::always_inline]] inline Complex get(Buffer x) { return {x.load(), (x + lanes).load()}; }
 [[gnu::always_inline]] inline void put(Buffer x, Complex a) {
 	x.store(a.r);
-	(x + 4).store(a.i);
+	(x + lanes).store(a.i);
 }
 [[gnu::always_inline]] inline Vec get(const unsigned *x) {
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+	return _mm512_cvtepi32_pd(_mm256_load_si256(reinterpret_cast<const __m256i *>(x)));
+#else
 	return _mm256_cvtepi32_pd(_mm_load_si128(reinterpret_cast<const __m128i *>(x)));
+#endif
 }
 struct Factors {
 	Complex a, b, c;
@@ -1372,13 +1403,17 @@ inline constexpr auto small = angles<1>();
 inline constexpr auto direct = angles<2>();
 
 struct Table {
-	Factors packed[128];
+	Factors packed[512 / lanes];
 	Table() {
-		for (unsigned i = 0; i < 128; ++i) {
+		for (unsigned i = 0; i < 512 / lanes; ++i) {
 			auto combine = [&](Root Roots::*p) __attribute__((target("avx2,fma"))) {
-				const Roots *s = big.data() + i * 4;
-				return Complex{_mm256_setr_pd((s[0].*p).r, (s[1].*p).r, (s[2].*p).r, (s[3].*p).r),
-							   _mm256_setr_pd((s[0].*p).i, (s[1].*p).i, (s[2].*p).i, (s[3].*p).i)};
+				Complex t{};
+				for (unsigned j = 0; j < lanes; ++j) {
+					const Root &v = big[i * lanes + j].*p;
+					t.r[j] = v.r;
+					t.i[j] = v.i;
+				}
+				return t;
 			};
 			packed[i] = {combine(&Roots::a), combine(&Roots::b), combine(&Roots::c)};
 		}
@@ -1390,7 +1425,7 @@ struct Table {
 	}
 	[[gnu::always_inline]] inline Factors group(unsigned j) const {
 		const Roots &s = small[j >> 9];
-		const Factors &b = packed[(j & 511) >> 2];
+		const Factors &b = packed[(j & 511) / lanes];
 		return {multiply(b.a, broadcast(s.a)), multiply(b.b, broadcast(s.b)), multiply(b.c, broadcast(s.c))};
 	}
 };
@@ -1409,6 +1444,16 @@ struct Quad {
 	Complex u = q.a + q.b, v = q.a - q.b, w = q.c + q.d, z = q.c - q.d;
 	return {u + w, mul_conj({v.r + z.i, v.i - z.r}, t.a), mul_conj(u - w, t.b), mul_conj({v.r - z.i, v.i + z.r}, t.c)};
 }
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+[[gnu::always_inline]] inline void transpose4(Vec &a, Vec &b, Vec &c, Vec &d) {
+	Vec u = _mm512_unpacklo_pd(a, b), v = _mm512_unpackhi_pd(a, b), w = _mm512_unpacklo_pd(c, d),
+		x = _mm512_unpackhi_pd(c, d);
+	a = _mm512_permutex2var_pd(u, _mm512_setr_epi64(0, 1, 8, 9, 4, 5, 12, 13), w);
+	b = _mm512_permutex2var_pd(v, _mm512_setr_epi64(0, 1, 8, 9, 4, 5, 12, 13), x);
+	c = _mm512_permutex2var_pd(u, _mm512_setr_epi64(2, 3, 10, 11, 6, 7, 14, 15), w);
+	d = _mm512_permutex2var_pd(v, _mm512_setr_epi64(2, 3, 10, 11, 6, 7, 14, 15), x);
+}
+#else
 [[gnu::always_inline]] inline void transpose4(Vec &a, Vec &b, Vec &c, Vec &d) {
 	Vec u = _mm256_unpacklo_pd(a, b), v = _mm256_unpackhi_pd(a, b), w = _mm256_unpacklo_pd(c, d),
 		x = _mm256_unpackhi_pd(c, d);
@@ -1417,6 +1462,7 @@ struct Quad {
 	c = _mm256_permute2f128_pd(u, w, 0x31);
 	d = _mm256_permute2f128_pd(v, x, 0x31);
 }
+#endif
 [[gnu::always_inline]] inline Quad transpose(Quad q) {
 	transpose4(q.a.r, q.b.r, q.c.r, q.d.r);
 	transpose4(q.a.i, q.b.i, q.c.i, q.d.i);
@@ -1432,26 +1478,49 @@ struct Quad {
 	put(x + 3 * step, q.d);
 }
 [[gnu::always_inline]] inline void forward_stage(Buffer x, unsigned len, Factors t) {
-	for (unsigned k = 0; k < len / 2; k += 8) put4(x + k, len / 2, forward(get4(x + k, len / 2), t));
+#pragma GCC unroll 1
+	for (unsigned k = 0; k < len / 2; k += 2 * lanes) put4(x + k, len / 2, forward(get4(x + k, len / 2), t));
 }
 [[gnu::always_inline]] inline void inverse_stage(Buffer x, unsigned len, Factors t) {
-	for (unsigned k = 0; k < len / 2; k += 8) put4(x + k, len / 2, inverse(get4(x + k, len / 2), t));
+#pragma GCC unroll 1
+	for (unsigned k = 0; k < len / 2; k += 2 * lanes) put4(x + k, len / 2, inverse(get4(x + k, len / 2), t));
 }
 [[gnu::always_inline]] inline Quad mult(Quad a, Quad b) {
 	return {multiply(a.a, b.a), multiply(a.b, b.b), multiply(a.c, b.c), multiply(a.d, b.d)};
 }
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+inline Complex blend(Complex x, Complex y) {
+	return {_mm512_mask_blend_pd(0xf0, x.r, y.r), _mm512_mask_blend_pd(0xf0, x.i, y.i)};
+}
+inline Factors blend(Factors x, Factors y) { return {blend(x.a, y.a), blend(x.b, y.b), blend(x.c, y.c)}; }
+template <int ctrl> inline Complex join(Complex x, Complex y) {
+	return {_mm512_shuffle_f64x2(x.r, y.r, ctrl), _mm512_shuffle_f64x2(x.i, y.i, ctrl)};
+}
+inline Quad split(Quad t) {
+	return {join<0x44>(t.a, t.c), join<0xee>(t.a, t.c), join<0x44>(t.b, t.d), join<0xee>(t.b, t.d)};
+}
+inline Quad merge(Quad t) {
+	return {join<0x44>(t.a, t.b), join<0x44>(t.c, t.d), join<0xee>(t.a, t.b), join<0xee>(t.c, t.d)};
+}
+inline void leaf(Buffer x, Buffer y, unsigned j, const Table &p) {
+	Factors a = blend(p.at(j), p.at(j + 1)), b = p.group(4 * j);
+	Quad q = forward(transpose(forward(split(get4(x, 16)), a)), b);
+	Quad r = forward(transpose(forward(split(get4(y, 16)), a)), b);
+	put4(x, 16, merge(inverse(transpose(inverse(mult(q, r), b)), a)));
+}
+#else
 [[gnu::always_inline]] inline void leaf(Buffer x, Buffer y, unsigned j, const Table &p) {
 	Factors a = p.at(j), b = p.group(4 * j);
 	Quad q = forward(transpose(forward(get4(x, 8), a)), b);
 	Quad r = forward(transpose(forward(get4(y, 8), a)), b);
 	put4(x, 8, inverse(transpose(inverse(mult(q, r), b)), a));
 }
-
+#endif
 template <unsigned n> inline void solve(Buffer x, Buffer y, unsigned j, const Table &p) {
 	Factors a = p.at(j);
 	forward_stage(x, n, a);
 	forward_stage(y, n, a);
-	for (unsigned i = 0; i < 4; ++i) {
+	for (unsigned i = 0; i < 4; i += n == 64 ? lanes / 4 : 1) {
 		const unsigned offset = i * (n / 2);
 		if constexpr (n == 64) leaf(x + offset, y + offset, 4 * j + i, p);
 		else solve<n / 4>(x + offset, y + offset, 4 * j + i, p);
@@ -1461,7 +1530,7 @@ template <unsigned n> inline void solve(Buffer x, Buffer y, unsigned j, const Ta
 
 inline void top8(const unsigned *a, Buffer x, unsigned n, Factors u, Vec k) {
 	unsigned s = n / 8;
-	for (unsigned j = 0; j < s; j += 4) {
+	for (unsigned j = 0; j < s; j += lanes) {
 		auto part = [&](unsigned k0) __attribute__((target("avx2,fma"))) {
 			Vec c = get(a + j + k0 + n / 2) * k;
 			return Complex{get(a + j + k0) + c, c};
@@ -1470,6 +1539,7 @@ inline void top8(const unsigned *a, Buffer x, unsigned n, Factors u, Vec k) {
 	}
 }
 
+#if !defined(__AVX512F__) || !defined(__AVX512DQ__)
 inline void last2(Buffer x, Buffer out, unsigned n) {
 	Vec s = broadcast(1. / n), t = broadcast(0.7071067811865475244 / n);
 	for (unsigned j = 0; j < n / 2; j += 4) {
@@ -1480,7 +1550,7 @@ inline void last2(Buffer x, Buffer out, unsigned n) {
 		(out + n + n / 2 + j).store((v.i - v.r) * t);
 	}
 }
-
+#endif
 inline void approximate(const unsigned *a, const unsigned *b, Buffer out, Buffer work, unsigned n) {
 	static const Table p;
 	for (unsigned i = 0; i < 2; ++i) {
@@ -1497,7 +1567,9 @@ inline void approximate(const unsigned *a, const unsigned *b, Buffer out, Buffer
 		}
 		inverse_stage(x, n / 2, r);
 	}
+#if !defined(__AVX512F__) || !defined(__AVX512DQ__)
 	last2(work, out, n);
+#endif
 }
 }
 #pragma GCC pop_options
@@ -1511,21 +1583,56 @@ inline void approximate(const unsigned *a, const unsigned *b, Buffer out, Buffer
 _Pragma("GCC target(\"avx2\")")
 #pragma GCC optimize("O3")
 namespace ntt_mod_detail {
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+template <std::uint32_t P, std::uint32_t Root> struct Blocked<P, Root>::Wide {
+	using Vec = __m512i;
+	static Vec broadcast(Word x) { return _mm512_set1_epi32(x); }
+	static Vec add(Vec x, Vec y) { return _mm512_add_epi32(x, y); }
+	static Vec diff(Vec x, Vec y) { return _mm512_sub_epi32(add(x, broadcast(2 * P)), y); }
+	static Vec reduce(Vec x, Word bound) { return _mm512_min_epu32(x, _mm512_sub_epi32(x, broadcast(bound))); }
+	static Vec low(Vec x) { return reduce(x, 2 * P); }
+	static Vec load(const Word *p) { return _mm512_load_si512(reinterpret_cast<const Vec *>(p)); }
+	static void store(Word *p, Vec x) { _mm512_store_si512(reinterpret_cast<Vec *>(p), x); }
+	struct Factor {
+		Vec w, q;
+		Factor(Word x, Word y) : w(broadcast(x)), q(broadcast(y)) {}
+	};
+	static Vec times(Vec x, const Factor &f) {
+		auto even = _mm512_mul_epu32(x, f.q);
+		auto odd = _mm512_mul_epu32(_mm512_srli_epi64(x, 32), f.q);
+		auto q = _mm512_mask_blend_epi32(0xaaaa, _mm512_srli_epi64(even, 32), odd);
+		return _mm512_sub_epi32(_mm512_mullo_epi32(x, f.w), _mm512_mullo_epi32(q, broadcast(P)));
+	}
+
+	static Factor entry(const Word *r, std::size_t k) { return Factor(r[slot(k)], r[slot(k) + 8]); }
+};
+#endif
+
 template <std::uint32_t P, std::uint32_t Root>
 void Blocked<P, Root>::multiply_halves(Word *out, Word *work, const Word *a, const Word *b) const {
 	const std::size_t h = n_ / 8;
 	assert(n_ >= 256 && !(std::countr_zero(n_) & 1));
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+	using Ops = Wide;
+#else
+	using Ops = Blocked;
+#endif
+	constexpr auto lanes = sizeof(typename Ops::Vec) / sizeof(Word);
 	auto init = [&](const Word *src, Word *dst, bool negative) __attribute__((target("avx2"))) {
-		const Factor x = entry(roots_, negative), y = entry(roots_, 2 * negative), z = entry(roots_, 2 * negative + 1);
-		const Vec p = broadcast(P);
-		for (std::size_t j = 0; j < h; j += 8) {
-			const Vec u = add(load(src + j), p), v = add(load(src + j + h), p);
-			const Vec f2 = add(load(src + j + 2 * h), p), f3 = add(load(src + j + 3 * h), p);
-			const Vec c = negative ? times(f2, x) : f2, d = negative ? times(f3, x) : f3;
-			const Vec ac = low(add(u, c)), amc = low(diff(u, c));
-			const Vec bd = negative ? times(add(v, d), y) : low(add(v, d)), bmd = times(diff(v, d), z);
-			store(dst + j, add(ac, bd)); store(dst + j + h, diff(ac, bd));
-			store(dst + j + 2 * h, add(amc, bmd)); store(dst + j + 3 * h, diff(amc, bmd));
+		const auto x = Ops::entry(roots_, negative), y = Ops::entry(roots_, 2 * negative),
+				   z = Ops::entry(roots_, 2 * negative + 1);
+		const auto p = Ops::broadcast(P);
+		for (std::size_t j = 0; j < h; j += lanes) {
+			const auto u = Ops::add(Ops::load(src + j), p), v = Ops::add(Ops::load(src + j + h), p);
+			const auto f2 = Ops::add(Ops::load(src + j + 2 * h), p), f3 = Ops::add(Ops::load(src + j + 3 * h), p);
+			const auto c = negative ? Ops::times(f2, x) : f2, d = negative ? Ops::times(f3, x) : f3;
+			const auto ac = Ops::low(Ops::add(u, c)), amc = Ops::low(Ops::diff(u, c));
+			const auto bd = negative ? Ops::times(Ops::add(v, d), y) : Ops::low(Ops::add(v, d)),
+					   bmd = Ops::times(Ops::diff(v, d), z);
+			Ops::store(dst + j, Ops::add(ac, bd));
+			Ops::store(dst + j + h, Ops::diff(ac, bd));
+			Ops::store(dst + j + 2 * h, Ops::add(amc, bmd));
+			Ops::store(dst + j + 3 * h, Ops::diff(amc, bmd));
 		}
 	};
 	for (int k = 0; k < 2; ++k) {
@@ -1533,16 +1640,10 @@ void Blocked<P, Root>::multiply_halves(Word *out, Word *work, const Word *a, con
 		init(b, work, k);
 		init(a, v, k);
 		for (int j = 0; j < 4; ++j) {
-			visit<false>(work + h * j, nullptr, h / 8, 4 * k + j);
-			visit<true>(v + h * j, work + h * j, h / 8, 4 * k + j);
+			visit<false, false, Ops>(work + h * j, nullptr, h / 8, 4 * k + j);
+			visit<true, false, Ops>(v + h * j, work + h * j, h / 8, 4 * k + j);
 		}
-		stage<true>(reinterpret_cast<Vec *>(v), h / 8, inverse_, k);
-	}
-	const Factor scale(product(power<P>(n_ / 8, P - 2), radix));
-	for (std::size_t i = 0; i < 4 * h; i += 8) {
-		const auto x = load(out + i), y = load(out + i + 4 * h);
-		store(out + i, times(add(x, y), scale));
-		store(out + i + 4 * h, times(diff(x, y), scale));
+		stage<true, Ops>(reinterpret_cast<typename Ops::Vec *>(v), h / lanes, inverse_, k);
 	}
 }
 }
@@ -1556,20 +1657,39 @@ using Word = unsigned;
 constexpr Word prime = 1010565121, mod = 1000000007;
 constexpr double norm_product_squared_limit = 2.16e45, residual_limit = 9e7;
 static_assert(175 * 0x1p-53 * 4.65e22 + residual_limit + 1 < prime);
-static_assert(1ULL * (prime - mod) * (mod / 2 + 1) + 2 * prime < (1ULL << 53));
+static_assert(1ULL * (prime - mod) * (mod / 2 + 1) + (2ULL * prime << 19) < (1ULL << 53));
 using Vec = __m256i;
-using Doubles = __m256d;
-inline Doubles real(double x) { return _mm256_set1_pd(x); }
+using Doubles = fft::Vec;
+inline Doubles real(double x) { return fft::broadcast(x); }
 inline Vec integer(int x) { return _mm256_set1_epi32(x); }
-inline Doubles nearest(Doubles x) { return _mm256_round_pd(x, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC); }
+inline Doubles nearest(Doubles x) {
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+	return _mm512_roundscale_pd(x, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+#else
+	return _mm256_round_pd(x, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+#endif
+}
 
 inline Vec half(Vec x) {
 	return _mm256_srli_epi32(
-		_mm256_add_epi32(x, _mm256_and_si256(_mm256_sub_epi32(integer(0), _mm256_and_si256(x, integer(1))), integer(mod))),
+		_mm256_add_epi32(x,
+						 _mm256_and_si256(_mm256_sub_epi32(integer(0), _mm256_and_si256(x, integer(1))), integer(mod))),
 		1);
 }
-inline __m128i restore(Doubles x, __m128i low, Doubles &error) {
-	Doubles r = _mm256_cvtepi32_pd(low);
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+inline __m256i restore(Doubles x, __m256i low, Doubles &error, Doubles scale) {
+	Doubles r = _mm512_cvtepi32_pd(low) * scale;
+	Doubles diff = x - r;
+	Doubles q = nearest(diff * real(1. / prime));
+	auto residual = _mm512_fnmadd_pd(q, real(prime), x) - r;
+	error = _mm512_max_pd(error, _mm512_andnot_pd(real(-0.), residual));
+	Doubles t = _mm512_fnmadd_pd(nearest(q * real(1. / mod)), real(mod), q);
+	Doubles value = _mm512_fmadd_pd(t, real(prime - mod), r);
+	return _mm512_cvtpd_epi32(_mm512_fnmadd_pd(nearest(value * real(1. / mod)), real(mod), value));
+}
+#else
+inline __m128i restore(Doubles x, __m128i low, Doubles &error, Doubles scale) {
+	Doubles r = _mm256_cvtepi32_pd(low) * scale;
 	Doubles diff = x - r;
 	Doubles q = nearest(diff * real(1. / prime));
 	auto residual = _mm256_fnmadd_pd(q, real(prime), x) - r;
@@ -1578,22 +1698,71 @@ inline __m128i restore(Doubles x, __m128i low, Doubles &error) {
 	Doubles value = _mm256_fmadd_pd(t, real(prime - mod), r);
 	return _mm256_cvtpd_epi32(_mm256_fnmadd_pd(nearest(value * real(1. / mod)), real(mod), value));
 }
+#endif
 
 template <bool twice> bool combine(Word *a, fft::Buffer approx, std::size_t n) {
-	Doubles error = real(0);
-	for (std::size_t i = 0; i < n; i += 8) {
-		auto x = restore((approx + i).load(), _mm_load_si128(reinterpret_cast<const __m128i *>(a + i)), error);
-		auto y = restore((approx + i + 4).load(), _mm_load_si128(reinterpret_cast<const __m128i *>(a + i + 4)), error);
-		Vec z = _mm256_set_m128i(y, x);
+	Doubles error = real(0), scale = real(0x1p34 / n);
+	auto save = [&](std::size_t i, Vec z) __attribute__((target("avx2,fma"))) {
 		z = _mm256_min_epu32(z, _mm256_add_epi32(z, integer(mod)));
 		if constexpr (twice) z = half(z);
 		_mm256_store_si256(reinterpret_cast<Vec *>(a + i), z);
+	};
+	auto residues = [&](std::size_t i, Vec &lo, Vec &hi) __attribute__((target("avx2,fma"))) {
+		auto x = _mm256_load_si256(reinterpret_cast<const Vec *>(a + i));
+		auto y = _mm256_load_si256(reinterpret_cast<const Vec *>(a + i + n));
+		lo = _mm256_sub_epi32(_mm256_add_epi32(x, y), integer(2 * prime));
+		hi = _mm256_sub_epi32(x, y);
+	};
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+	auto emit = [&](std::size_t i, Doubles x, Doubles y) {
+		Vec lo, hi;
+		residues(i, lo, hi);
+		save(i, restore(x, lo, error, scale));
+		save(i + n, restore(y, hi, error, scale));
+	};
+	const auto s = real(1. / n), t = real(0.7071067811865475244 / n);
+	for (std::size_t i = 0; i < n / 2; i += 8) {
+		auto x = fft::get(approx + 2 * i), y = fft::get(approx + n + 2 * i), u = x + y, v = x - y;
+		emit(i, u.r * s, u.i * s);
+		emit(i + n / 2, (v.r + v.i) * t, (v.i - v.r) * t);
+	}
+	return !_mm512_cmp_pd_mask(error, real(residual_limit), _CMP_GE_OQ);
+#else
+	auto emit = [&](std::size_t i, Vec r) __attribute__((target("avx2,fma"))) {
+		auto x = restore((approx + i).load(), _mm256_castsi256_si128(r), error, scale);
+		auto y = restore((approx + i + 4).load(), _mm256_extracti128_si256(r, 1), error, scale);
+		save(i, _mm256_set_m128i(y, x));
+	};
+	for (std::size_t i = 0; i < n; i += 8) {
+		Vec lo, hi;
+		residues(i, lo, hi);
+		emit(i, lo);
+		emit(i + n, hi);
 	}
 	return !_mm256_movemask_pd(_mm256_cmp_pd(error, real(residual_limit), _CMP_GE_OQ));
+#endif
 }
 
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
 template <bool twice> double center(Word *a, std::size_t n) {
-	Doubles sum = real(0);
+	__m512d sum = _mm512_setzero_pd();
+	for (std::size_t i = 0; i < n; i += 16) {
+		auto x = _mm512_load_si512(a + i);
+		if constexpr (twice) {
+			x = _mm512_add_epi32(x, x);
+			x = _mm512_min_epu32(x, _mm512_sub_epi32(x, _mm512_set1_epi32(mod)));
+		}
+		auto z =
+			_mm512_mask_sub_epi32(x, _mm512_cmpgt_epi32_mask(x, _mm512_set1_epi32(mod / 2)), x, _mm512_set1_epi32(mod));
+		_mm512_store_si512(a + i, z);
+		auto l = _mm512_cvtepi32_pd(_mm512_castsi512_si256(z)), h = _mm512_cvtepi32_pd(_mm512_extracti64x4_epi64(z, 1));
+		sum = _mm512_fmadd_pd(l, l, sum) + h * h;
+	}
+	return _mm512_reduce_add_pd(sum);
+}
+#else
+template <bool twice> double center(Word *a, std::size_t n) {
+	Doubles sum = real(0), sum2 = real(0);
 	for (std::size_t i = 0; i < n; i += 8) {
 		Vec x = _mm256_load_si256(reinterpret_cast<const Vec *>(a + i));
 		if constexpr (twice) {
@@ -1602,11 +1771,15 @@ template <bool twice> double center(Word *a, std::size_t n) {
 		}
 		Vec z = _mm256_sub_epi32(x, _mm256_and_si256(_mm256_cmpgt_epi32(x, integer(mod / 2)), integer(mod)));
 		_mm256_store_si256(reinterpret_cast<Vec *>(a + i), z);
-		Doubles l = _mm256_cvtepi32_pd(_mm256_castsi256_si128(z)), h = _mm256_cvtepi32_pd(_mm256_extracti128_si256(z, 1));
-		sum = _mm256_fmadd_pd(l, l, sum) + h * h;
+		Doubles l = _mm256_cvtepi32_pd(_mm256_castsi256_si128(z)),
+				h = _mm256_cvtepi32_pd(_mm256_extracti128_si256(z, 1));
+		sum = _mm256_fmadd_pd(l, l, sum);
+		sum2 = _mm256_fmadd_pd(h, h, sum2);
 	}
+	sum += sum2;
 	return sum[0] + sum[1] + sum[2] + sum[3];
 }
+#endif
 
 template <bool twice> void undo(Word *a, std::size_t n) {
 	for (std::size_t i = 0; i < n; i += 8) {
@@ -1620,11 +1793,15 @@ template <bool twice> void undo(Word *a, std::size_t n) {
 template <bool twice> bool run(Word *left, Word *right, Word *out, Word *scratch, std::size_t n) {
 	const double x = center<twice>(left, n), y = center<false>(right, n);
 	if (x * y <= norm_product_squared_limit) {
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+		fft::approximate(left, right, {out}, {scratch}, n);
+#else
 		fft::approximate(left, right, {scratch}, {out}, n);
+#endif
 		auto *b = out + 2 * n + 16;
 		ntt_mod_detail::Blocked<prime, 7> t(2 * n, b + n + 16);
 		t.multiply_halves(out, b, left, right);
-		if (combine<twice>(out, {scratch}, 2 * n)) return true;
+		if (combine<twice>(out, {scratch}, n)) return true;
 	}
 	undo<twice>(left, n);
 	undo<false>(right, n);
@@ -1634,20 +1811,20 @@ template <bool twice> bool run(Word *left, Word *right, Word *out, Word *scratch
 #pragma GCC pop_options
 namespace convolution_mod_detail::mixed {
 struct Product {
-	static bool enabled(std::size_t n) {
+static bool enabled(std::size_t n) {
 #if defined(__FAST_MATH__) || __LDBL_MANT_DIG__ < 64 || __DBL_MANT_DIG__ != 53
-		(void)n;
-		return false;
+	(void)n;
+	return false;
 #else
-		return n >= (1u << 15) && n <= (1u << 19) && (std::countr_zero(n) & 1) && __builtin_cpu_supports("fma");
+	return n >= (1u << 15) && n <= (1u << 19) && (std::countr_zero(n) & 1) && __builtin_cpu_supports("fma");
 #endif
-	}
-	static bool multiply(Word *left, Word *right, Word *out, Word *scratch, std::size_t n) {
-		if (_MM_GET_ROUNDING_MODE() != _MM_ROUND_NEAREST) return false;
-		bool twice = true;
-		for (int i = 0; i < 4; ++i) twice &= left[i] > mod / 3 && left[i] < 2 * mod / 3;
-		return twice ? run<true>(left, right, out, scratch, n) : run<false>(left, right, out, scratch, n);
-	}
+}
+static bool multiply(Word *left, Word *right, Word *out, Word *scratch, std::size_t n) {
+	if (_MM_GET_ROUNDING_MODE() != _MM_ROUND_NEAREST) return false;
+	bool twice = true;
+	for (int i = 0; i < 4; ++i) twice &= left[i] > mod / 3 && left[i] < 2 * mod / 3;
+	return twice ? run<true>(left, right, out, scratch, n) : run<false>(left, right, out, scratch, n);
+}
 };
 }
 #endif
@@ -2461,7 +2638,8 @@ public:
 		const int fd = fileno(file);
 		if (__builtin_cpu_supports("avx2") && fd >= 0 && offset >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > offset) {
 			size = st.st_size;
-			mapping = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
+			const int flags = offset == 0 && size <= (1u << 24) ? MAP_PRIVATE | MAP_POPULATE : MAP_PRIVATE;
+			mapping = mmap(nullptr, size, PROT_READ, flags, fd, 0);
 			if (mapping != MAP_FAILED) {
 				p = static_cast<const char *>(mapping) + offset;
 				end = static_cast<const char *>(mapping) + size;
