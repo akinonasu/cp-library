@@ -384,16 +384,31 @@ template<class Cap, class Price = __int128_t> class NetworkSimplex {
 		budget -= amount;
 		return true;
 	}
+	Cap initial_cutoff(Cap supply, int original_edge_count) const {
+		const Cap cutoff = supply / 64;
+		if (!cutoff) return 0;
+		int small = 0, comparable = 0;
+		for (int i = 0; i < original_edge_count; i += 2) {
+			const Cap cap = std::max(edges[i].cap, edges[i + 1].cap);
+			small += cap > 0 && cap <= cutoff;
+			comparable += cap >= supply / 2 && cap / 2 <= supply;
+		}
+		return small && comparable >= n ? cutoff : Cap(0);
+	}
 	bool solve(const __int128_t *balance = nullptr, Cost artificial_cost = 1) {
 		const int original_edge_count = int(edges.size());
 		potential.assign(n + 1, Cost(0));
 
 		std::vector<Parent> parent(n);
 		edges.reserve(original_edge_count + 2 * n);
+		int terminals = 0;
+		Cap supply = 0;
 
 		for (int vertex = 0; vertex < n; ++vertex) {
 			__int128_t b = balance ? balance[vertex] : 0;
 			if (b < -__int128_t(std::numeric_limits<Cap>::max()) || b > __int128_t(std::numeric_limits<Cap>::max())) return false;
+			terminals += b != 0;
+			if (b > 0) supply = Cap(b);
 			Cost price = b < 0 ? -artificial_cost : artificial_cost;
 			edges.push_back(Edge{n, 0, price});
 			edges.push_back(Edge{vertex, 0, -price});
@@ -403,19 +418,13 @@ template<class Cap, class Price = __int128_t> class NetworkSimplex {
 
 		std::vector<int> depth(n + 1, 1);
 		depth[n] = 0;
-		std::vector<int> next(2 * (n + 1));
-		std::vector<int> previous(2 * (n + 1));
+		std::vector<int> next(n + 1), previous(n + 1);
 		auto connect = [&](int first, int second) {
 			next[first] = second;
 			previous[second] = first;
 		};
-		for (int vertex = 0; vertex <= n; ++vertex) {
-			connect(2 * vertex, 2 * vertex + 1);
-		}
-		for (int vertex = 0; vertex < n; ++vertex) {
-			connect(2 * vertex + 1, next[2 * n]);
-			connect(2 * n, 2 * vertex);
-		}
+		for (int v = 0; v < n; ++v) connect(v, v + 1);
+		connect(n, 0);
 
 		auto push_flow = [&](int entering_edge, Cost cycle_cost) {
 			const int first = edges[entering_edge ^ 1].to;
@@ -486,24 +495,19 @@ template<class Cap, class Price = __int128_t> class NetworkSimplex {
 			int parent_edge = entering_edge ^ (leave_first_side ? 0 : 1);
 
 			while (new_parent != leaving_vertex) {
-				++work;
-				int new_depth = depth[new_parent];
-				int tour_index = 2 * vertex;
-				while (tour_index != 2 * vertex + 1) {
-					++work;
-					if ((tour_index & 1) == 0) {
-						new_depth++;
-						potential[tour_index / 2] += potential_difference;
-						depth[tour_index / 2] = new_depth;
-					} else {
-						new_depth--;
-					}
-					tour_index = next[tour_index];
+				const int old_depth = depth[vertex];
+				const int delta = depth[new_parent] + 1 - old_depth;
+				int tail = vertex;
+				for (;;) {
+					work += 2;
+					depth[tail] += delta;
+					potential[tail] += potential_difference;
+					if (depth[next[tail]] <= old_depth) break;
+					tail = next[tail];
 				}
-
-				connect(previous[2 * vertex], next[2 * vertex + 1]);
-				connect(2 * vertex + 1, next[2 * new_parent]);
-				connect(2 * new_parent, 2 * vertex);
+				connect(previous[vertex], next[tail]);
+				connect(tail, next[new_parent]);
+				connect(new_parent, vertex);
 
 				std::swap(parent[vertex].edge, parent_edge);
 				parent_edge ^= 1;
@@ -552,20 +556,31 @@ template<class Cap, class Price = __int128_t> class NetworkSimplex {
 			const int minor_limit = std::max(candidate_limit / 10, 12);
 			constexpr int block = 8;
 			std::vector<int> candidates(candidate_limit + block);
+			Cap cutoff = terminals == 2 ? initial_cutoff(supply, original_edge_count) : Cap(0);
+			int scan_limit = original_edge_count;
 			int edge = 0;
 			while (true) {
 				int count = 0;
-				for (int left = int(edges.size()); left && count < candidate_limit;) {
-					const int scan = std::min({2 * block, left, int(edges.size()) - edge});
+				for (int left = scan_limit; left && count < candidate_limit;) {
+					const int scan = std::min({2 * block, left, scan_limit - edge});
 					if (!consume(scan)) return false;
 					left -= scan;
 					for (int stop = edge + scan; edge < stop; edge += 2) {
 						const Cost cost = edges[edge].cost + potential[edges[edge + 1].to] - potential[edges[edge].to];
 						const int arc = edge + (cost > 0);
 						candidates[count] = arc;
-						count += (cost != 0) & (edges[arc].cap != Cap(0));
+						count += (cost != 0) & (edges[arc].cap > cutoff);
 					}
-					if (edge == int(edges.size())) edge = 0;
+					if (edge == scan_limit) edge = 0;
+					if (left || count) continue;
+					if (cutoff) {
+						cutoff = 0;
+						left = scan_limit;
+					} else if (balance && scan_limit < int(edges.size())) {
+						edge = scan_limit;
+						scan_limit = int(edges.size());
+						left = scan_limit - edge;
+					}
 				}
 				if (!count) break;
 				for (int iteration = 0; iteration < minor_limit && count; ++iteration) {

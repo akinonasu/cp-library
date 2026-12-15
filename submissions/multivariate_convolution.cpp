@@ -3705,7 +3705,7 @@ std::vector<Real> convolution_fft(const std::vector<Real> &a, const std::vector<
 }
 
 
-#line 1 "convolution/convolution_mod.hpp"
+#line 1 "components/convolution_mod_backend.hpp"
 
 
 
@@ -3737,6 +3737,7 @@ struct ConvolutionShape {
 	ConvolutionShape(std::size_t small, std::size_t large) : length(small + large - 1) {
 		blocked = small > naive_limit && large / small >= 8;
 		n = std::bit_ceil(blocked ? 2 * small - 1 : length);
+		if (blocked && large >= 32768 && 64 < small && small <= 1024 && large / small >= 32) n = 8 * std::bit_ceil(small);
 		block = n - small + 1;
 	}
 };
@@ -4257,6 +4258,8 @@ std::vector<std::uint32_t> convolution_mod(const std::vector<T> &a, const std::v
 
 	const auto &small = a.size() <= b.size() ? a : b;
 	const auto &large = a.size() <= b.size() ? b : a;
+	if constexpr (Backend::accelerated)
+		if (mod == 1000000007 && &a != &b && Backend::Dense::fits(a.size(), b.size())) return Backend::Dense::run(large, small);
 	auto x = normalize(small, mod), y = &a == &b ? std::vector<Word>{} : normalize(large, mod);
 	const auto &other = &a == &b ? x : y;
 	if (x.size() <= ntt_mod_detail::naive_limit) return naive(x, other, mod);
@@ -4317,6 +4320,14 @@ void ntt_mod(std::vector<std::uint32_t> &a, bool inverse = false) {
 }
 
 
+#line 1 "components/convolution_mod_crt.hpp"
+
+
+
+#line 1 "components/ntt_mod_lazy.hpp"
+
+
+
 #line 1 "components/ntt_mod_blocked.hpp"
 
 
@@ -4358,7 +4369,7 @@ class Blocked {
 		const Vec ni = broadcast(neg_inverse), p = broadcast(P);
 		even = _mm256_add_epi64(even, _mm256_mul_epu32(_mm256_mul_epu32(even, ni), p));
 		odd = _mm256_add_epi64(odd, _mm256_mul_epu32(_mm256_mul_epu32(odd, ni), p));
-		return low(_mm256_blend_epi32(_mm256_srli_epi64(even, 32), odd, 0xaa));
+		return _mm256_blend_epi32(_mm256_srli_epi64(even, 32), odd, 0xaa);
 	}
 	static std::size_t slot(std::size_t k) { return (k >> 3 << 4) | (k & 7); }
 	static Factor entry(const Word *r, std::size_t k) { return Factor(r[slot(k)], r[slot(k) + 8]); }
@@ -4381,32 +4392,36 @@ class Blocked {
 			}
 		}
 	}
-	template <bool inverse, bool identity>
-	static void stage(Vec *a, std::size_t h, const Word *r, std::size_t k) {
-		const Factor x = entry(r, k), y = entry(r, 2 * k), z = entry(r, 2 * k + 1);
+	template <bool inverse, bool identity, class Ops>
+	static void stage(typename Ops::Vec *a, std::size_t h, const Word *r, std::size_t k) {
+		const auto x = Ops::entry(r, k), y = Ops::entry(r, 2 * k), z = Ops::entry(r, 2 * k + 1);
 		for (std::size_t j = 0; j < h; ++j) {
-			const Vec f0 = a[j], f1 = a[j + h], f2 = a[j + 2 * h], f3 = a[j + 3 * h];
+			const auto f0 = a[j], f1 = a[j + h], f2 = a[j + 2 * h], f3 = a[j + 3 * h];
 			if constexpr (inverse) {
-				const Vec ab = low(add(f0, f1)), cd = low(add(f2, f3));
-				const Vec amb = identity ? low(diff(f0, f1)) : times(diff(f0, f1), y);
-				const Vec cmd = times(diff(f2, f3), z);
-				a[j] = low(add(ab, cd)); a[j + h] = low(add(amb, cmd));
-				a[j + 2 * h] = identity ? low(diff(ab, cd)) : times(diff(ab, cd), x);
-				a[j + 3 * h] = identity ? low(diff(amb, cmd)) : times(diff(amb, cmd), x);
+				const auto ab = Ops::low(Ops::add(f0, f1)), cd = Ops::low(Ops::add(f2, f3));
+				const auto amb = identity ? Ops::low(Ops::diff(f0, f1)) : Ops::times(Ops::diff(f0, f1), y);
+				const auto cmd = Ops::times(Ops::diff(f2, f3), z);
+				a[j] = Ops::low(Ops::add(ab, cd));
+				a[j + h] = Ops::low(Ops::add(amb, cmd));
+				a[j + 2 * h] = identity ? Ops::low(Ops::diff(ab, cd)) : Ops::times(Ops::diff(ab, cd), x);
+				a[j + 3 * h] = identity ? Ops::low(Ops::diff(amb, cmd)) : Ops::times(Ops::diff(amb, cmd), x);
 			} else {
-				const Vec f0l = low(f0), f1l = low(f1);
-				const Vec xc = identity ? low(f2) : times(f2, x), xd = identity ? low(f3) : times(f3, x);
-				const Vec ac = low(add(f0l, xc)), amc = low(diff(f0l, xc));
-				const Vec bd = identity ? low(add(f1l, xd)) : times(add(f1l, xd), y);
-				const Vec bmd = times(diff(f1l, xd), z);
-				a[j] = add(ac, bd); a[j + h] = diff(ac, bd);
-				a[j + 2 * h] = add(amc, bmd); a[j + 3 * h] = diff(amc, bmd);
+				const auto f0l = Ops::low(f0), f1l = Ops::low(f1);
+				const auto xc = identity ? Ops::low(f2) : Ops::times(f2, x), xd = identity ? Ops::low(f3) : Ops::times(f3, x);
+				const auto ac = Ops::low(Ops::add(f0l, xc)), amc = Ops::low(Ops::diff(f0l, xc));
+				const auto bd = identity ? Ops::low(Ops::add(f1l, xd)) : Ops::times(Ops::add(f1l, xd), y);
+				const auto bmd = Ops::times(Ops::diff(f1l, xd), z);
+				a[j] = Ops::add(ac, bd);
+				a[j + h] = Ops::diff(ac, bd);
+				a[j + 2 * h] = Ops::add(amc, bmd);
+				a[j + 3 * h] = Ops::diff(amc, bmd);
 			}
 		}
 	}
-	template <bool inverse>
-	static void stage(Vec *a, std::size_t h, const Word *r, std::size_t k) {
-		if (k) stage<inverse, false>(a, h, r, k); else stage<inverse, true>(a, h, r, k);
+	template <bool inverse, class Ops = Blocked>
+	static void stage(typename Ops::Vec *a, std::size_t h, const Word *r, std::size_t k) {
+		if (k) stage<inverse, false, Ops>(a, h, r, k);
+		else stage<inverse, true, Ops>(a, h, r, k);
 	}
 	static void forward_h1(Vec (&f)[4], const Word *r, std::size_t g) {
 		const Factor x = entry(r, g), y = entry(r, 2 * g), z = entry(r, 2 * g + 1);
@@ -4435,6 +4450,7 @@ class Blocked {
 			store(w[t].word, reduce(t % 2 ? _mm256_sub_epi32(broadcast(2 * P), wa) : wa, P));
 		}
 	}
+	template <bool lazy = false>
 	static Vec leaf_product(const Window &w, const Word *b) {
 		Vec even = _mm256_setzero_si256(), odd = even;
 #pragma GCC unroll 8
@@ -4445,7 +4461,8 @@ class Blocked {
 			even = _mm256_add_epi64(even, _mm256_mul_epu32(lo, bi));
 			odd = _mm256_add_epi64(odd, _mm256_mul_epu32(hi, bi));
 		}
-		return montgomery(even, odd);
+		const Vec result = montgomery(even, odd);
+		return lazy ? result : low(result);
 	}
 	template <bool multiplying, bool transformed = false>
 	void bottom(Word *a, const Word *b, std::size_t count, std::size_t first) const {
@@ -4465,23 +4482,27 @@ class Blocked {
 			for (int t = 0; t < 4; ++t) store(a + 8 * t, canonical(f[t]));
 		}
 	}
-	template <bool multiplying, bool transformed = false>
+	template <bool multiplying, bool transformed = false, class Ops = Blocked>
 	void visit(Word *a, const Word *b, std::size_t nv, std::size_t k) const {
+		using Lane = typename Ops::Vec;
+		constexpr auto width = sizeof(Lane) / sizeof(Vec);
 		if (nv > 256) {
 			const std::size_t h = nv / 4;
-			if constexpr (!transformed) stage<false>(reinterpret_cast<Vec*>(a), h, roots_, k);
-			for (std::size_t t = 0; t < 4; ++t) visit<multiplying, transformed>(a + 8 * t * h, multiplying ? b + 8 * t * h : b, h, 4 * k + t);
-			if constexpr (multiplying) stage<true>(reinterpret_cast<Vec*>(a), h, inverse_, k);
+			if constexpr (!transformed) stage<false, Ops>(reinterpret_cast<Lane *>(a), h / width, roots_, k);
+			for (std::size_t t = 0; t < 4; ++t)
+				visit<multiplying, transformed, Ops>(a + 8 * t * h, multiplying ? b + 8 * t * h : b, h, 4 * k + t);
+			if constexpr (multiplying) stage<true, Ops>(reinterpret_cast<Lane *>(a), h / width, inverse_, k);
 			return;
 		}
-		if constexpr (!transformed) for (std::size_t h = nv / 4; h >= 4; h /= 4)
-			for (std::size_t j = 0, g = k * (nv / (4 * h)); j < nv; j += 4 * h, ++g)
-				stage<false>(reinterpret_cast<Vec*>(a + 8 * j), h, roots_, g);
+		if constexpr (!transformed)
+			for (std::size_t h = nv / 4; h >= 4; h /= 4)
+				for (std::size_t j = 0, g = k * (nv / (4 * h)); j < nv; j += 4 * h, ++g)
+					stage<false, Ops>(reinterpret_cast<Lane *>(a + 8 * j), h / width, roots_, g);
 		bottom<multiplying, transformed>(a, b, nv / 4, k * (nv / 4));
 		if constexpr (multiplying)
 			for (std::size_t h = 4; h < nv; h *= 4)
 				for (std::size_t j = 0, g = k * (nv / (4 * h)); j < nv; j += 4 * h, ++g)
-					stage<true>(reinterpret_cast<Vec*>(a + 8 * j), h, inverse_, g);
+					stage<true, Ops>(reinterpret_cast<Lane *>(a + 8 * j), h / width, inverse_, g);
 	}
 	template <bool multiplying, bool transformed = false>
 	void run(Word *a, const Word *b, Word factor) const {
@@ -4520,7 +4541,13 @@ class Blocked {
 	std::size_t n_;
 	fps_detail::FpsWords table_;
 	Word *roots_, *inverse_;
+	struct Lazy;
+	struct Wide;
 public:
+	void multiply_halves(Word *out, Word *work, const Word *a, const Word *b) const;
+	void multiply_lazy(const Word *left, const Word *right, Word *out, Word *work, Word factor, bool full) const {
+		Lazy{roots_, inverse_}.run(left, right, out, work, n_, factor, full);
+	}
 	static constexpr std::size_t table_words(std::size_t n) { return n / 4 + 64; }
 	explicit Blocked(std::size_t n, Word *workspace = nullptr) : n_(n), table_(workspace ? fps_detail::FpsWords{} : fps_detail::allocate_fps_words(table_words(n))), roots_(workspace ? workspace : table_.get()), inverse_(roots_ + n / 8 + 32) {
 		assert(std::has_single_bit(n) && n >= 64 && (P - 1) % (n / 8) == 0);
@@ -4573,13 +4600,252 @@ std::vector<std::uint32_t> multiply_blocked(const std::vector<T> &a, const std::
 #pragma GCC pop_options
 #endif
 
-#line 13 "convolution/convolution_mod.hpp"
+#line 5 "components/ntt_mod_lazy.hpp"
+
+#if defined(__linux__) && defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize("O3")
+_Pragma("GCC target(\"avx2\")")
+namespace ntt_mod_detail {
+
+template <std::uint32_t P, std::uint32_t Root>
+struct Blocked<P, Root>::Lazy {
+	static_assert(127000000 <= P && P < (1u << 27));
+	static_assert((P - 1) % (1u << 17) == 0);
+	static_assert((1ull << 27) + 31 * ((1ull << 27) - P) <= 3ull * P);
+	static_assert(8ull * 9 * P < 3ull << 32);
+
+	const Word *roots, *inverse;
+
+	static Vec squeeze(Vec x) {
+		return _mm256_sub_epi32(x, _mm256_mullo_epi32(_mm256_srli_epi32(x, 27), broadcast(P)));
+	}
+	static Vec sub4(Vec x, Vec y) { return _mm256_sub_epi32(add(x, broadcast(4 * P)), y); }
+	static Vec sub8(Vec x, Vec y) { return _mm256_sub_epi32(add(x, broadcast(8 * P)), y); }
+
+	template <bool shrink>
+	static void forward(Vec *a, std::size_t h, const Factor &x, const Factor &y, const Factor &z) {
+		for (std::size_t i = 0; i < h; ++i) {
+			const Vec u = shrink ? reduce(a[i], 16 * P) : a[i], v = a[i + h];
+			const Vec c = times(a[i + 2 * h], x), d = times(a[i + 3 * h], x);
+			const Vec s = add(u, c), t = diff(u, c), r = times(add(v, d), y), q = times(diff(v, d), z);
+			a[i] = add(s, r); a[i + h] = diff(s, r);
+			a[i + 2 * h] = add(t, q); a[i + 3 * h] = diff(t, q);
+		}
+	}
+	template <std::size_t H>
+	void pair(Vec *a, Vec *b, std::size_t k, std::size_t h = H) const {
+		const Factor x = entry(roots, k), y = entry(roots, 2 * k), z = entry(roots, 2 * k + 1);
+		forward<H == 64>(a, h, x, y, z);
+		forward<H == 64>(b, h, x, y, z);
+	}
+	void backward(Vec *a, std::size_t h, std::size_t k) const {
+		const Factor x = entry(inverse, k), y = entry(inverse, 2 * k), z = entry(inverse, 2 * k + 1);
+		for (std::size_t i = 0; i < h; ++i) {
+			const Vec s = add(a[i], a[i + h]), t = add(a[i + 2 * h], a[i + 3 * h]);
+			const Vec r = times(sub4(a[i], a[i + h]), y), q = times(sub4(a[i + 2 * h], a[i + 3 * h]), z);
+			a[i] = reduce(reduce(add(s, t), 8 * P), 4 * P); a[i + h] = add(r, q);
+			a[i + 2 * h] = times(sub8(s, t), x); a[i + 3 * h] = times(diff(r, q), x);
+		}
+	}
+	struct Batch {
+		Window w[4];
+		alignas(32) Word b[32];
+	};
+	[[gnu::always_inline]] void prepare(Batch &buf, const Vec *a, const Vec *b, std::size_t k) const {
+		Vec f[4] = {a[0], a[1], a[2], a[3]}, g[4] = {b[0], b[1], b[2], b[3]};
+		pair<1>(f, g, k);
+#pragma GCC unroll 4
+		for (int t = 0; t < 4; ++t) {
+			const Vec l = squeeze(f[t]), r = squeeze(g[t]);
+			const Vec w = times(l, entry(roots, 2 * k + t / 2));
+			buf.w[t].word[16] = 0;
+			store(buf.w[t].word, t % 2 ? _mm256_sub_epi32(broadcast(2 * P), w) : w);
+			store(buf.w[t].word + 8, l);
+			store(buf.b + 8 * t, r);
+		}
+	}
+	[[gnu::noinline]] void bottom(Vec *a, Vec *b, std::size_t n, std::size_t k) const {
+		Batch buf[2];
+		prepare(buf[0], a, b, k);
+		for (std::size_t i = 0; i < n; i += 4, ++k) {
+			const auto j = i / 4 % 2;
+			if (i + 4 < n) prepare(buf[j ^ 1], a + i + 4, b + i + 4, k + 1);
+			Vec v[4];
+#pragma GCC unroll 4
+			for (int t = 0; t < 4; ++t) v[t] = leaf_product<true>(buf[j].w[t], buf[j].b + 8 * t);
+			backward(v, 1, k);
+			for (int t = 0; t < 4; ++t) a[i + t] = v[t];
+		}
+	}
+	template <std::size_t H>
+	void tile(Vec *a, Vec *b, std::size_t k) const {
+		for (std::size_t j = 0, g = k * (64 / H); j < 256; j += 4 * H, ++g) pair<H>(a + j, b + j, g);
+		if constexpr (H > 4) tile<H / 4>(a, b, k);
+		else bottom(a, b, 256, k * 64);
+		for (std::size_t j = 0, g = k * (64 / H); j < 256; j += 4 * H, ++g) backward(a + j, H, g);
+	}
+	void visit(Vec *a, Vec *b, std::size_t n, std::size_t k) const {
+		if (n == 256) return tile<64>(a, b, k);
+		const std::size_t h = n / 4;
+		pair<0>(a, b, k, h);
+		for (std::size_t i = 0; i < 4; ++i) visit(a + i * h, b + i * h, h, 4 * k + i);
+		backward(a, h, k);
+	}
+	template <bool negative>
+	void top(const Word *src, Vec *a, std::size_t h) const {
+		const Factor x = entry(roots, negative), y = entry(roots, 2 * negative), z = entry(roots, 2 * negative + 1);
+		for (std::size_t j = 0; j < h; ++j) {
+			const Vec f0 = reduce(load(src + 8 * j), 4 * P), f1 = reduce(load(src + 8 * (j + h)), 4 * P);
+			const Vec f2 = reduce(load(src + 8 * (j + 2 * h)), 4 * P), f3 = reduce(load(src + 8 * (j + 3 * h)), 4 * P);
+			const Vec c = negative ? times(f2, x) : f2, d = negative ? times(f3, x) : f3;
+			const Vec s = add(f0, c), t = sub4(f0, c);
+			const Vec r = negative ? times(add(f1, d), y) : add(f1, d), q = times(sub4(f1, d), z);
+			a[j] = add(s, r); a[j + h] = negative ? diff(s, r) : sub8(s, r);
+			a[j + 2 * h] = add(t, q); a[j + 3 * h] = diff(t, q);
+		}
+	}
+	void split(const Word *src, Vec *a, std::size_t h) const {
+		top<true>(src, a + 4 * h, h);
+		top<false>(src, a, h);
+	}
+	void split_full(const Word *src, Vec *a, std::size_t h) const {
+		for (std::size_t j = 0; j < 4 * h; ++j) {
+			const Vec x = load(src + 8 * j), y = load(src + 8 * (j + 4 * h));
+			a[j] = reduce(add(x, y), 8 * P);
+			a[j + 4 * h] = reduce(sub8(x, y), 8 * P);
+		}
+		for (int k = 0; k < 2; ++k)
+			forward<false>(a + k * 4 * h, h, entry(roots, k), entry(roots, 2 * k), entry(roots, 2 * k + 1));
+	}
+	void merge(Vec *a, std::size_t h, const Factor &scale) const {
+		const Factor z = entry(inverse, 1);
+		for (std::size_t j = 0; j < h; ++j) {
+			Vec v[8];
+			for (int i = 0; i < 8; ++i) v[i] = a[j + h * i];
+			const Vec r = add(v[0], v[1]), q = add(v[2], v[3]), s = sub4(v[0], v[1]), t = times(sub4(v[2], v[3]), z);
+			v[0] = add(r, q); v[1] = add(s, t); v[2] = sub8(r, q); v[3] = diff(s, t);
+			backward(v + 4, 1, 1);
+			for (int i = 0; i < 4; ++i) {
+				a[j + h * i] = reduce(times(add(v[i], v[i + 4]), scale), P);
+				a[j + h * (i + 4)] = reduce(times(sub4(v[i], v[i + 4]), scale), P);
+			}
+		}
+	}
+	void run(const Word *left, const Word *right, Word *out, Word *work, std::size_t n, Word factor, bool full) const {
+		assert(std::has_single_bit(n) && n >= (1 << 14) && n <= (1 << 20));
+		const Factor scale(product(product(power<P>(n / 8, P - 2), radix), factor));
+		auto *a = reinterpret_cast<Vec *>(out), *b = reinterpret_cast<Vec *>(work);
+		if (std::countr_zero(n) % 2 == 0) {
+			const std::size_t h = n / 64;
+			split(right, b, h);
+			if (full) split_full(left, a, h); else split(left, a, h);
+			for (std::size_t i = 0; i < 8; ++i) visit(a + i * h, b + i * h, h, i);
+			merge(a, h, scale);
+		} else {
+			std::copy_n(right, n / 2, work);
+			std::fill_n(work + n / 2, n / 2, 0);
+			if (out != left) std::copy_n(left, full ? n : n / 2, out);
+			if (!full) std::fill_n(out + n / 2, n / 2, 0);
+			visit(a, b, n / 8, 0);
+			for (std::size_t i = 0; i < n / 8; ++i) a[i] = reduce(times(a[i], scale), P);
+		}
+	}
+};
+
+}
+#pragma GCC pop_options
+#endif
+
+#line 6 "components/convolution_mod_crt.hpp"
+
+#if defined(__linux__) && defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+namespace convolution_mod_detail {
+
+template <class Hybrid>
+class DenseProduct {
+	static constexpr Word P = 132120577, Q = 130809857, R = 127795201;
+	static constexpr std::size_t limit = 1 << 20;
+	static constexpr Word mod = 1000000007;
+	static_assert(__uint128_t(limit / 2) * (mod - 1) * (mod - 1) * 4 < __uint128_t(P) * Q * R);
+	static_assert(mod <= 8 * std::min({P, Q, R}));
+
+	std::size_t n, m, length, stride, extra;
+	fps_detail::FpsWords storage;
+
+	static bool constant(const Word *a, std::size_t size) {
+		return std::all_of(a + 1, a + size, [x = a[0]](Word y) { return x == y; });
+	}
+	void constant_product(Word *out, Word x) const {
+		const auto size = n + m - 1;
+		for (std::size_t i = 0; i < m; ++i)
+			out[i] = out[size - i - 1] = std::uint64_t(i + 1) * x % mod;
+		std::fill(out + m, out + n, out[m - 1]);
+	}
+	template <Word A, Word Root, Word B, Word C>
+	[[gnu::target("avx2")]] void product(Word *out, Word *work, Word *table) {
+		constexpr Word factor = ntt_mod_detail::power<A>(std::uint64_t(B) * C % A, A - 2);
+		ntt_mod_detail::Blocked<A, Root>(length, table).multiply_lazy(large(), small(), out, work, factor, extra != 0);
+	}
+	static bool mixed(std::size_t n, std::size_t len) {
+		if constexpr (!std::is_void_v<Hybrid>) return n <= len / 2 && Hybrid::enabled(len / 2);
+		return false;
+	}
+public:
+	static bool fits(std::size_t n, std::size_t m) {
+		const auto size = n + m - 1;
+		return size > (1 << 13) && size <= limit &&
+			std::max(n, m) / 8 < std::min(n, m) && __builtin_cpu_supports("avx2");
+	}
+	DenseProduct(std::size_t a, std::size_t b)
+		: n(std::max(a, b)), m(std::min(a, b)), length(std::bit_ceil(n + m - 1)),
+		  stride(mixed(n, length) ? length : length + 16), extra(n > length / 2 ? length / 2 : 0),
+		  storage(fps_detail::allocate_fps_words(mixed(n, length) ? 5 * stride :
+			4 * stride + extra + ntt_mod_detail::Blocked<P, 5>::table_words(length))) {
+		assert(fits(n, m));
+		std::fill(large() + n, small(), 0);
+		std::fill(small() + m, small() + length / 2, 0);
+	}
+	Word *large() { return storage.get() + 2 * stride; }
+	Word *small() { return large() + length / 2 + extra; }
+	[[gnu::target("avx2")]] const Word *multiply() {
+		auto *x = storage.get(), *y = x + stride, *z = large(), *work = z + stride + extra, *table = work + stride;
+		if (constant(large(), n) && constant(small(), m)) {
+			constant_product(x, std::uint64_t(large()[0]) * small()[0] % mod);
+			return x;
+		}
+		if constexpr (!std::is_void_v<Hybrid>)
+			if (mixed(n, length) && Hybrid::multiply(large(), small(), x, work, length / 2)) return x;
+		product<P, 5, Q, R>(x, work, table);
+		product<Q, 3, P, R>(y, work, table);
+		product<R, 11, P, Q>(z, work, table);
+		combine<P, Q, R>(x, y, z, (n + m + 6) / 8 * 8);
+		return x;
+	}
+	template <class T>
+	static std::vector<Word> run(const std::vector<T> &a, const std::vector<T> &b) {
+		assert(a.size() >= b.size());
+		DenseProduct plan(a.size(), b.size());
+		for (std::size_t i = 0; i < a.size(); ++i) plan.large()[i] = ntt_mod_detail::residue<T>(a[i], mod);
+		for (std::size_t i = 0; i < b.size(); ++i) plan.small()[i] = ntt_mod_detail::residue<T>(b[i], mod);
+		const auto *values = plan.multiply();
+		return {values, values + (a.size() + b.size() - 1)};
+	}
+};
+
+using CrtProduct = DenseProduct<void>;
+
+}
+#endif
+
+#line 13 "components/convolution_mod_backend.hpp"
 
 namespace convolution_mod_detail {
 struct FullBackend {
 	static constexpr bool specialized = true;
 #if defined(__linux__) && defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
 	static constexpr bool accelerated = true;
+	using Dense = CrtProduct;
 	static bool enabled(std::size_t n) { return n >= 1024 && __builtin_cpu_supports("avx2"); }
 	template <Word P, Word Root, class T>
 	static std::vector<Word> multiply(const std::vector<T> &a, const std::vector<T> &b, Word factor, Word *workspace) {

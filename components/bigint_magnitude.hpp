@@ -1,7 +1,7 @@
 #ifndef BIGINT_MAGNITUDE_HPP
 #define BIGINT_MAGNITUDE_HPP
 
-#include "../convolution/convolution_mod.hpp"
+#include "convolution_mod_backend.hpp"
 #include "small_vector.hpp"
 #include <algorithm>
 #include <cassert>

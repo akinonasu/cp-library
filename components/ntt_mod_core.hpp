@@ -21,6 +21,7 @@ struct ConvolutionShape {
 	ConvolutionShape(std::size_t small, std::size_t large) : length(small + large - 1) {
 		blocked = small > naive_limit && large / small >= 8;
 		n = std::bit_ceil(blocked ? 2 * small - 1 : length);
+		if (blocked && large >= 32768 && 64 < small && small <= 1024 && large / small >= 32) n = 8 * std::bit_ceil(small);
 		block = n - small + 1;
 	}
 };

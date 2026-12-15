@@ -78,9 +78,43 @@ void check_reconstruction() {
 }
 #endif
 
+void check_dense() {
+	constexpr std::uint32_t mod = 1000000007;
+	std::mt19937_64 rng(64388);
+	for (auto [n, m] : {std::pair{4097, 4096}, {4097, 4097}, {8192, 8192}, {8193, 8192},
+			{8193, 8193}, {17801, 14968}, {32767, 21763}, {2000, 15999}, {2000, 16000}}) {
+		std::vector<std::int64_t> a(n), b(m);
+		for (auto &x : a) x = std::int64_t(rng());
+		for (auto &x : b) x = std::int64_t(rng());
+		a[0] = INT64_MIN;
+		b.back() = INT64_MAX;
+		const auto expected = convolution_mod<std::int64_t, convolution_mod_detail::PortableBackend>(a, b, mod);
+		assert(convolution_mod(a, b, mod) == expected);
+		assert(convolution_mod(b, a, mod) == expected);
+	}
+	for (int lg = 14; lg <= 20; ++lg) {
+		const int n = 1 << (lg - 1), m = n - 11;
+		std::vector<std::uint32_t> a(n, mod - 1), b(m, mod - 1);
+		auto check = [&] {
+			auto c = convolution_mod(a, b, mod);
+			assert(int(c.size()) == n + m - 1);
+			for (int i = 0; i < n + m - 1; ++i) {
+				unsigned value = std::min({i + 1, m, n + m - 1 - i});
+				if (a.back() == 0 && i >= n - 1) --value;
+				assert(c[i] == value);
+			}
+		};
+		check();
+		a.back() = 0;
+		check();
+	}
+}
+
 int main() {
+	check_dense();
 	check_modulus_bounds();
 #if defined(__x86_64__) || defined(__i386__)
+	check_reconstruction<132120577, 130809857, 127795201>();
 	check_reconstruction<167772161, 469762049, 754974721>();
 	check_reconstruction<754974721, 1224736769, 2013265921>();
 #endif

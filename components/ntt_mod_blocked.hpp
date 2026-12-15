@@ -39,7 +39,7 @@ class Blocked {
 		const Vec ni = broadcast(neg_inverse), p = broadcast(P);
 		even = _mm256_add_epi64(even, _mm256_mul_epu32(_mm256_mul_epu32(even, ni), p));
 		odd = _mm256_add_epi64(odd, _mm256_mul_epu32(_mm256_mul_epu32(odd, ni), p));
-		return low(_mm256_blend_epi32(_mm256_srli_epi64(even, 32), odd, 0xaa));
+		return _mm256_blend_epi32(_mm256_srli_epi64(even, 32), odd, 0xaa);
 	}
 	static std::size_t slot(std::size_t k) { return (k >> 3 << 4) | (k & 7); }
 	static Factor entry(const Word *r, std::size_t k) { return Factor(r[slot(k)], r[slot(k) + 8]); }
@@ -62,32 +62,36 @@ class Blocked {
 			}
 		}
 	}
-	template <bool inverse, bool identity>
-	static void stage(Vec *a, std::size_t h, const Word *r, std::size_t k) {
-		const Factor x = entry(r, k), y = entry(r, 2 * k), z = entry(r, 2 * k + 1);
+	template <bool inverse, bool identity, class Ops>
+	static void stage(typename Ops::Vec *a, std::size_t h, const Word *r, std::size_t k) {
+		const auto x = Ops::entry(r, k), y = Ops::entry(r, 2 * k), z = Ops::entry(r, 2 * k + 1);
 		for (std::size_t j = 0; j < h; ++j) {
-			const Vec f0 = a[j], f1 = a[j + h], f2 = a[j + 2 * h], f3 = a[j + 3 * h];
+			const auto f0 = a[j], f1 = a[j + h], f2 = a[j + 2 * h], f3 = a[j + 3 * h];
 			if constexpr (inverse) {
-				const Vec ab = low(add(f0, f1)), cd = low(add(f2, f3));
-				const Vec amb = identity ? low(diff(f0, f1)) : times(diff(f0, f1), y);
-				const Vec cmd = times(diff(f2, f3), z);
-				a[j] = low(add(ab, cd)); a[j + h] = low(add(amb, cmd));
-				a[j + 2 * h] = identity ? low(diff(ab, cd)) : times(diff(ab, cd), x);
-				a[j + 3 * h] = identity ? low(diff(amb, cmd)) : times(diff(amb, cmd), x);
+				const auto ab = Ops::low(Ops::add(f0, f1)), cd = Ops::low(Ops::add(f2, f3));
+				const auto amb = identity ? Ops::low(Ops::diff(f0, f1)) : Ops::times(Ops::diff(f0, f1), y);
+				const auto cmd = Ops::times(Ops::diff(f2, f3), z);
+				a[j] = Ops::low(Ops::add(ab, cd));
+				a[j + h] = Ops::low(Ops::add(amb, cmd));
+				a[j + 2 * h] = identity ? Ops::low(Ops::diff(ab, cd)) : Ops::times(Ops::diff(ab, cd), x);
+				a[j + 3 * h] = identity ? Ops::low(Ops::diff(amb, cmd)) : Ops::times(Ops::diff(amb, cmd), x);
 			} else {
-				const Vec f0l = low(f0), f1l = low(f1);
-				const Vec xc = identity ? low(f2) : times(f2, x), xd = identity ? low(f3) : times(f3, x);
-				const Vec ac = low(add(f0l, xc)), amc = low(diff(f0l, xc));
-				const Vec bd = identity ? low(add(f1l, xd)) : times(add(f1l, xd), y);
-				const Vec bmd = times(diff(f1l, xd), z);
-				a[j] = add(ac, bd); a[j + h] = diff(ac, bd);
-				a[j + 2 * h] = add(amc, bmd); a[j + 3 * h] = diff(amc, bmd);
+				const auto f0l = Ops::low(f0), f1l = Ops::low(f1);
+				const auto xc = identity ? Ops::low(f2) : Ops::times(f2, x), xd = identity ? Ops::low(f3) : Ops::times(f3, x);
+				const auto ac = Ops::low(Ops::add(f0l, xc)), amc = Ops::low(Ops::diff(f0l, xc));
+				const auto bd = identity ? Ops::low(Ops::add(f1l, xd)) : Ops::times(Ops::add(f1l, xd), y);
+				const auto bmd = Ops::times(Ops::diff(f1l, xd), z);
+				a[j] = Ops::add(ac, bd);
+				a[j + h] = Ops::diff(ac, bd);
+				a[j + 2 * h] = Ops::add(amc, bmd);
+				a[j + 3 * h] = Ops::diff(amc, bmd);
 			}
 		}
 	}
-	template <bool inverse>
-	static void stage(Vec *a, std::size_t h, const Word *r, std::size_t k) {
-		if (k) stage<inverse, false>(a, h, r, k); else stage<inverse, true>(a, h, r, k);
+	template <bool inverse, class Ops = Blocked>
+	static void stage(typename Ops::Vec *a, std::size_t h, const Word *r, std::size_t k) {
+		if (k) stage<inverse, false, Ops>(a, h, r, k);
+		else stage<inverse, true, Ops>(a, h, r, k);
 	}
 	static void forward_h1(Vec (&f)[4], const Word *r, std::size_t g) {
 		const Factor x = entry(r, g), y = entry(r, 2 * g), z = entry(r, 2 * g + 1);
@@ -116,6 +120,7 @@ class Blocked {
 			store(w[t].word, reduce(t % 2 ? _mm256_sub_epi32(broadcast(2 * P), wa) : wa, P));
 		}
 	}
+	template <bool lazy = false>
 	static Vec leaf_product(const Window &w, const Word *b) {
 		Vec even = _mm256_setzero_si256(), odd = even;
 #pragma GCC unroll 8
@@ -126,7 +131,8 @@ class Blocked {
 			even = _mm256_add_epi64(even, _mm256_mul_epu32(lo, bi));
 			odd = _mm256_add_epi64(odd, _mm256_mul_epu32(hi, bi));
 		}
-		return montgomery(even, odd);
+		const Vec result = montgomery(even, odd);
+		return lazy ? result : low(result);
 	}
 	template <bool multiplying, bool transformed = false>
 	void bottom(Word *a, const Word *b, std::size_t count, std::size_t first) const {
@@ -146,23 +152,27 @@ class Blocked {
 			for (int t = 0; t < 4; ++t) store(a + 8 * t, canonical(f[t]));
 		}
 	}
-	template <bool multiplying, bool transformed = false>
+	template <bool multiplying, bool transformed = false, class Ops = Blocked>
 	void visit(Word *a, const Word *b, std::size_t nv, std::size_t k) const {
+		using Lane = typename Ops::Vec;
+		constexpr auto width = sizeof(Lane) / sizeof(Vec);
 		if (nv > 256) {
 			const std::size_t h = nv / 4;
-			if constexpr (!transformed) stage<false>(reinterpret_cast<Vec*>(a), h, roots_, k);
-			for (std::size_t t = 0; t < 4; ++t) visit<multiplying, transformed>(a + 8 * t * h, multiplying ? b + 8 * t * h : b, h, 4 * k + t);
-			if constexpr (multiplying) stage<true>(reinterpret_cast<Vec*>(a), h, inverse_, k);
+			if constexpr (!transformed) stage<false, Ops>(reinterpret_cast<Lane *>(a), h / width, roots_, k);
+			for (std::size_t t = 0; t < 4; ++t)
+				visit<multiplying, transformed, Ops>(a + 8 * t * h, multiplying ? b + 8 * t * h : b, h, 4 * k + t);
+			if constexpr (multiplying) stage<true, Ops>(reinterpret_cast<Lane *>(a), h / width, inverse_, k);
 			return;
 		}
-		if constexpr (!transformed) for (std::size_t h = nv / 4; h >= 4; h /= 4)
-			for (std::size_t j = 0, g = k * (nv / (4 * h)); j < nv; j += 4 * h, ++g)
-				stage<false>(reinterpret_cast<Vec*>(a + 8 * j), h, roots_, g);
+		if constexpr (!transformed)
+			for (std::size_t h = nv / 4; h >= 4; h /= 4)
+				for (std::size_t j = 0, g = k * (nv / (4 * h)); j < nv; j += 4 * h, ++g)
+					stage<false, Ops>(reinterpret_cast<Lane *>(a + 8 * j), h / width, roots_, g);
 		bottom<multiplying, transformed>(a, b, nv / 4, k * (nv / 4));
 		if constexpr (multiplying)
 			for (std::size_t h = 4; h < nv; h *= 4)
 				for (std::size_t j = 0, g = k * (nv / (4 * h)); j < nv; j += 4 * h, ++g)
-					stage<true>(reinterpret_cast<Vec*>(a + 8 * j), h, inverse_, g);
+					stage<true, Ops>(reinterpret_cast<Lane *>(a + 8 * j), h / width, inverse_, g);
 	}
 	template <bool multiplying, bool transformed = false>
 	void run(Word *a, const Word *b, Word factor) const {
@@ -201,7 +211,13 @@ class Blocked {
 	std::size_t n_;
 	fps_detail::FpsWords table_;
 	Word *roots_, *inverse_;
+	struct Lazy;
+	struct Wide;
 public:
+	void multiply_halves(Word *out, Word *work, const Word *a, const Word *b) const;
+	void multiply_lazy(const Word *left, const Word *right, Word *out, Word *work, Word factor, bool full) const {
+		Lazy{roots_, inverse_}.run(left, right, out, work, n_, factor, full);
+	}
 	static constexpr std::size_t table_words(std::size_t n) { return n / 4 + 64; }
 	explicit Blocked(std::size_t n, Word *workspace = nullptr) : n_(n), table_(workspace ? fps_detail::FpsWords{} : fps_detail::allocate_fps_words(table_words(n))), roots_(workspace ? workspace : table_.get()), inverse_(roots_ + n / 8 + 32) {
 		assert(std::has_single_bit(n) && n >= 64 && (P - 1) % (n / 8) == 0);

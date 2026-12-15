@@ -1,7 +1,7 @@
 #ifndef BERLEKAMP_MASSEY_HPP
 #define BERLEKAMP_MASSEY_HPP
 
-#include "../convolution/convolution_mod.hpp"
+#include "../components/convolution_mod_backend.hpp"
 #include "../components/field_arithmetic.hpp"
 #include <algorithm>
 #include <array>

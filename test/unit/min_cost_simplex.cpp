@@ -55,6 +55,27 @@ void check_circulation() {
 	assert(Solver(2, 2, 10000).circulation(edges, {1, -1}, result));
 	assert(result.cost == -8 && result.flow == std::vector<int>({2, 1}));
 	assert(result.potential[0] - result.potential[1] == 2);
+
+	const std::vector<Edge> reentry{
+		{4, 1, 0, 3, 0}, {4, 2, 0, 2, 0}, {4, 2, 0, 3, 3}, {3, 5, 0, 2, 0},
+		{1, 5, 0, 2, 1}, {2, 3, 0, 2, 1}, {4, 2, 0, 2, 4}, {0, 5, 0, 3, 3},
+	};
+	Result rerouted{};
+	assert(Solver(6, 8, 10000).circulation(reentry, {1, 1, -2, -2, 4, -2}, rerouted));
+	assert(rerouted.cost == 12 && rerouted.flow == std::vector<int>({0, 2, 2, 0, 1, 2, 0, 1}));
+
+	const std::vector<Edge> mixed{
+		{0, 1, 0, 1024, 7}, {0, 2, 0, 1, 2}, {2, 1, 0, 1, 3},
+		{1, 0, 0, 1024, 4}, {1, 2, 0, 1024, 1},
+	};
+	for (int demand : {1024, 1025, 1026}) {
+		Result split{};
+		bool feasible = Solver(3, 5, 10000).circulation(mixed, {demand, -demand, 0}, split);
+		assert(feasible == (demand <= 1025));
+		if (!feasible) continue;
+		assert(split.cost == 7 * (demand - 1) + 5);
+		assert(split.flow == std::vector<int>({demand - 1, 1, 1, 0, 0}));
+	}
 }
 
 void check_prices() {

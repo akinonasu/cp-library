@@ -40,6 +40,14 @@ int main() {
 		assert(prime_count(n) == expected);
 		n *= 10;
 	}
+	for (int x = (1 << 20) - 1; x <= (1 << 20) + 1; ++x)
+		assert(prime_count(x) == prefix[x]);
+	for (std::uint64_t p : {103, 149, 257, 563, 997}) {
+		for (auto x : {p * p * p, p * p * p * p}) {
+			const auto expected = prime_count_detail::compute<false>(x);
+			for (auto v : {x - 1, x, x + 1}) assert(prime_count(v) == expected);
+		}
+	}
 	for (const std::uint64_t base : {1000000007ULL, 9999999967ULL, 99999999977ULL, 1000000000039ULL}) {
 		std::uint64_t count = 0;
 		for (auto x = base; x < base + 256; ++x) count += is_prime(x);

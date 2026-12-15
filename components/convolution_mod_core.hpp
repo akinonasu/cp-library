@@ -220,6 +220,8 @@ std::vector<std::uint32_t> convolution_mod(const std::vector<T> &a, const std::v
 
 	const auto &small = a.size() <= b.size() ? a : b;
 	const auto &large = a.size() <= b.size() ? b : a;
+	if constexpr (Backend::accelerated)
+		if (mod == 1000000007 && &a != &b && Backend::Dense::fits(a.size(), b.size())) return Backend::Dense::run(large, small);
 	auto x = normalize(small, mod), y = &a == &b ? std::vector<Word>{} : normalize(large, mod);
 	const auto &other = &a == &b ? x : y;
 	if (x.size() <= ntt_mod_detail::naive_limit) return naive(x, other, mod);
