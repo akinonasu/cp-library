@@ -45,6 +45,16 @@ int main() {
 			require(z_algorithm(s) == oracle(std::vector<char>(s.begin(), s.end())));
 		}
 	}
+	for (int n : {38, 39, 40, 41, 63, 64, 65, 96, 129, 255}) {
+		for (int period = 2; period <= 40; ++period) {
+			std::vector<unsigned char> a(n, 255);
+			for (int i = period - 1; i < n; i += period) a[i] = 0;
+			require(z_algorithm(a) == oracle(a));
+			a[n / 2] = 255;
+			a.back() = 128;
+			require(z_algorithm(a) == oracle(a));
+		}
+	}
 	for (int period : {1, 2, 3, 17, 63, 64, 65}) {
 		std::string s(131072, 'a');
 		for (int i = 0; i < int(s.size()); ++i) s[i] = char(i % period);
