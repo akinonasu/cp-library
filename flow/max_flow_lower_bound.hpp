@@ -26,15 +26,24 @@ template<class Cap = std::int64_t> class MaxFlowLowerBound {
 	struct State { MaxFlow<Unsigned> graph; Cap value; };
 	void vertex([[maybe_unused]] int v) const { assert(0 <= v && v < size()); }
 	void index([[maybe_unused]] int i) const { assert(0 <= i && i < edge_count()); }
+	static void append_residual(MaxFlow<Unsigned>& graph, int from, int to, Unsigned forward, Unsigned backward) {
+		graph.graph_.arcs.push_back({to, forward});
+		graph.graph_.arcs.push_back({from, backward});
+	}
+	bool zero_feasible(Cap lower, Cap upper) const {
+		if (lower > 0 || upper < 0 || std::any_of(supply_.begin(), supply_.end(), [](Cap b) { return b != 0; })) return false;
+		return !nonzero_lower_ || std::all_of(edges_.begin(), edges_.end(), [](const auto& e) {
+			return e.lower <= 0 && e.upper >= 0;
+		});
+	}
 	template<bool Continuing = false>
 	std::optional<State> feasible(int s, int t, Cap lower, Cap upper) const {
 		int n = size(), m = edge_count();
 		std::vector<Wide> balance;
-		if (!Continuing && !lower && !nonzero_lower_ &&
-			std::all_of(supply_.begin(), supply_.end(), [](Cap b) { return !b; })) {
+		if (!Continuing && zero_feasible(lower, upper)) {
 			MaxFlow<Unsigned> graph(n);
 			graph.reserve(m);
-			for (const auto& e : edges_) graph.add_edge(e.from, e.to, Unsigned(e.upper));
+			for (const auto& e : edges_) append_residual(graph, e.from, e.to, Unsigned(e.upper), Unsigned(-Wide(e.lower)));
 			return State{std::move(graph), Cap(0)};
 		}
 		if constexpr (Continuing) balance.resize(n);
@@ -47,18 +56,13 @@ template<class Cap = std::int64_t> class MaxFlowLowerBound {
 		MaxFlow<Unsigned> graph(n + 2);
 		graph.reserve(std::size_t(m) + n + 2);
 		if constexpr (Continuing) {
-			for (int i = 0; i < saved_edges_; ++i) {
-				auto e = residual_.get_edge(i);
-				graph.add_edge(e.from, e.to, e.cap);
-				graph.change_edge(i, e.cap, e.flow);
-			}
+			const auto first = residual_.graph_.arcs.begin();
+			graph.graph_.arcs.insert(graph.graph_.arcs.end(), first, first + 2 * saved_edges_);
 			for (int i = saved_edges_; i < m; ++i) {
 				const auto& e = edges_[i];
-				Unsigned cap = Bounds::capacity(e.lower, e.upper);
-				graph.add_edge(e.from, e.to, cap);
 				Cap base = std::clamp(Cap(0), e.lower, e.upper);
 				balance[e.from] -= Wide(base), balance[e.to] += Wide(base);
-				if (base != e.lower) graph.change_edge(i, cap, Bounds::amount(Wide(base) - Wide(e.lower)));
+				append_residual(graph, e.from, e.to, Unsigned(Wide(e.upper) - base), Unsigned(Wide(base) - e.lower));
 			}
 		} else if (nonzero_lower_) {
 			for (const auto& e : edges_)
@@ -67,22 +71,30 @@ template<class Cap = std::int64_t> class MaxFlowLowerBound {
 		if (s >= 0) balance[t] -= Wide(lower), balance[s] += Wide(lower);
 		auto insert = [&](int from, int to, Cap low, Cap high) {
 			Unsigned cap = Bounds::capacity(low, high);
-			int i = graph.add_edge(from, to, cap);
-			if (balance[from] <= 0 || balance[to] >= 0) return;
-			Unsigned amount = Unsigned(std::min({Wide(cap), balance[from], -balance[to]}));
-			graph.change_edge(i, cap, amount);
-			balance[from] -= Wide(amount), balance[to] += Wide(amount);
+			Unsigned amount = 0;
+			if (balance[from] > 0 && balance[to] < 0) {
+				amount = Unsigned(std::min({Wide(cap), balance[from], -balance[to]}));
+				balance[from] -= Wide(amount), balance[to] += Wide(amount);
+			}
+			append_residual(graph, from, to, Unsigned(cap - amount), amount);
 		};
 		if constexpr (!Continuing)
 			for (const auto& e : edges_) insert(e.from, e.to, e.lower, e.upper);
 		if (s >= 0) insert(t, s, lower, upper);
+		const int auxiliary_begin = graph.edge_count();
 		Wide need = 0;
 		for (int v = 0; v < n; ++v) {
 			if (balance[v] > 0) graph.add_edge(n, v, Bounds::amount(balance[v])), need += balance[v];
 			else if (balance[v] < 0) graph.add_edge(v, n + 1, Bounds::amount(-balance[v]));
 		}
 		Unsigned required = Bounds::amount(need);
-		if (required && graph.flow(n, n + 1) != required) return std::nullopt;
+		if (required) {
+			if (n <= 256 && graph.edge_count() == auxiliary_begin + 2 && required > 4) {
+				graph.graph_.build();
+				if (flow_detail::push_relabel_run<Unsigned, std::uint64_t, true>(graph.graph_, n, n + 1) != required)
+					return std::nullopt;
+			} else if (graph.flow(n, n + 1) != required) return std::nullopt;
+		}
 		Cap value = s >= 0 ? Bounds::value(Wide(lower) + Wide(graph.get_edge(m).flow)) : Cap(0);
 		for (int i = m; i < graph.edge_count(); ++i) graph.change_edge(i, 0, 0);
 		return State{std::move(graph), value};

@@ -6,9 +6,13 @@
 #include <cstddef>
 #include <limits>
 #include <memory>
+#include <type_traits>
 #include <vector>
 
 namespace flow_detail {
+template<class Total>
+using CostSum = std::conditional_t<std::is_integral_v<Total> || std::is_same_v<Total, __int128_t>, __uint128_t, Total>;
+
 template<class Cap> struct Graph {
 	struct Arc { int to; Cap cap; };
 	int n;
@@ -43,7 +47,7 @@ template<class Cap> struct Graph {
 };
 
 template<bool Single = false, class Cap, class Allow>
-[[gnu::noinline]] Cap dinic(Graph<Cap>& g, int s, int t, Cap limit, Allow allow, bool* resume = nullptr) {
+[[gnu::noinline]] Cap dinic(Graph<Cap>& g, int s, int t, Cap limit, Allow allow, bool* resume = nullptr, int depth_limit = 24) {
 	std::vector<int> level(g.n);
 	auto iter = std::make_unique_for_overwrite<int[]>(g.n);
 	auto queue = std::make_unique_for_overwrite<int[]>(g.n);
@@ -83,7 +87,7 @@ template<bool Single = false, class Cap, class Allow>
 			return false;
 		};
 		while (forward_work && reverse_work) {
-			if (!Single && resume && (left - right >= 24 || phases >= 10)) {
+			if (!Single && resume && (left - right >= depth_limit || phases >= 10)) {
 				*resume = true;
 				return total;
 			}

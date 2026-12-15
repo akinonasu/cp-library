@@ -209,6 +209,19 @@ template<class Cap> void one_sided_check() {
 	auto full_width = span.solve();
 	assert(full_width && full_width->flow[0] == largest);
 	validate(span, *full_width);
+	Graph relay(3);
+	relay.set_supply(0, largest), relay.set_supply(2, Cap(-largest));
+	relay.add_edge(0, 2, smallest, smallest);
+	for (int i = 0; i < 2; ++i) {
+		relay.add_edge(0, 1, largest);
+		relay.add_edge(1, 2, largest);
+	}
+	relay.add_edge(0, 1, 1);
+	assert(!relay.solve());
+	relay.add_edge(1, 2, 1);
+	auto routed = relay.solve();
+	assert(routed && routed->flow[0] == smallest);
+	validate(relay, *routed);
 	span.reset_supply();
 	span.change_edge(0, Cap(0), largest);
 	auto finite = span.max_flow(0, 1);

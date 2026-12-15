@@ -87,7 +87,47 @@ template<class Cap> void check_long_paths() {
 	assert(graph.flow(0, 67) == 20);
 }
 
+template<class Cap> void check_terminals() {
+	const Cap maximum = std::numeric_limits<Cap>::max();
+	MaxFlow<Cap> graph(100);
+	for (int i = 1; i < 97; ++i) graph.add_edge(i, i + 1, maximum);
+	for (int i = 1; i < 97; ++i) graph.add_edge(i, 98, 1);
+	graph.add_edge(0, 1, maximum);
+	graph.add_edge(0, 1, maximum);
+	graph.add_edge(98, 99, 4);
+	assert(graph.flow(0, 99) == 4);
+	assert(graph.flow(99, 0, 2) == 2);
+	assert(graph.flow(0, 99) == 2);
+	graph.add_edge(98, 99, maximum);
+	assert(graph.flow(0, 99, 29) == 29);
+	assert(graph.flow(0, 99) == 63);
+	assert(!graph.min_cut(0)[99]);
+	graph.reset_flow();
+	assert(graph.flow(0, 98, 33) == 33);
+	assert(graph.flow(0, 98) == 63);
+	assert(graph.flow(98, 0) == 96);
+}
+
+void check_layered() {
+	MaxFlow<> graph(66);
+	for (int i = 0; i < 65; ++i)
+		for (int j = 0; j < 10; ++j) graph.add_edge(i, i + 1, j + 1);
+	assert(graph.flow(0, 65) == 55);
+	for (int i = 0; i < graph.edge_count(); ++i) {
+		auto e = graph.get_edge(i);
+		assert(e.from == i / 10 && e.to == e.from + 1);
+		assert(e.flow == i % 10 + 1);
+	}
+	assert(graph.flow(65, 0) == 55);
+	graph.add_edge(0, 65, 3);
+	assert(graph.flow(0, 65) == 58);
+}
+
 int main() {
+	check_layered();
+	check_terminals<unsigned char>();
+	check_terminals<std::int64_t>();
+	check_terminals<std::uint64_t>();
 	check<int>();
 	check<std::int64_t>();
 	check<std::uint64_t>();

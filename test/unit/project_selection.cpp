@@ -357,7 +357,28 @@ void check_cut_capacity() {
 	}
 }
 
+void check_dominant_costs() {
+	for (Wide unit : {Wide(1), Wide(1) << 58}) {
+		ProjectSelection<> p(4, {false, true, false, true});
+		p.add_cost_if(0, true, -7 * unit);
+		p.add_cost_if(1, false, 7 * unit);
+		p.add_cost_if(2, true, -unit);
+		p.add_cost_if(3, false, 2 * unit);
+		for (int i = 0; i < 7; ++i) p.add_equal_cost(0, 1, true, unit);
+		p.add_equal_cost(2, 3, true, 4 * unit);
+		p.add_cost_if(2, 3, true, true, unit);
+		auto answer = p.solve();
+		assert(answer && answer->cost == 0);
+		assert(answer->selected[0] || answer->selected[1]);
+		assert(!answer->selected[2] && answer->selected[3]);
+		p.force(0, false);
+		p.force(1, false);
+		assert(p.solve()->cost == 14 * unit);
+	}
+}
+
 int main() {
+	check_dominant_costs();
 	check_cut_capacity();
 	random_cases<int>();
 	random_cases<std::int64_t>();

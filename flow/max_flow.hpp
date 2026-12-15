@@ -9,6 +9,8 @@
 
 template<class Cap = std::int64_t> class MaxFlow {
 	static_assert(std::is_integral_v<Cap> && !std::is_same_v<Cap, bool> && sizeof(Cap) <= 8);
+	template<class> friend class MaxFlowLowerBound;
+	template<class> friend class ProjectSelection;
 	flow_detail::Graph<Cap> graph_;
 	void vertex([[maybe_unused]] int v) const { assert(0 <= v && v < graph_.n); }
 	int index(int i) const { assert(0 <= i && std::size_t(i) < graph_.arcs.size() / 2); return 2 * i; }
@@ -79,22 +81,40 @@ template<class Cap = std::int64_t> class MaxFlow {
 		assert(s != t && limit >= 0);
 		if (!limit || graph_.arcs.empty()) return Cap(0);
 		graph_.build();
-		auto all = [](int) { return true; };
-		bool resume = false;
-		const bool dense = graph_.start[s + 1] - graph_.start[s] >= graph_.n / 3;
-		Cap sent = flow_detail::dinic(graph_, s, t, limit, all, dense ? nullptr : &resume);
-		if (!resume) return sent;
-		Cap remaining = limit - sent;
-		if (remaining <= 4) return sent + augment(s, t, remaining);
-		auto fits = [&](int v, int direction) {
+		auto degree = [&](int v) { return graph_.start[v + 1] - graph_.start[v]; };
+		auto bound = [&](int v, int direction, __uint128_t need) {
 			__uint128_t sum = 0;
 			for (int j = graph_.start[v]; j < graph_.start[v + 1]; ++j) {
 				sum += graph_.arcs[graph_.order[j] ^ direction].cap;
-				if (sum > static_cast<__uint128_t>(remaining)) return false;
+				if (sum > need) break;
 			}
-			return true;
+			return sum;
 		};
-		if (fits(s, 0) || fits(t, 1)) return sent + flow_detail::push_relabel(graph_, s, t);
+		auto all = [](int) { return true; };
+		bool resume = false;
+		const bool dense = degree(s) >= graph_.n / 3;
+		const bool sparse = degree(s) <= 8 && degree(t) <= 8;
+		if (sparse) {
+			const auto upper = std::min(bound(s, 0, limit), bound(t, 1, limit));
+			if (upper < static_cast<__uint128_t>(limit)) limit = Cap(upper);
+			if (limit <= 4) return limit ? augment(s, t, limit) : Cap(0);
+		}
+		const int depth_limit = sparse ? std::numeric_limits<int>::max() : degree(t) >= graph_.n / 3 ? 4 : 24;
+		Cap sent = flow_detail::dinic(graph_, s, t, limit, all, dense ? nullptr : &resume, depth_limit);
+		if (!resume) return sent;
+		const Cap remaining = limit - sent;
+		if (remaining <= 4) return sent + augment(s, t, remaining);
+		const __uint128_t need = remaining;
+		if (bound(s, 0, need) <= need || bound(t, 1, need) <= need) {
+			if (!sent) {
+				for (int v = 0; v < graph_.n; ++v) {
+					auto first = graph_.order.begin() + graph_.start[v], last = graph_.order.begin() + graph_.start[v + 1];
+					if (first != last && (*first & 1) && !(last[-1] & 1))
+						std::partition(first, last, [](int i) { return !(i & 1); });
+				}
+			}
+			return sent + flow_detail::push_relabel(graph_, s, t);
+		}
 		return sent + flow_detail::dinic(graph_, s, t, remaining, all);
 	}
 	std::vector<bool> min_cut(int s) {

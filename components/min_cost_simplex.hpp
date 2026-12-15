@@ -267,7 +267,7 @@ template<class Cap, class Price = __int128_t> class NetworkSimplex {
 			if (potential[v] < std::numeric_limits<OutputCost>::min() || potential[v] > std::numeric_limits<OutputCost>::max()) return Status::stopped;
 		result.potential.assign(potential.begin(), potential.begin() + n);
 		result.flow.reserve(input.size() + (lower < upper));
-		using Sum = std::conditional_t<std::is_integral_v<Total> || std::is_same_v<Total, __int128_t>, __uint128_t, Total>;
+		using Sum = CostSum<Total>;
 		Sum sum = 0;
 		for (std::size_t i = 0; i < input.size(); ++i) {
 			auto value = __int128_t(input[i].lower) + edges[2 * i + 1].cap;
@@ -305,13 +305,13 @@ public:
 	template<class Cost, class Total>
 	std::optional<std::pair<Cap, Total>> run(Graph<Cap>& graph, const std::vector<Cost>& costs) {
 		if (!solve()) return std::nullopt;
-		Total total = 0;
+		CostSum<Total> total = 0;
 		for (std::size_t i = 0; i < graph.arcs.size(); i += 2) {
-			total += Total((__int128_t(edges[i ^ 1].cap) - __int128_t(graph.arcs[i ^ 1].cap)) * __int128_t(costs[i]));
+			total += CostSum<Total>((__int128_t(edges[i ^ 1].cap) - __int128_t(graph.arcs[i ^ 1].cap)) * __int128_t(costs[i]));
 			graph.arcs[i].cap = edges[i].cap;
 			graph.arcs[i ^ 1].cap = edges[i ^ 1].cap;
 		}
-		return std::pair<Cap, Total>{edges[graph.arcs.size() + 1].cap, total};
+		return std::pair<Cap, Total>{edges[graph.arcs.size() + 1].cap, Total(total)};
 	}
 };
 

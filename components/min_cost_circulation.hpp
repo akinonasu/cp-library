@@ -113,16 +113,16 @@ std::pair<Cap, Total> scaling_flow(Graph<Cap>& graph, const std::vector<Cost>& c
 			excess[source] -= amount, excess[target] += amount;
 		}
 	}
-	Total total = 0;
+	CostSum<Total> total = 0;
 	for (std::size_t i = 0; i < graph.arcs.size(); ++i) {
 		if (!(i & 1)) {
 			if constexpr (fractional)
 				total += Total(__int128_t(work.arcs[i ^ 1].cap) - __int128_t(graph.arcs[i ^ 1].cap)) * Total(costs[i]);
-			else total += Total((Wide(graph.arcs[i].cap) - Wide(work.arcs[i].cap)) * Wide(costs[i]));
+			else total += CostSum<Total>((Wide(graph.arcs[i].cap) - Wide(work.arcs[i].cap)) * Wide(costs[i]));
 		}
 		graph.arcs[i].cap = work.arcs[i].cap;
 	}
-	return {work.arcs.back().cap, total};
+	return {work.arcs.back().cap, Total(total)};
 }
 }
 

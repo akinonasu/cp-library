@@ -121,7 +121,30 @@ void check_budget_bound() {
 	}
 }
 
+void check_cost_cancellation() {
+	MinCostFlow<int, int, int> solver(4);
+	flow_detail::Graph<int> graph(4);
+	std::vector<int> costs;
+	auto add = [&](int u, int v, int cap, int cost) {
+		solver.add_edge(u, v, cap, cost);
+		graph.add_edge(u, v, cap);
+		costs.push_back(cost);
+		costs.push_back(-cost);
+	};
+	add(0, 3, 1, -1);
+	for (int v : {1, 2}) add(0, v, 1, 1200000000);
+	for (int v : {1, 2}) add(v, 3, 1, -1200000000);
+	for (int i = 0; i < 60; ++i) add(0, 0, 2, 0);
+	const std::pair<int, int> expected{3, -1};
+	assert(solver.flow(0, 3, 17) == expected);
+	graph.build();
+	assert((flow_detail::simplex_flow<int, int, int>(graph, costs, 0, 3, 17) == expected));
+	graph.reset_flow();
+	assert((flow_detail::scaling_flow<int, int, int>(graph, costs, 0, 3, 17) == expected));
+}
+
 int main() {
+	check_cost_cancellation();
 	check_circulation();
 	check_budget_bound();
 	check_prices();
