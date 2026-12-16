@@ -46,7 +46,7 @@ private:
 		descend_tree<LaneLayout>(*lanes_, lane_store_, lo, hi, s, u, stack,
 			[&](size_t xlo, size_t xhi, size_t degree, Word* p, size_t words, Word scale) {
 				if (xhi - xlo != 1 && degree > LaneLayout::kBase) return false;
-				coefficients(p, words, scale);
+				t_.inverse({p, words}, {p, words}, scale, Half::kUpper);
 				base.run(xlo, xhi, p + words - 8 * degree);
 				return true;
 			});
@@ -73,23 +73,22 @@ inline void evaluate_direct(ConstSpan f, ConstSpan points, Span values) {
 }
 inline size_t evaluate_tree_words(size_t n, size_t m) {
 	const size_t m8 = (m + 7) / 8 * 8;
-	const Division sizes(n, m8);
-	return PointTree::words(m) + Transform::words(sizes.log()) + Arena::footprint(sizes.big) +
+	const Division sizes(n);
+	return PointTree::words(m, sizes.log()) + Arena::footprint(std::max(m8, n)) +
 		Arena::footprint(std::max(sizes.scratch_words(), PointTree::descend_words(m))) + Arena::footprint(m8);
 }
 inline void evaluate_tree(Arena& arena, ConstSpan f, ConstSpan points,
 						Span values) {
 	const size_t m = points.size();
-	EvaluationTree tree(arena, points);
+	const Division sizes(f.size());
+	EvaluationTree tree(arena, points, sizes.log());
 	const size_t m8 = tree.size();
-	const Division sizes(f.size(), m8);
-	const Transform t(arena, sizes.log());
-	const Span d = arena.take(sizes.big);
+	const Span d = arena.take(std::max(m8, f.size()));
 	const Span scratch = arena.take(std::max(sizes.scratch_words(), PointTree::descend_words(m)));
-	divide(t, sizes, f, tree.product(), tree.product_transform(), d, scratch);
+	divide(tree.transform(), sizes, f, tree.product(), tree.product_transform(), d.last(f.size()), scratch);
 	const bool direct = m8 == m && reinterpret_cast<std::uintptr_t>(values.data()) % 32 == 0;
 	const Span all = direct ? values : arena.take(m8);
-	tree.descend(d.subspan(sizes.big - m8, m8), all, kR, scratch);
+	tree.descend(d.last(m8), all, kR, scratch);
 	if (!direct) std::copy_n(all.begin(), m, values.begin());
 }
 }
