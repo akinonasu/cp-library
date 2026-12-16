@@ -329,6 +329,7 @@ vpblendd $0xaa, %[o], %[e], %[e]
 		const auto v = diff(y, x);
 		return permute(v);
 	}
+	template <size_t Keep = 8>
 	void split(const U *src, V *__restrict__ a, size_t h) const {
 		const auto x = get(root, 1), y = get(root, 2), z = get(root, 3);
 		for (size_t j = 0; j < h; ++j) {
@@ -342,10 +343,11 @@ vpblendd $0xaa, %[o], %[e], %[e]
 			a[j + 3 * h] = sub(t, q);
 			V f[4] = {u, v, c, d};
 			forward<true>(f, x, y, z);
-			for (int i = 0; i < 4; ++i) a[j + (i + 4) * h] = f[i];
+			for (size_t i = 0; i < Keep - 4; ++i) a[j + (i + 4) * h] = f[i];
 		}
 	}
 	V permute(V a) const { return _mm256_permutevar8x32_epi32(a, _mm256_setr_epi32(0, 2, 4, 6, 1, 3, 5, 7)); }
+	template <size_t Keep = 8>
 	void split_full(const U *src, V *__restrict__ a, size_t h) const {
 		const auto one = get(root, 0), x = get(root, 1), y = get(root, 2), z = get(root, 3);
 		for (size_t j = 0; j < h; ++j) {
@@ -359,7 +361,49 @@ vpblendd $0xaa, %[o], %[e], %[e]
 			forward<true>(hi, x, y, z);
 			for (int i = 0; i < 4; ++i) {
 				a[j + i * h] = lo[i];
-				a[j + (i + 4) * h] = hi[i];
+				if (i + 4 < int(Keep)) a[j + (i + 4) * h] = hi[i];
+			}
+		}
+	}
+	template <size_t Keep>
+	void merge_cut(V *__restrict__ a, size_t h) const {
+		static_assert(Keep >= 5 && Keep <= 7);
+		const auto s = mod.times(mod.scale, mod.p - (mod.p - 1) / (8 * h));
+		auto ir = [&](size_t k) { return W(int(inv[k]) < 0 ? inv[k] + mod.p : inv[k]); };
+		const Factor scale(mod, s), zi(mod, mod.times(ir(1), s)), yi(mod, mod.times(ir(2), s)), wi(mod, mod.times(ir(3), s)),
+			ix(mod, ir(1));
+		const Factor ex(mod, root[1]), ey(mod, root[2]), ez(mod, root[3]);
+		const Factor ny(mod, mod.p - root[2]), nz(mod, mod.p - root[3]), s4(mod, mod.times(4, s));
+		for (size_t j = 0; j < h; ++j) {
+			V d[8];
+			for (size_t i = 0; i < Keep / 2; ++i) {
+				d[2 * i] = add(p(), add(a[j + 2 * i * h], a[j + (2 * i + 1) * h]));
+				d[2 * i + 1] = diff(a[j + 2 * i * h], a[j + (2 * i + 1) * h]);
+			}
+			const V u = times(d[0], scale), v = times(d[2], scale);
+			const V x = times(d[1], scale), y = times(d[3], zi);
+			const V lo[] = {add(u, v), add(x, y), diff(u, v), diff(x, y)};
+			V hi[] = {lo[0], lo[1], lo[2], lo[3]};
+			if constexpr (Keep == 5) {
+				const V v4 = times(add(a[j + 4 * h], p()), s4);
+				hi[0] = limit(add(add(v4, times(lo[1], ny)), add(times(lo[2], ix), times(lo[3], nz))), p4());
+			} else if constexpr (Keep == 6) {
+				hi[0] = add(times(add(d[4], d[4]), scale), times(lo[2], ix));
+				hi[1] = add(times(add(d[5], d[5]), yi), times(lo[3], ix));
+			} else {
+				if constexpr (Keep == 7) {
+					d[7] = limit(add(add(times(d[1], ey), times(d[3], ez)), times(d[5], ex)), p4());
+					d[6] = limit(sub(add(add(a[j + 6 * h], a[j + 6 * h]), p4()), limit(d[7], p2())), p4());
+				}
+				const V g = times(d[5], yi), t = times(d[7], wi);
+				hi[0] = times(add(d[4], d[6]), scale);
+				hi[1] = add(g, t);
+				hi[2] = times(sub(add(d[4], p4()), d[6]), zi);
+			}
+#pragma GCC unroll 4
+			for (size_t i = 0; i < 4; ++i) {
+				a[j + i * h] = sub(add(lo[i], hi[i]), p4());
+				if (i + 4 < Keep) a[j + (i + 4) * h] = sub(lo[i], hi[i]);
 			}
 		}
 	}
@@ -387,6 +431,7 @@ vpblendd $0xaa, %[o], %[e], %[e]
 			}
 		}
 	}
+	template <size_t Keep = 4>
 	void split_four(const U *in, V *__restrict__ a, size_t h, bool full) const {
 		const auto x = get(root, 1);
 		if (full) {
@@ -395,7 +440,7 @@ vpblendd $0xaa, %[o], %[e], %[e]
 				V f[4];
 				for (int i = 0; i < 4; ++i) f[i] = input(in + 8 * (j + i * h));
 				forward<true>(f, one, one, x);
-				for (int i = 0; i < 4; ++i) a[j + i * h] = f[i];
+				for (size_t i = 0; i < Keep; ++i) a[j + i * h] = f[i];
 			}
 		} else {
 			for (size_t j = 0; j < h; ++j) {
@@ -404,42 +449,63 @@ vpblendd $0xaa, %[o], %[e], %[e]
 				a[j] = add(u, v);
 				a[j + h] = sub(add(u, p4()), v);
 				a[j + 2 * h] = add(t, w);
-				a[j + 3 * h] = sub(t, w);
+				if constexpr (Keep == 4) a[j + 3 * h] = sub(t, w);
 			}
 		}
 	}
+	template <bool three = false>
 	void merge_four(V *__restrict__ a, size_t h) const {
 		const W s = mod.times(mod.scale, mod.p - (mod.p - 1) / (4 * h));
 		const Factor scale(mod, s), rotation(mod, mod.times(mod.p - root[1], s));
+		const Factor x(mod, root[1]);
 		for (size_t j = 0; j < h; ++j) {
-			const V u = add(p(), add(a[j], a[j + h])), v = add(p(), add(a[j + 2 * h], a[j + 3 * h]));
-			const V r = times(diff(a[j], a[j + h]), scale), q = times(diff(a[j + 2 * h], a[j + 3 * h]), rotation);
+			const V u = add(p(), add(a[j], a[j + h])), d = diff(a[j], a[j + h]);
+			const V v = three ? limit(sub(add(add(a[j + 2 * h], a[j + 2 * h]), p4()), times(d, x)), p4())
+							  : add(p(), add(a[j + 2 * h], a[j + 3 * h]));
+			const V r = times(d, scale), q = three ? r : times(diff(a[j + 2 * h], a[j + 3 * h]), rotation);
 			a[j] = times(add(u, v), scale);
 			a[j + h] = add(r, q);
 			a[j + 2 * h] = times(sub(add(u, p4()), v), scale);
-			a[j + 3 * h] = sub(r, q);
+			if constexpr (!three) a[j + 3 * h] = sub(r, q);
 		}
 	}
-	template <Mode mode = Mode::Both>
-	void run(const U *left, const U *right, W *out, V *b, size_t n, bool full, bool second) const {
+	static size_t extent(size_t n, size_t count) {
+		const size_t parts = std::countr_zero(n) % 2 ? 4 : 8;
+		const size_t h = n / parts;
+		if (count >= n) return n;
+		const size_t keep = (count + h - 1) / h;
+		return keep > parts / 2 ? keep * h : n / 2 + h;
+	}
+	template <size_t Keep, Mode mode>
+	void run_parts(const U *left, const U *right, W *out, V *b, size_t n, bool full, bool second) const {
 		auto *a = reinterpret_cast<V *>(out);
-		if (std::countr_zero(n) % 2 == 0) {
-			const size_t h = n / 64;
-			if (full) split_full(left, a, h);
-			else split(left, a, h);
-			if constexpr (mode == Mode::Both) {
-				if (second) split_full(right, b, h);
-				else split(right, b, h);
-			}
-			for (size_t i = 0; i < 8; ++i) visit<mode>(a + i * h, b + i * h, h, i);
-			merge(a, h);
-		} else {
-			const size_t h = n / 32;
-			split_four(left, a, h, full);
-			if constexpr (mode == Mode::Both) split_four(right, b, h, second);
-			for (size_t i = 0; i < 4; ++i) visit<mode>(a + i * h, b + i * h, h, i);
-			merge_four(a, h);
-		}
+		const auto h = n / (Keep > 4 ? 64 : 32);
+		auto top = [&](const U *input, V *work, bool all) {
+			if constexpr (Keep <= 4) split_four<Keep>(input, work, h, all);
+			else if (all) split_full<Keep>(input, work, h);
+			else split<Keep>(input, work, h);
+		};
+		top(left, a, full);
+		if constexpr (mode == Mode::Both) top(right, b, second);
+		for (size_t i = 0; i < Keep; ++i) visit<mode>(a + i * h, b + i * h, h, i);
+		if constexpr (Keep <= 4) merge_four<Keep == 3>(a, h);
+		else if constexpr (Keep == 8) merge(a, h);
+		else merge_cut<Keep>(a, h);
+	}
+	template <Mode mode>
+	[[gnu::noinline]] void truncated(const U *left, const U *right, W *out, V *b, size_t n, bool full, bool second,
+									 size_t used) const {
+		if (std::countr_zero(n) % 2) return run_parts<3, mode>(left, right, out, b, n, full, second);
+		if (used <= 5 * n / 8) return run_parts<5, mode>(left, right, out, b, n, full, second);
+		if (used <= 3 * n / 4) return run_parts<6, mode>(left, right, out, b, n, full, second);
+		run_parts<7, mode>(left, right, out, b, n, full, second);
+	}
+	template <Mode mode = Mode::Both>
+	void run(const U *left, const U *right, W *out, V *b, size_t n, bool full, bool second, size_t used = 0) const {
+		if constexpr (mode == Mode::Both || mode == Mode::Square)
+			if (used && used < n) return truncated<mode>(left, right, out, b, n, full, second, used);
+		if (std::countr_zero(n) % 2) return run_parts<4, mode>(left, right, out, b, n, full, second);
+		run_parts<8, mode>(left, right, out, b, n, full, second);
 	}
 };
 }

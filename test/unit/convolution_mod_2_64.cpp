@@ -28,7 +28,7 @@ void check(int n, int m) {
 	assert(convolution_mod_2_64(a, a) == naive(a, a));
 }
 
-void periodic(std::size_t n, std::size_t m, bool constant) {
+void periodic(std::size_t n, std::size_t m, bool constant, bool square = false) {
 	using T = std::uint64_t;
 	std::mt19937_64 random(n * 7 + m);
 	std::vector<T> a(n), b(m);
@@ -38,6 +38,7 @@ void periodic(std::size_t n, std::size_t m, bool constant) {
 		const T top = j % 16 < 7 ? 8 : j % 16 < 14 ? 15 : 11 + j % 2;
 		b[j] = (top << 60) | (random() >> 4);
 	}
+	if (square) b = a;
 	const auto c = convolution_mod_2_64(a, b);
 	assert(c.size() == n + m - 1);
 	auto get = [&](std::size_t i) -> T { return i < m ? b[i] : 0; };
@@ -95,6 +96,12 @@ int main() {
 	periodic(97021, 8700, false);
 	periodic(65536, 524288, false);
 	periodic(1u << 19, 1u << 19, false);
+	for (std::size_t length : {6144, 10240, 12288, 14336}) {
+		periodic(length / 2, length / 2, false, true);
+		periodic(length / 2, length / 2 + 1, false);
+		periodic(length / 2 + 1, length / 2 + 1, false);
+		periodic(length * 3 / 4, length / 4 + 1, false);
+	}
 	large_products();
 	std::vector<T> a(4096, ~T(0));
 	auto result = convolution_mod_2_64(a, a);

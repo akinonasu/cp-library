@@ -108,7 +108,7 @@ inline U center(U *a, size_t n) {
 }
 class Product {
 	static constexpr size_t minimum = 8192;
-	size_t n, m, size, len, excess;
+	size_t n, m, size, len, excess, used;
 	fps_detail::FpsWords inputs;
 	U *a, *b;
 	std::vector<unsigned char> correction;
@@ -148,18 +148,18 @@ class Product {
 		return v;
 	}
 	[[gnu::noinline]] Residues transforms(W *tmp) const {
-		const auto stride = len + 16;
+		const auto stride = used + 16;
 		W *work = tmp + 4 * stride, *roots = work + stride;
 		const bool square = n == m && a[0] == b[0] && a[n - 1] == b[n - 1] && !std::memcmp(a, b, n * sizeof(U));
 		Residues y;
 		for (unsigned i = 0; i < 5; ++i) {
 			Kernel k(primes[i], roots, len);
 			W *out = tmp + i * stride;
-			out[len] = 0;
+			out[used] = 0;
 			V *other = i == 4 ? reinterpret_cast<V *>(a) : reinterpret_cast<V *>(work);
-			if (i != 4) work[len] = 0;
-			if (square) k.run<Mode::Square>(a, b, out, other, len, n > len / 2, false);
-			else k.run(a, b, out, other, len, n > len / 2, m > len / 2);
+			if (i != 4) work[used] = 0;
+			if (square) k.run<Mode::Square>(a, b, out, other, len, n > len / 2, false, used);
+			else k.run(a, b, out, other, len, n > len / 2, m > len / 2, used);
 			y[i] = out;
 		}
 		return y;
@@ -201,7 +201,8 @@ public:
 	}
 	Product(size_t first, size_t second)
 		: n(std::max(first, second)), m(std::min(first, second)), size(n + m - 1), len(length(n, m)),
-		  excess(size - std::min(size, len)), inputs(fps_detail::allocate_fps_words(2 * (capacity(n) + capacity(m)))),
+		  excess(size - std::min(size, len)), used(Kernel::extent(len, size)),
+		  inputs(fps_detail::allocate_fps_words(2 * (capacity(n) + capacity(m)))),
 		  a(::new(static_cast<void *>(inputs.get())) U[capacity(n) + capacity(m)]), b(a + capacity(n)) {
 		assert(m && n <= max_input);
 		if (!inputs.get_deleter().region) {
@@ -217,7 +218,7 @@ public:
 		if (left || right) return uniform(emit, left, right);
 		center_inputs();
 		auto tail = prefix();
-		auto storage = fps_detail::allocate_fps_words(5 * (len + 16) + Kernel::table_size(len));
+		auto storage = fps_detail::allocate_fps_words(5 * (used + 16) + Kernel::table_size(len));
 		auto y = transforms(storage.get());
 		for (size_t i = 0; i < size;) {
 			const size_t cnt = std::min((i < len ? std::min(size, len) : size) - i, block);
