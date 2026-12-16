@@ -4,6 +4,7 @@
 
 
 
+#include <array>
 #include <bit>
 #include <cassert>
 #include <cstddef>
@@ -19,7 +20,7 @@ template<> struct Storage<__int128_t, false> { using type = __uint128_t; };
 #endif
 }
 
-template<class T, bool Padded = true> class FenwickTree {
+template<class T, bool Padded = true, bool Wide = false> class FenwickTree {
 	static_assert(!std::is_same_v<T, bool>);
 	using U = typename fenwick_tree_detail::Storage<T>::type;
 	std::vector<U> data_;
@@ -62,6 +63,12 @@ template<class T, bool Padded = true> class FenwickTree {
 		if (n_ & 1) data_[index(unsigned(n_))] += U(a.back());
 	}
 	[[nodiscard]] int size() const { return n_; }
+	void prefetch([[maybe_unused]] int p) const noexcept {
+		assert(0 <= p && p <= n_);
+#if defined(__GNUC__) || defined(__clang__)
+		__builtin_prefetch(data_.data() + index(unsigned(p)), 1);
+#endif
+	}
 	[[nodiscard]] T get(int p) const { return sum(p, p + 1); }
 	void set(int p, T x) {
 		U difference(x);
@@ -89,6 +96,116 @@ template<class T, bool Padded = true> class FenwickTree {
 		return T(result);
 	}
 };
+
+#if defined(__AVX2__)
+template<class T> requires (std::is_integral_v<T> && sizeof(T) == 8)
+class FenwickTree<T, true, true> {
+	using U = std::make_unsigned_t<T>;
+	static constexpr unsigned shift = 3, width = 1u << shift;
+	struct alignas(64) Block {
+		U prefix[width];
+	};
+	static constexpr auto masks = [] {
+		std::array<Block, width> table{};
+		for (unsigned i = 0; i < width; ++i)
+			for (unsigned j = i + 1; j < width; ++j) table[i].prefix[j] = ~U{};
+		return table;
+	}();
+	std::vector<Block> tree;
+	unsigned offset[(std::numeric_limits<unsigned>::digits + shift - 1) / shift] = {};
+	unsigned height = 0;
+	int n_ = 0;
+
+	void init(int n) {
+		n_ = n;
+		unsigned total = 0;
+		for (unsigned count = n; count; count >>= shift) {
+			offset[height++] = total;
+			total += (count >> shift) + 1;
+		}
+		tree.resize(total);
+	}
+	U part(unsigned level, unsigned i) const {
+		return tree[offset[level] + (i >> shift)].prefix[i % width];
+	}
+	template<bool Upper> int bound(T x) const {
+		if (x < T{}) return 0;
+		if constexpr (!Upper) if (!x) return 0;
+		U remaining(x);
+		unsigned p = 0;
+		for (unsigned level = height; level--;) {
+			const auto &block = tree[offset[level] + p];
+			unsigned i = 0;
+			for (unsigned bit = width / 2; bit; bit >>= 1) {
+				U sum = block.prefix[i + bit];
+				if ((p << shift) + i + bit <= (unsigned(n_) >> (level * shift)) &&
+					(Upper ? sum <= remaining : sum < remaining)) i += bit;
+			}
+			remaining -= block.prefix[i];
+			p = (p << shift) + i;
+		}
+		return int(p);
+	}
+
+  public:
+	explicit FenwickTree(int n = 0) {
+		assert(n >= 0);
+		init(n);
+	}
+	explicit FenwickTree(const std::vector<T> &a) {
+		assert(a.size() <= std::size_t(std::numeric_limits<int>::max()));
+		init(static_cast<int>(a.size()));
+		unsigned n = n_;
+		for (unsigned level = 0; level < height; ++level, n >>= shift) {
+			for (unsigned group = 0; group <= n / width; ++group) {
+				auto &block = tree[offset[level] + group];
+				U sum = 0;
+				for (unsigned j = 0; j < width; ++j) {
+					unsigned i = group * width + j;
+					U value = level ? block.prefix[j] : i < n ? U(a[i]) : U{};
+					block.prefix[j] = sum;
+					sum += value;
+				}
+				if (group < n / width) tree[offset[level + 1] + group / width].prefix[group % width] = sum;
+			}
+		}
+	}
+	[[nodiscard]] int size() const { return n_; }
+	void prefetch([[maybe_unused]] int p) const noexcept {
+		assert(0 <= p && p <= n_);
+		if (height) __builtin_prefetch(&tree[unsigned(p) / width], 1);
+	}
+	[[nodiscard]] T get(int p) const { return sum(p, p + 1); }
+	void set(int p, T x) { add(p, T(U(x) - U(get(p)))); }
+	[[nodiscard]] int lower_bound(T x) const { return bound<false>(x); }
+	[[nodiscard]] int upper_bound(T x) const { return bound<true>(x); }
+	void add(int p, T x) {
+		assert(0 <= p && p < n_);
+		unsigned i = p;
+#pragma GCC unroll 11
+		for (unsigned level = 0; level < height; ++level, i >>= shift) {
+			auto &block = tree[offset[level] + i / width];
+			for (unsigned j = 0; j < width; ++j)
+				block.prefix[j] += U(x) & masks[i % width].prefix[j];
+		}
+	}
+	[[nodiscard]] T sum(int r) const {
+		assert(0 <= r && r <= n_);
+		U result{};
+#pragma GCC unroll 11
+		for (unsigned level = 0; level < height; ++level, r >>= shift) result += part(level, r);
+		return T(result);
+	}
+	[[nodiscard]] T sum(int l, int r) const {
+		assert(0 <= l && l <= r && r <= n_);
+		U result{};
+#pragma GCC unroll 11
+		for (unsigned level = 0; level < height; ++level, l >>= shift, r >>= shift)
+			result += part(level, r) - part(level, l);
+		return T(result);
+	}
+};
+#endif
 
 
 #line 1 "tree/subtree_index.hpp"
@@ -213,7 +330,6 @@ public:
 
 
 #include <algorithm>
-#include <array>
 #line 8 "components/fast_io.hpp"
 #include <charconv>
 #line 10 "components/fast_io.hpp"
@@ -854,23 +970,33 @@ int main() {
 
 	std::vector<long long> ordered(n);
 	for (int v = 0; v < n; ++v) ordered[v] = a[tree.order[v]];
-	FenwickTree<long long> seg(ordered);
-	constexpr std::size_t batch = 1 << 16;
+	FenwickTree<long long, true, true> seg(ordered);
+	constexpr std::size_t batch = 1 << 13, ahead = 12;
 	std::uint32_t queries[batch + 2];
+	struct Operation { unsigned type, l, x; };
+	Operation ops[batch / 2];
 	while (q) {
 		const auto count = std::min(batch, 2 * std::size_t(q));
 		read_unsigned(input, {queries, count});
-		for (std::size_t i = 0; i < count; --q) {
-			const bool update = queries[i] == 0;
-			const auto end = i + 2 + update;
+		std::size_t used = 0;
+		for (std::size_t i = 0; i < count;) {
+			unsigned type = queries[i];
+			auto end = i + 2 + !type;
 			if (end > count) read_unsigned(input, {queries + count, end - count});
-			const int v = queries[i + 1];
-			if (update) seg.add(tree.in[v], queries[i + 2]);
-			else {
-				auto [l, r] = tree.subtree(v);
-				output.println(seg.sum(l, r));
-			}
+			unsigned v = queries[i + 1];
+			ops[used++] = {type, unsigned(tree.in[v]), type ? unsigned(tree.out[v]) : queries[i + 2]};
 			i = end;
 		}
+		for (std::size_t i = 0; i < used; ++i) {
+			if (i + ahead < used) {
+				auto [type, l, x] = ops[i + ahead];
+				seg.prefetch(l);
+				seg.prefetch(l ^ ((l ^ x) & (0u - type)));
+			}
+			auto [type, l, x] = ops[i];
+			if (!type) seg.add(l, x);
+			else output.println(seg.sum(l, x));
+		}
+		q -= int(used);
 	}
 }

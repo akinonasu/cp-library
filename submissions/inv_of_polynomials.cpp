@@ -1378,6 +1378,69 @@ inline FpsWords allocate_fps_words(std::size_t count) {
 
 
 
+#line 1 "components/fps_output.hpp"
+
+
+
+#line 8 "components/fps_output.hpp"
+#include <stdexcept>
+#line 11 "components/fps_output.hpp"
+
+#if CP_GCC_LINUX64
+#include <immintrin.h>
+#include <sys/mman.h>
+#pragma GCC push_options
+_Pragma("GCC target(\"avx2\")")
+#pragma GCC optimize("O3")
+
+namespace fps_detail {
+
+inline void prepare_fps_output(std::vector<mint> &out, std::size_t n) {
+	if (n <= out.capacity()) return;
+	out.reserve(n);
+	if (n - out.size() < (1u << 17)) return;
+	const auto first = reinterpret_cast<std::uintptr_t>(out.data() + out.size());
+	const auto end = reinterpret_cast<std::uintptr_t>(out.data() + n);
+	[[maybe_unused]] const auto advise = [first, end](std::uintptr_t alignment, int advice) {
+		const auto lo = (first + alignment - 1) & ~(alignment - 1), hi = end & ~(alignment - 1);
+		if (lo < hi) static_cast<void>(madvise(reinterpret_cast<void *>(lo), hi - lo, advice));
+	};
+#if defined(MADV_HUGEPAGE)
+	advise(2u * 1024 * 1024, MADV_HUGEPAGE);
+#endif
+#if defined(MADV_POPULATE_WRITE)
+	advise(4096, MADV_POPULATE_WRITE);
+#endif
+}
+
+template <bool montgomery>
+inline void append_fps_words(std::vector<mint> &out, const unsigned *in, std::size_t n) {
+	static_assert(sizeof(mint) == sizeof(unsigned) && std::is_trivially_copyable_v<mint>);
+	if (n == 0) return;
+	if (n > out.max_size() - out.size()) throw std::length_error("fps output");
+	prepare_fps_output(out, out.size() + n);
+	std::array<mint, 64> batch;
+	std::size_t i = 0;
+	for (; i + 64 <= n; i += 64) {
+		if constexpr (montgomery) std::memcpy(static_cast<void *>(batch.data()), in + i, sizeof(batch));
+		else {
+#pragma GCC unroll 8
+			for (int j = 0; j < 64; j += 8) {
+				const auto x = mint_detail::Ops::mul8(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(in + i + j)), _mm256_set1_epi32(932051910u));
+				std::memcpy(static_cast<void *>(batch.data() + j), &x, sizeof(x));
+			}
+		}
+		out.insert(out.end(), batch.begin(), batch.end());
+	}
+	for (; i < n; ++i) {
+		if constexpr (montgomery) out.emplace_back(mint::word(in[i]));
+		else out.emplace_back(mint::raw(in[i]));
+	}
+}
+}
+#pragma GCC pop_options
+#endif
+
 #line 7 "components/fps_sparse.hpp"
 #if CP_GCC_X86
 #pragma GCC push_options
@@ -1487,8 +1550,30 @@ struct SparseSeries : SparseBase<SparseSeries> {
 	using U = O::U;
 	static_assert(12ULL * (O::mod - 1) * (O::mod - 1) + 0xffffffffULL * O::mod < ~0ULL);
 	static U canonical(U x) { return x < O::mod ? x : x - O::mod; }
+	static Terms collect(const mint *f, int size, int n, int limit = 12) {
+#if CP_X86
+		if (limit >= 0 && std::min(size, n) >= 256 && O::vectorized()) return collect8(f, std::min(size, n), limit);
+#endif
+		return SparseTerms::collect(f, size, n, limit);
+	}
 #if CP_X86
 	using V = O::I8;
+	__attribute__((target("avx2"))) static Terms collect8(const mint *f, int n, int limit) {
+		Terms terms;
+		const V mod = _mm256_set1_epi32(O::mod);
+		int i = 1;
+		for (; n - i >= 8; i += 8) {
+			V x = O::load8(reinterpret_cast<const U *>(f + i));
+			x = _mm256_min_epu32(x, _mm256_sub_epi32(x, mod));
+			if (_mm256_testz_si256(x, x)) continue;
+			for (int j = i; j < i + 8; ++j) if (f[j] != mint(0)) {
+				terms.emplace_back(j, f[j]);
+				if (int(terms.size()) > limit) return terms;
+			}
+		}
+		for (; i < n && int(terms.size()) <= limit; ++i) if (f[i] != mint(0)) terms.emplace_back(i, f[i]);
+		return terms;
+	}
 	__attribute__((target("avx2"))) static V canonical8(V x) {
 		x = _mm256_min_epu32(x, _mm256_sub_epi32(x, _mm256_set1_epi32(O::twice)));
 		return _mm256_min_epu32(x, _mm256_sub_epi32(x, _mm256_set1_epi32(O::mod)));
@@ -1636,11 +1721,13 @@ struct SparseSeries : SparseBase<SparseSeries> {
 					even = _mm256_add_epi64(even, _mm256_mul_epu32(x[j], c));
 					odd = _mm256_add_epi64(odd, _mm256_mul_epu32(x[j], _mm256_srli_epi64(c, 32)));
 				}
-				if constexpr (groups == 1) total = reduce8(even, odd);
+				if constexpr (groups == 1) total = O::reduce8(even, odd);
 				else total = group ? _mm256_add_epi32(total, reduce8(even, odd)) : reduce8(even, odd);
 			}
 			if constexpr (groups == 2) total = _mm256_min_epu32(total, _mm256_sub_epi32(total, _mm256_set1_epi32(O::mod)));
-			V next = O::mul8(total, O::load8(inv + i + 8));
+			V factor = O::load8(inv + i + 8);
+			if constexpr (groups == 1) factor = _mm256_min_epu32(factor, _mm256_sub_epi32(factor, _mm256_set1_epi32(O::mod)));
+			V next = O::mul8(total, factor);
 			next = _mm256_min_epu32(next, _mm256_sub_epi32(next, _mm256_set1_epi32(O::mod)));
 			O::store8(out + i, triangular(h, p));
 			if constexpr (groups == 2) previous = h;
@@ -1790,10 +1877,64 @@ struct SparseSeries : SparseBase<SparseSeries> {
 #endif
 		for (; i < int(out.size()); ++i) out[i] *= factors[i];
 	}
+	static Series zeros(int n) {
+		Series result;
+#if CP_GCC_LINUX64
+		if (O::vectorized()) prepare_fps_output(result, n);
+#endif
+		result.resize(n);
+		return result;
+	}
+	template <Kind kind>
+	static Series expand(const Terms &terms, int n, mint initial, mint exponent, int shift) {
+		Series out = zeros(n + shift);
+		out[shift] = initial;
+		const int bound = (n - 1) / terms[0].first;
+		mint inv[257];
+		inv[1] = 1;
+		for (int i = 2; i <= bound; ++i) inv[i] = -inv[O::mod % i] * (O::mod / i);
+		int budget = n / 192;
+		auto enumerate = [&](auto &self, int first, int degree, int count, mint value) -> bool {
+			for (int j = first; j < int(terms.size()); ++j) {
+				auto [d, x] = terms[j];
+				if (d >= n - degree) break;
+				mint v = value;
+				for (int m = 1, k = degree; d < n - k; ++m) {
+					if (--budget < 0) return false;
+					k += d;
+					v *= x * inv[m];
+					if constexpr (kind == Kind::inverse) v *= mint(-count - m);
+					if constexpr (kind == Kind::logarithm) if (count + m > 1) v *= mint(1 - count - m);
+					if constexpr (kind == Kind::power) v *= exponent - mint(count + m - 1);
+					out[shift + k] += v;
+					if (!self(self, j + 1, k, count + m, v)) return false;
+				}
+			}
+			return true;
+		};
+		if (!enumerate(enumerate, 0, 0, 0, kind == Kind::logarithm ? mint(1) : initial)) return {};
+		return out;
+	}
+	template <Kind kind>
+	static Series get(Terms terms, int n, mint initial, mint exponent, const mint *(*inverses)(int), int shift = 0) {
+		assert(n >= 0 && terms.size() <= 64 && (kind == Kind::inverse || unsigned(n) < O::mod));
+		if (n && shift && terms.empty()) {
+			Series out = zeros(n + shift);
+			out[shift] = initial;
+			return out;
+		}
+		if (n >= 4096 && terms.size() >= 2 && (n - 1) / terms[0].first <= 256) {
+			auto result = expand<kind>(terms, n, initial, exponent, shift);
+			if (!result.empty()) return result;
+		}
+		auto result = SparseBase<SparseSeries>::get<kind>(std::move(terms), n, initial, exponent, inverses);
+		if (shift) result.insert(result.begin(), shift, mint(0));
+		return result;
+	}
 	template <Kind kind>
 	static Series solve(const Terms &terms, int n, mint initial, mint exponent, const mint *inverses) {
 		std::vector<Tap> taps;
-		Series result(n);
+		Series result = zeros(n);
 		U *out = reinterpret_cast<U *>(result.data());
 		const U *inv = reinterpret_cast<const U *>(inverses);
 		for (auto [j, x] : terms) {
@@ -1861,69 +2002,6 @@ struct SparseSeries : SparseBase<SparseSeries> {
 
 #line 1 "components/fps_blocked.hpp"
 
-
-#line 1 "components/fps_output.hpp"
-
-
-
-#line 8 "components/fps_output.hpp"
-#include <stdexcept>
-#line 11 "components/fps_output.hpp"
-
-#if CP_GCC_LINUX64
-#include <immintrin.h>
-#include <sys/mman.h>
-#pragma GCC push_options
-_Pragma("GCC target(\"avx2\")")
-#pragma GCC optimize("O3")
-
-namespace fps_detail {
-
-inline void prepare_fps_output(std::vector<mint> &out, std::size_t n) {
-	if (n <= out.capacity()) return;
-	out.reserve(n);
-	if (n - out.size() < (1u << 17)) return;
-	const auto first = reinterpret_cast<std::uintptr_t>(out.data() + out.size());
-	const auto end = reinterpret_cast<std::uintptr_t>(out.data() + n);
-	[[maybe_unused]] const auto advise = [first, end](std::uintptr_t alignment, int advice) {
-		const auto lo = (first + alignment - 1) & ~(alignment - 1), hi = end & ~(alignment - 1);
-		if (lo < hi) static_cast<void>(madvise(reinterpret_cast<void *>(lo), hi - lo, advice));
-	};
-#if defined(MADV_HUGEPAGE)
-	advise(2u * 1024 * 1024, MADV_HUGEPAGE);
-#endif
-#if defined(MADV_POPULATE_WRITE)
-	advise(4096, MADV_POPULATE_WRITE);
-#endif
-}
-
-template <bool montgomery>
-inline void append_fps_words(std::vector<mint> &out, const unsigned *in, std::size_t n) {
-	static_assert(sizeof(mint) == sizeof(unsigned) && std::is_trivially_copyable_v<mint>);
-	if (n == 0) return;
-	if (n > out.max_size() - out.size()) throw std::length_error("fps output");
-	prepare_fps_output(out, out.size() + n);
-	std::array<mint, 64> batch;
-	std::size_t i = 0;
-	for (; i + 64 <= n; i += 64) {
-		if constexpr (montgomery) std::memcpy(static_cast<void *>(batch.data()), in + i, sizeof(batch));
-		else {
-#pragma GCC unroll 8
-			for (int j = 0; j < 64; j += 8) {
-				const auto x = mint_detail::Ops::mul8(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(in + i + j)), _mm256_set1_epi32(932051910u));
-				std::memcpy(static_cast<void *>(batch.data() + j), &x, sizeof(x));
-			}
-		}
-		out.insert(out.end(), batch.begin(), batch.end());
-	}
-	for (; i < n; ++i) {
-		if constexpr (montgomery) out.emplace_back(mint::word(in[i]));
-		else out.emplace_back(mint::raw(in[i]));
-	}
-}
-}
-#pragma GCC pop_options
-#endif
 
 #line 8 "components/fps_blocked.hpp"
 #include <bit>
@@ -5024,16 +5102,16 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T>, priva
 			if (first & 1) return {};
 			const T constant = mod_sqrt((*this)[first]);
 			if (constant == T(0)) return {};
+			const int shift = first / 2, target = deg - shift;
+			if (target >= 256 && unsigned(target) < T::mod()) {
+				auto terms = Sparse::collect(data() + first, last - first, target);
+				if (terms.size() <= 12) return sparse_power(std::move(terms), first, shift, target, constant, T(2).inv());
+			}
 			while ((*this)[last - 1] == T(0)) --last;
 			if (first + 1 == last) {
 				F result(deg);
 				result[first / 2] = constant;
 				return result;
-			}
-			const int shift = first / 2, target = deg - shift;
-			if (target >= 256 && unsigned(target) < T::mod()) {
-				auto terms = Sparse::collect(data() + first, last - first, target);
-				if (terms.size() <= 12) return sparse_power(std::move(terms), first, shift, target, constant, T(2).inv());
 			}
 #if CP_GCC_LINUX64
 			if (target >= 256 && target <= (1 << 23) && NTT::vectorized()) {
@@ -5388,9 +5466,7 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T>, priva
 	F sparse_power(Sparse::Terms terms, int first, int shift, int n, T initial, T exponent) const {
 		const T inverse = (*this)[first].inv();
 		for (auto &[j, x] : terms) x *= inverse;
-		F result(Sparse::get<Sparse::Kind::power>(std::move(terms), n, initial, exponent, inv_table));
-		result.insert(result.begin(), shift, T(0));
-		return result;
+		return F(Sparse::get<Sparse::Kind::power>(std::move(terms), n, initial, exponent, inv_table, shift));
 	}
 	static const mint *inv_table(int n) { return fps_detail::Operations<mint>::inverses(n).data(); }
 
