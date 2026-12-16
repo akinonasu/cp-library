@@ -120,7 +120,29 @@ void check_finite_powers() {
 	for (int degree = 1; degree <= 13; ++degree) terms.emplace_back(degree, mint(degree + 1));
 	for (int exponent : {0, 1, 2, 5, 11}) check<K::power>(terms, 4097, mint(17), mint(exponent));
 }
+void check_large_gaps() {
+	std::vector<mint> a(531, mint::word(mint::mod()));
+	for (int i : {0, 1, 8, 9, 14, 15, 16, 254, 255, 256, 257, 511, 524, 530})
+		a[i] = mint::word(mint::mod() + i + 1);
+	for (int n : {255, 256, 257, 511, 530, 531, 532}) for (int cap : {0, 1, 5, 12, 32})
+		assert(Sparse::collect(a.data(), int(a.size()), n, cap) == fps_detail::SparseTerms::collect(a.data(), int(a.size()), n, cap));
+	auto shifted = [&](const Sparse::Terms &terms) {
+		auto expected = fps_detail::ScalarSparseSeries::get<K::power>(terms, 8195, mint(13), mint(-3), reciprocals);
+		expected.insert(expected.begin(), 97, mint(0));
+		assert(Sparse::get<K::power>(terms, 8195, mint(13), mint(-3), reciprocals, 97) == expected);
+	};
+	shifted({});
+	for (int d : {31, 32, 33, 1024, 1600, 2731}) {
+		Sparse::Terms terms{{d, 7}, {2 * d, -4}, {3 * d + 1, mint::word(mint::mod() + 2)}};
+		shifted(terms);
+		check<K::inverse>(terms, 8195, mint(9), 0);
+		check<K::logarithm>(terms, 8195, 0, 0);
+		check<K::exponential>(terms, 8195, mint(5), 0);
+		for (mint e : {mint(0), mint(2), mint(2).inv(), mint(-1)}) check<K::power>(terms, 8195, mint(11), e);
+	}
+}
 int main() {
+	check_large_gaps();
 	for (int degree : {1, 7, 31}) for (int n : {8193, 8199, 8200, 8201, 100003})
 		check<K::exponential>({{degree, mint::word(mint(13).v + mint::mod())}}, n, mint(17), 0);
 	check_finite_powers();

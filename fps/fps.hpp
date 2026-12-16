@@ -270,16 +270,16 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T>, priva
 			if (first & 1) return {};
 			const T constant = mod_sqrt((*this)[first]);
 			if (constant == T(0)) return {};
+			const int shift = first / 2, target = deg - shift;
+			if (target >= 256 && unsigned(target) < T::mod()) {
+				auto terms = Sparse::collect(data() + first, last - first, target);
+				if (terms.size() <= 12) return sparse_power(std::move(terms), first, shift, target, constant, T(2).inv());
+			}
 			while ((*this)[last - 1] == T(0)) --last;
 			if (first + 1 == last) {
 				F result(deg);
 				result[first / 2] = constant;
 				return result;
-			}
-			const int shift = first / 2, target = deg - shift;
-			if (target >= 256 && unsigned(target) < T::mod()) {
-				auto terms = Sparse::collect(data() + first, last - first, target);
-				if (terms.size() <= 12) return sparse_power(std::move(terms), first, shift, target, constant, T(2).inv());
 			}
 #if CP_GCC_LINUX64
 			if (target >= 256 && target <= (1 << 23) && NTT::vectorized()) {
@@ -634,9 +634,7 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T>, priva
 	F sparse_power(Sparse::Terms terms, int first, int shift, int n, T initial, T exponent) const {
 		const T inverse = (*this)[first].inv();
 		for (auto &[j, x] : terms) x *= inverse;
-		F result(Sparse::get<Sparse::Kind::power>(std::move(terms), n, initial, exponent, inv_table));
-		result.insert(result.begin(), shift, T(0));
-		return result;
+		return F(Sparse::get<Sparse::Kind::power>(std::move(terms), n, initial, exponent, inv_table, shift));
 	}
 	static const mint *inv_table(int n) { return fps_detail::Operations<mint>::inverses(n).data(); }
 
