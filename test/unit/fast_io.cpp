@@ -49,6 +49,23 @@ int main() {
 			"18446744073709551616\n200000000000000000000000000000000042\n");
 		std::fclose(file);
 	}
+	for (int n : {1, 63, 64, 65, 127, 128, 129, 16383, 16384, 16385, 65535, 65536, 65537}) {
+		FILE *file = std::tmpfile();
+		assert(file);
+		std::string value(n, 'a');
+		{
+			FastOutput out(file);
+			out.write('b');
+			out.write(value);
+			assert(out.flush());
+		}
+		assert(std::fseek(file, 1, SEEK_SET) == 0);
+		{
+			FastInput in(file);
+			assert(in.token() == value && in.token().empty());
+		}
+		std::fclose(file);
+	}
 	std::string number(200003, '7');
 	std::string text = "\t -123\r\n-9223372036854775808 18446744073709551615 " + number + "\nend";
 	FastInput memory(text);
