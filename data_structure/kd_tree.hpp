@@ -1,10 +1,10 @@
 #ifndef KD_TREE_HPP
 #define KD_TREE_HPP
 
-#include "../components/d_ary_heap.hpp"
 #include "../components/radix_sort.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
@@ -45,7 +45,6 @@ class KDTree {
 			return a.distance_squared < b.distance_squared || (a.distance_squared == b.distance_squared && a.index < b.index);
 		}
 	};
-	using Heap = DaryHeap<neighbor_type, Less, 4>;
 	std::vector<Entry> points_;
 	std::vector<int> positions_;
 	std::vector<Node> nodes_;
@@ -355,7 +354,7 @@ class KDTree {
 			result.reserve(k);
 			for (const auto& point : points_)
 				if (point.index != exclude) result.push_back({point.index, distance(query, point.point)});
-		} else if (k <= 8) {
+		} else if (k <= 96) {
 			result.reserve(k);
 			auto accept = [&](neighbor_type bound) { return int(result.size()) < k || Less{}(bound, result.back()); };
 			auto add = [&](neighbor_type candidate) __attribute__((always_inline)) {
@@ -370,16 +369,6 @@ class KDTree {
 			};
 			nearest_k_node(0, query, exclude, accept, add);
 			return result;
-		} else if (k <= 32) {
-			Heap heap;
-			heap.reserve(k);
-			auto accept = [&](neighbor_type bound) { return int(heap.size()) < k || Less{}(bound, heap.top()); };
-			auto add = [&](neighbor_type candidate) __attribute__((always_inline)) {
-				if (int(heap.size()) < k) heap.push(candidate);
-				else if (Less{}(candidate, heap.top())) heap.replace_top(candidate);
-			};
-			nearest_k_node(0, query, exclude, accept, add);
-			result = heap.values();
 		} else {
 			neighbor_type limit{std::numeric_limits<int>::max(), std::numeric_limits<Distance>::max()};
 			auto capacity = std::min(std::size_t(available), std::size_t(k) + k / 2);
@@ -399,10 +388,17 @@ class KDTree {
 			nearest_k_node(0, query, exclude, accept, add);
 			if (result.size() > std::size_t(k) + k / 8) trim();
 		}
-		if constexpr (std::numeric_limits<Distance>::is_integer) {
+		constexpr bool binary = std::numeric_limits<Distance>::is_iec559 && (sizeof(Distance) == 4 || sizeof(Distance) == 8)
+			&& (std::endian::native == std::endian::little || std::endian::native == std::endian::big);
+		if constexpr (std::numeric_limits<Distance>::is_integer || binary) {
 			if (k >= 512) {
 				stable_radix_sort<8>(result, [](const neighbor_type& x) { return unsigned(x.index); });
-				stable_radix_sort<8>(result, [](const neighbor_type& x) { return std::uint64_t(x.distance_squared); });
+				stable_radix_sort<8>(result, [](const neighbor_type& x) {
+					if constexpr (binary) {
+						using U = std::conditional_t<sizeof(Distance) == 4, std::uint32_t, std::uint64_t>;
+						return std::bit_cast<U>(x.distance_squared);
+					} else return std::uint64_t(x.distance_squared);
+				});
 				if constexpr (sizeof(Distance) > 8)
 					stable_radix_sort<8>(result, [](const neighbor_type& x) { return std::uint64_t(x.distance_squared >> 64); });
 				result.resize(k);

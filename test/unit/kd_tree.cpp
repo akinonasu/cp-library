@@ -214,7 +214,7 @@ int main() {
 	clusters.back()[0] = 1000000000000000000LL;
 	Tree clustered(clusters);
 	for (int i : {0, 1, 2, 37, 2048}) {
-		for (int k : {2, 8, 32, 33, 699, 2047}) nearest_check(clustered, clusters, clusters[i], i, k);
+		for (int k : {2, 8, 32, 95, 96, 97, 699, 2047}) nearest_check(clustered, clusters, clusters[i], i, k);
 		nearest_check(clustered, clusters, {1, 6}, i, 7);
 	}
 	range_check(clustered, clusters, {0, 5}, {2, 6});
@@ -224,7 +224,7 @@ int main() {
 	for (int leaf : {1, 16, 4097}) {
 		Tree tree(periodic, leaf);
 		for (int i = 0; i < int(periodic.size()); ++i) assert(tree.point(i) == periodic[i]);
-		for (int k : {32, 33, 128, 2048, 2049, 4095, 4096, 4097})
+		for (int k : {32, 33, 95, 96, 97, 128, 2048, 2049, 4095, 4096, 4097})
 			nearest_check(tree, periodic, {255, 0}, 255, k);
 		range_check(tree, periodic, {8, 0}, {128, 1});
 	}
@@ -275,10 +275,19 @@ int main() {
 	for (int i = 0; i < int(fractions.size()); ++i) fractions[i] = {i * 0.25, (i % 7) * 0.5};
 	real_tree.build(fractions);
 	for (int i : {0, 64, 511, 512, 1030}) {
-		nearest_check(real_tree, fractions, fractions[i], i, 513);
+		for (int k : {96, 97, 513}) nearest_check(real_tree, fractions, fractions[i], i, k);
 		nearest_check(real_tree, fractions, {fractions[i][0] + 0.125, 1.25}, i, 3);
 	}
 	range_check(real_tree, fractions, {-infinity, 1.5}, {64.5, infinity});
+
+	using FloatTree = KDTree<float, 2>;
+	std::vector<FloatTree::point_type> grid(1025);
+	for (int i = 0; i < int(grid.size()); ++i)
+		grid[i] = {float(i % 17 - 8) / 8, float(i % 23 - 11) / 16};
+	grid[0] = {-0.0f, 0.0f};
+	grid[1] = {0.0f, -0.0f};
+	FloatTree grid_tree(grid);
+	for (int k : {511, 512, 513, 1025}) nearest_check(grid_tree, grid, {0, 0}, -1, k);
 
 	std::vector<Point> line(20000);
 	for (int i = 0; i < int(line.size()); ++i) line[i] = {i, 3LL * i};
