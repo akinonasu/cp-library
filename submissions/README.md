@@ -1,6 +1,6 @@
 # Library Checker 提出用コード
 
-156 問題の提出用コードです。各 `.cpp` の全体を C++23 として提出してください。ライブラリの依存コードは展開済みです。
+164 問題の提出用コードです。各 `.cpp` の全体を C++23 として提出してください。ライブラリの依存コードは展開済みです。
 
 同じ問題に複数の検証実装がある場合は、代表実装を 1 つ掲載しています。
 
@@ -188,6 +188,14 @@ Prefix Sum of Binomial Coefficient は 2026-10-25 に追加しました。この
 | [Enumerate Cliques](https://judge.yosupo.jp/problem/enumerate_cliques) | [enumerate_cliques.cpp](https://github.com/qandori/cp-library/blob/main/submissions/enumerate_cliques.cpp) | [enumerate_cliques.test.cpp](../test/enumerate_cliques.test.cpp) | — | — |
 | [Strongly Connected Components (Incremental)](https://judge.yosupo.jp/problem/incremental_scc) | [incremental_scc.cpp](https://github.com/qandori/cp-library/blob/main/submissions/incremental_scc.cpp) | [incremental_scc.test.cpp](../test/incremental_scc.test.cpp) | — | — |
 | [Maximum Independent Set](https://judge.yosupo.jp/problem/maximum_independent_set) | [maximum_independent_set.cpp](https://github.com/qandori/cp-library/blob/main/submissions/maximum_independent_set.cpp) | [maximum_independent_set.test.cpp](../test/maximum_independent_set.test.cpp) | — | — |
+| [Counting Square-free Integers](https://judge.yosupo.jp/problem/counting_squarefrees) | [counting_squarefrees.cpp](https://github.com/qandori/cp-library/blob/main/submissions/counting_squarefrees.cpp) | [counting_squarefrees.test.cpp](../test/counting_squarefrees.test.cpp) | — | — |
+| [Dirichlet Convolution and Prefix Sums](https://judge.yosupo.jp/problem/dirichlet_convolution_and_prefix_sums) | [dirichlet_convolution_and_prefix_sums.cpp](https://github.com/qandori/cp-library/blob/main/submissions/dirichlet_convolution_and_prefix_sums.cpp) | [dirichlet_convolution_and_prefix_sums.test.cpp](../test/dirichlet_convolution_and_prefix_sums.test.cpp) | — | — |
+| [Dirichlet Inverse and Prefix Sums](https://judge.yosupo.jp/problem/dirichlet_inverse_and_prefix_sums) | [dirichlet_inverse_and_prefix_sums.cpp](https://github.com/qandori/cp-library/blob/main/submissions/dirichlet_inverse_and_prefix_sums.cpp) | [dirichlet_inverse_and_prefix_sums.test.cpp](../test/dirichlet_inverse_and_prefix_sums.test.cpp) | — | — |
+| [Gcd of Gaussian Integers](https://judge.yosupo.jp/problem/gcd_of_gaussian_integers) | [gcd_of_gaussian_integers.cpp](https://github.com/qandori/cp-library/blob/main/submissions/gcd_of_gaussian_integers.cpp) | [gcd_of_gaussian_integers.test.cpp](../test/gcd_of_gaussian_integers.test.cpp) | — | — |
+| [Kth Root (Mod)](https://judge.yosupo.jp/problem/kth_root_mod) | [kth_root_mod.cpp](https://github.com/qandori/cp-library/blob/main/submissions/kth_root_mod.cpp) | [kth_root_mod.test.cpp](../test/kth_root_mod.test.cpp) | — | — |
+| [Primitive Root](https://judge.yosupo.jp/problem/primitive_root) | [primitive_root.cpp](https://github.com/qandori/cp-library/blob/main/submissions/primitive_root.cpp) | [primitive_root.test.cpp](../test/primitive_root.test.cpp) | — | — |
+| [Tetration Mod](https://judge.yosupo.jp/problem/tetration_mod) | [tetration_mod.cpp](https://github.com/qandori/cp-library/blob/main/submissions/tetration_mod.cpp) | [tetration_mod.test.cpp](../test/tetration_mod.test.cpp) | — | — |
+| [Represent A Number As Two Square Sum](https://judge.yosupo.jp/problem/two_square_sum) | [two_square_sum.cpp](https://github.com/qandori/cp-library/blob/main/submissions/two_square_sum.cpp) | [two_square_sum.test.cpp](../test/two_square_sum.test.cpp) | — | — |
 
 ## AtCoder の解説
 

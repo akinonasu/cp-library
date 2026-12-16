@@ -396,17 +396,26 @@
 | `math/mod_inv.hpp` | 定数時間 mod inv | [使い方](docs/mod_inv.md) |
 | `math/mod_pow.hpp` | 定数時間 mod pow・離散対数 | [使い方](docs/mod_pow.md) |
 | `math/mod_sqrt.hpp` | 任意の素数 mod の平方根 | [使い方](docs/mod_sqrt.md) |
+| `math/primitive_root.hpp` | 素数を法とする最小原始根 | [使い方](docs/primitive_root.md) |
+| `math/kth_root_mod.hpp` | 素数 mod の k 乗根 | [使い方](docs/kth_root_mod.md) |
+| `math/tetration_mod.hpp` | テトレーションの剰余 | [使い方](docs/tetration_mod.md) |
 | `math/kth_root.hpp` | 64 bit 整数の厳密な k 乗根 | [使い方](docs/kth_root.md) |
 | `math/discrete_log.hpp` | 合成数 mod にも対応する離散対数 | [使い方](docs/discrete_log.md) |
 | `math/stern_brocot_tree.hpp` | Stern–Brocot Tree・圧縮経路・祖先・LCA・有理数二分探索 | [使い方](docs/stern_brocot_tree.md) |
 | `math/factorize.hpp` | 素因数分解・素数判定・約数列挙 | [使い方](docs/factorize.md) |
+| `math/carmichael.hpp` | Carmichael 関数 | [使い方](docs/carmichael.md) |
+| `math/multiplicative_order.hpp` | 乗法位数 | [使い方](docs/multiplicative_order.md) |
+| `math/gaussian_integer.hpp` | ガウス整数と最大公約数 | [使い方](docs/gaussian_integer.md) |
+| `math/two_square_sum.hpp` | 二平方和の列挙 | [使い方](docs/two_square_sum.md) |
 | `math/multiplicative_divisors.hpp` | 約数ごとの乗法的関数の値 | [使い方](docs/multiplicative_divisors.md) |
 | `math/divisor_transform.hpp` | 約数包除（約数・倍数のゼータ変換・メビウス変換） | [使い方](docs/divisor_transform.md) |
 | `math/is_prime.hpp` | 素数判定 | [使い方](docs/is_prime.md) |
 | `math/is_prime_light.hpp` | 軽量版の素数判定 | [使い方](docs/is_prime_light.md) |
 | `math/prime_sieve.hpp` | 素数列挙・間引き列挙 | [使い方](docs/prime_sieve.md) |
 | `math/prime_count.hpp` | 上限以下の素数の個数 | [使い方](docs/prime_count.md) |
+| `math/squarefree_count.hpp` | 無平方数の個数 | [使い方](docs/squarefree_count.md) |
 | `math/totient_sum.hpp` | Euler φ関数の先頭区間和 | [使い方](docs/totient_sum.md) |
+| `math/dirichlet_prefix_sums.hpp` | Dirichlet 積と逆元の累積和 | [使い方](docs/dirichlet_prefix_sums.md) |
 | `math/multiplicative_prefix_sum.hpp` | 乗法的関数の先頭区間和 | [使い方](docs/multiplicative_prefix_sum.md) |
 
 ### math/special_numbers
@@ -712,6 +721,7 @@
 | `components/factorial_table_generic.hpp` | 汎用 modint の階乗・逆階乗生成 | [使い方](docs/factorial_table_generic.md) |
 | `components/factorial_mod_table.hpp` | 998244353 専用の階乗定数表 | [使い方](docs/factorial_mod_table.md) |
 | `components/stern_brocot_path.hpp` | Stern–Brocot Tree の経路演算 | [使い方](docs/stern_brocot_path.md) |
+| `components/modular_power64.hpp` | 64 bit 整数の剰余累乗 | [使い方](docs/modular_power64.md) |
 | `components/montgomery.hpp` | Montgomery 64 | [使い方](docs/montgomery.md) |
 | `components/montgomery32.hpp` | Montgomery 32 | [使い方](docs/montgomery32.md) |
 | `components/mod_fast_core.hpp` | 定数時間 mod 演算の内部部品 | [使い方](docs/mod_fast_core.md) |

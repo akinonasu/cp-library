@@ -24,9 +24,12 @@ counting_c4.cpp	test/counting_c4.test.cpp
 counting_primes.cpp	test/prime_count.test.cpp
 counting_spanning_tree_directed.cpp	test/counting_spanning_tree_directed.test.cpp
 counting_spanning_tree_undirected.cpp	test/counting_spanning_tree_undirected.test.cpp
+counting_squarefrees.cpp	test/counting_squarefrees.test.cpp
 cycle_detection.cpp	test/cycle_detection.test.cpp
 cycle_detection_undirected.cpp	test/cycle_detection_undirected.test.cpp
 deque.cpp	test/deque.test.cpp
+dirichlet_convolution_and_prefix_sums.cpp	test/dirichlet_convolution_and_prefix_sums.test.cpp
+dirichlet_inverse_and_prefix_sums.cpp	test/dirichlet_inverse_and_prefix_sums.test.cpp
 discrete_logarithm_fixed_mod.cpp	test/mod_pow_log.test.cpp
 discrete_logarithm_mod.cpp	test/discrete_log.test.cpp
 division_of_polynomials.cpp	test/fps_divmod.test.cpp
@@ -48,6 +51,7 @@ factorize.cpp	test/factorize.test.cpp
 find_linear_recurrence.cpp	test/berlekamp_massey.test.cpp
 furthest_pair.cpp	test/geometry_furthest_pair.test.cpp
 gcd_convolution.cpp	test/gcd_convolution.test.cpp
+gcd_of_gaussian_integers.cpp	test/gcd_of_gaussian_integers.test.cpp
 general_matching.cpp	test/general_matching.test.cpp
 general_weighted_matching.cpp	test/general_weighted_matching.test.cpp
 incremental_msf.cpp	test/incremental_msf.test.cpp
@@ -59,6 +63,7 @@ inv_of_polynomials.cpp	test/polynomial_inv_mod.test.cpp
 inverse_matrix.cpp	test/matrix_inverse.test.cpp
 jump_on_tree.cpp	test/hld_jump.test.cpp
 kth_root_integer.cpp	test/kth_root.test.cpp
+kth_root_mod.cpp	test/kth_root_mod.test.cpp
 kth_term_of_linearly_recurrent_sequence.cpp	test/fps_linear_recurrence.test.cpp
 lca.cpp	test/lowest_common_ancestor.test.cpp
 lcm_convolution.cpp	test/lcm_convolution.test.cpp
@@ -105,6 +110,7 @@ pow_of_matrix.cpp	test/matrix_pow.test.cpp
 predecessor_problem.cpp	test/predecessor_set.test.cpp
 prefix_sum_of_binomial_coefficient.cpp	test/binomial_prefix_sum.test.cpp
 primality_test.cpp	test/is_prime.test.cpp
+primitive_root.cpp	test/primitive_root.test.cpp
 queue_operate_all_composite.cpp	test/sliding_window_aggregation.test.cpp
 range_add_range_min.cpp	test/range_add_range_min.test.cpp
 range_affine_point_get.cpp	test/range_affine_point_get.test.cpp
@@ -142,10 +148,12 @@ sum_of_multiplicative_function.cpp	test/multiplicative_prefix_sum.test.cpp
 sum_of_multiplicative_function_large.cpp	test/multiplicative_prefix_sum_large.test.cpp
 sum_of_totient_function.cpp	test/multiplicative_prefix_sum_totient.test.cpp
 system_of_linear_equations.cpp	test/matrix_solve.test.cpp
+tetration_mod.cpp	test/tetration_mod.test.cpp
 tree_diameter.cpp	test/tree_diameter.test.cpp
 tree_path_composite_sum.cpp	test/rerooting.test.cpp
 two_edge_connected_components.cpp	test/two_edge_connected_components.test.cpp
 two_sat.cpp	test/two_sat.test.cpp
+two_square_sum.cpp	test/two_square_sum.test.cpp
 unionfind.cpp	test/union_find.test.cpp
 unionfind_with_potential.cpp	test/weighted_union_find.test.cpp
 vertex_add_path_sum.cpp	test/lca_path_sum.test.cpp
