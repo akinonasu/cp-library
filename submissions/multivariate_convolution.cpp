@@ -1647,6 +1647,20 @@ struct NTT : mint_detail::Ops {
 		for (int i = count; i < n; ++i) dst[i] = T::word(src[i]).inv().v;
 	}
 	__attribute__((target("avx2"))) static void inverse_sequence8(U *dst, int first, int n) {
+		if (n >= 8192 && n - first >= 4096) {
+			const int split = n - (n + first + 63) / 64 * 32;
+			inverse_sequence8(dst + split, first + split, n - split);
+			for (int i = split - 8; i >= 8; i -= 8) {
+				I8 x, y;
+				load_pairs(dst + first + 2 * i, x, y);
+				store8(dst + i, add8(x, x));
+			}
+			for (int i = 7; i >= 0; --i) {
+				const U x = dst[first + 2 * i];
+				dst[i] = add(x, x);
+			}
+			return;
+		}
 		if (n >= 4096) {
 			const int count = n / 32 * 32;
 			const I8 step = _mm256_set1_epi32(in(32));
@@ -2469,6 +2483,7 @@ struct InverseProductSumBottom {
 	}
 };
 
+template<bool Raw = false>
 struct ForwardProductBottom {
 	static constexpr bool kForward = true, kInverse = false;
 	ProductBottom product;
@@ -2481,8 +2496,11 @@ struct ForwardProductBottom {
 			if (j + 1 < count) product.prepare(a + 32, first + j + 1, window[(j + 1) & 1]);
 			const Word* b = product.b + 8 * (4 * (first + j) - product.origin);
 #pragma GCC unroll 4
-			for (int t = 0; t < 4; ++t)
-				store(a + 8 * t, reduce(times(leaf_product(window[j & 1][t], b + 8 * t), undo_montgomery), kP));
+			for (int t = 0; t < 4; ++t) {
+				Vec x = leaf_product(window[j & 1][t], b + 8 * t);
+				if constexpr (!Raw) x = reduce(times(x, undo_montgomery), kP);
+				store(a + 8 * t, x);
+			}
 		}
 	}
 };
@@ -2776,7 +2794,7 @@ public:
 	void forward_product(ConstWords in, size_t shift, Words out,
 						ConstWords b) const {
 		const detail::ProductBottom product{roots_, inverse_roots_, b.data()};
-		run(out, source(in, shift, out.size()), detail::ForwardProductBottom{product}, 0, Half::kBoth);
+		run(out, source(in, shift, out.size()), detail::ForwardProductBottom<>{product}, 0, Half::kBoth);
 	}
 
 	void multiply(Words a, ConstWords b) const {
@@ -2860,18 +2878,19 @@ inline Vec montgomery(Vec a, Vec b) { return mint_detail::Ops::mul8(a, b); }
 
 class Indices {
 public:
-	explicit Indices(size_t k) {
+	explicit Indices(size_t k, Word step = 1) {
 		alignas(32) Word x[8];
-		for (Word i = 0; i < 8; ++i) x[i] = Word((std::uint64_t(k + i) << 32) % kP);
+		for (Word i = 0; i < 8; ++i) x[i] = multiply_mod(Word((k + i * std::uint64_t(step)) % kP), kR);
 		value_ = load(x);
+		step_ = broadcast(multiply_mod(step, kStep));
 	}
 
 	Vec value() const { return value_; }
-	void next() { value_ = reduce(add(value_, broadcast(kStep)), kP); }
+	void next() { value_ = reduce(add(value_, step_), kP); }
 
 private:
 	static constexpr Word kStep = Word((std::uint64_t(8) << 32) % kP);
-	Vec value_;
+	Vec value_, step_;
 };
 
 inline Word scalar_inverse(Word x) { return ntt::power(x, kP - 2); }
@@ -2951,17 +2970,24 @@ template <class T> inline detail::Vec coefficients(span<const T> f, size_t at) {
 	else return value;
 }
 
-template <class T> inline void derivative_impl(span<const T> f, Words d) {
-	using namespace detail;
-	const size_t n = d.size(), full = min(n, f.size() > 0 ? f.size() - 1 : 0) / 8 * 8;
-	Indices index(1);
-	for (size_t i = 0; i < full; i += 8, index.next())
-		store_unaligned(d.data() + i, canonical(montgomery(coefficients(f, i + 1), index.value())));
-	for (size_t i = full; i < n; ++i)
-		d[i] = i + 1 < f.size() ? multiply_mod(Word(i + 1), mint_scalar(f[i + 1])) : 0;
+namespace detail {
+template <class T> inline void derivative_block(span<const T> f, size_t first, size_t count,
+									Word* out, const Word* sub, Word scale) {
+	const size_t inside = f.size() > first ? min(count, f.size() - first) : 0, full = inside / 8 * 8;
+	Indices index(multiply_mod(Word(first), scale), scale);
+	for (size_t c = 0; c < full; c += 8) {
+		const Vec d = reduce(montgomery(coefficients(f, first + c), index.value()), kP);
+		store_unaligned(out + c, sub ? difference(d, load(sub + c)) : d);
+		index.next();
+	}
+	for (size_t c = full; c < count; ++c) {
+		const Word d = c < inside ? multiply_mod(multiply_mod(Word(first + c), scale), mint_scalar(f[first + c])) : 0;
+		out[c] = sub ? (d + kP - sub[c]) % kP : d;
+	}
+}
 }
 
-inline void derivative(ConstWords f, Words d) { derivative_impl(f, d); }
+inline void derivative(ConstWords f, Words d) { detail::derivative_block(f, 1, d.size(), d.data(), nullptr, 1); }
 
 inline void divide_by_index(ConstWords a, size_t first, Words q) {
 	if (a.size() != q.size() || first == 0 || first + a.size() > kModulus) std::abort();
@@ -3045,20 +3071,6 @@ inline size_t log_block(size_t n) {
 }
 
 inline size_t log_blocks(size_t n) { return (n - 1 + log_block(n) - 1) / log_block(n); }
-
-template <class T> inline void subtract_derivative(span<const T> f, size_t first, size_t count,
-									Word* out, size_t size) {
-	const size_t inside = f.size() > first + 1 ? min(count, f.size() - first - 1) : 0, full = inside / 8 * 8;
-	Indices index(first + 1);
-	for (size_t c = 0; c < full; c += 8, index.next()) {
-		const Vec d = canonical(montgomery(coefficients(f, first + 1 + c), index.value()));
-		store_unaligned(out + c, reduce(_mm256_sub_epi32(add(d, broadcast(kP)), load_unaligned(out + size + c)), kP));
-	}
-	for (size_t c = full; c < count; ++c) {
-		const Word d = c < inside ? multiply_mod(Word(first + 1 + c), mint_scalar(f[first + 1 + c])) : 0;
-		out[c] = (d + kP - out[size + c]) % kP;
-	}
-}
 
 struct ToeplitzBottom {
 	static constexpr bool kForward = false, kInverse = true;
@@ -3160,13 +3172,9 @@ inline void mint_forward(const Transform& t, span<const mint> f, Words out) {
 	transform_with(out, MintSource(f), ForwardBottom{t.roots()}, t.roots(), t.inverse_roots(), 0, Half::kBoth);
 }
 
-struct NoLogTransform {
-	void operator()(size_t, ConstWords) const {}
-};
-
-template <class Input, class Sink, class Transformed = NoLogTransform>
+template <bool Euler = false, class Input, class Sink, class Transformed = std::nullptr_t>
 [[gnu::always_inline]] inline void log_derivative(const Transform& t, Input f, size_t n,
-												Words scratch, ConstWords prefix, const Sink& sink, const Transformed& transformed = {}) {
+												Words scratch, ConstWords prefix, const Sink& sink, const Transformed& transformed = {}, Word scale = 1, Words tail = {}) {
 	const size_t k = log_block(n), len = 2 * k, blocks = log_blocks(n);
 	const auto buffer = [&scratch, len](size_t i) __attribute__((target("avx2"))) { return scratch.subspan(i * Arena::footprint(len), len); };
 	const Words ht = buffer(0), q0 = buffer(blocks);
@@ -3181,10 +3189,8 @@ template <class Input, class Sink, class Transformed = NoLogTransform>
 	}
 	for (size_t j = 0; j < blocks; ++j) {
 		const size_t first = j * k, count = min(k, n - 1 - first);
-		const Words work = j == 0 ? q0 : buffer(blocks + 1);
-		if (j == 0) {
-			derivative_impl(f.first(min(f.size(), count + 1)), work.first(count));
-		} else {
+		const Words work = j == 0 ? q0 : Euler && j == 3 ? tail : buffer(blocks + 1);
+		if (j) {
 			if (j == 1) {
 				t.inverse_product(window(1), q0, work, Half::kUpper);
 			} else if (blocks == 3) {
@@ -3195,26 +3201,27 @@ template <class Input, class Sink, class Transformed = NoLogTransform>
 											work.data(), window(3).data()},
 							work, Half::kUpper);
 			} else {
-				const InverseProductBottom product{{t.roots(), t.inverse_roots(), work.data()}, window(1).data()};
+				const InverseProductBottom product{{t.roots(), t.inverse_roots(), buffer(blocks + 1).data()}, window(1).data()};
 				t.inverse_with(SideProductBottom{product, window(3).data()}, work, Half::kUpper);
 			}
-			subtract_derivative(f, first, count, work.data(), k);
+		}
+		derivative_block(f, Euler ? first : first + 1, count, work.data(), j ? work.data() + k : nullptr, scale);
+		if constexpr (Euler) {
+			if (j + 1 == blocks && blocks >= 3) {
+				const ProductBottom product{t.roots(), t.inverse_roots(), ht.data()};
+				transform_with(tail, Source(work.data(), count, 0), ForwardProductBottom<true>{product},
+							   t.roots(), t.inverse_roots(), 0, Half::kBoth);
+				break;
+			}
 		}
 		t.cyclic_product(work.first(count), 0, work, ht, Half::kLower);
 		sink(first, ConstWords(work.first(count)));
 		if (j + 1 < blocks) {
 			t.forward(work.first(k), 0, work);
-			transformed(j, ConstWords(work));
+			if constexpr (Euler) transformed(j, ConstWords(work));
 		}
 	}
 }
-
-template <class Sink, class Transformed = NoLogTransform>
-[[gnu::always_inline]] inline void log_derivative(const Transform& t, ConstWords f, size_t n,
-		Words scratch, const Sink& sink, const Transformed& transformed = {}) {
-	log_derivative(t, f, n, scratch, f, sink, transformed);
-}
-
 
 inline int log_derivative_log(size_t n) { return countr_zero(2 * log_block(n)); }
 
@@ -3232,7 +3239,7 @@ inline void log(const Transform& t, ConstWords f, Words g,
 	using namespace detail;
 	const size_t n = g.size();
 	if (n <= kLogBase) return log_direct(f, g);
-	log_derivative(t, f, n, scratch, [g](size_t first, ConstWords q) __attribute__((target("avx2"))) {
+	log_derivative(t, f, n, scratch, f, [g](size_t first, ConstWords q) __attribute__((target("avx2"))) {
 		detail::divide_by_index(first + 1, g.subspan(first + 1, q.size()), [q](size_t i) __attribute__((target("avx2"))) { return load(q.data() + i); });
 	});
 	g[0] = 0;
@@ -3281,7 +3288,7 @@ inline void native_log(const mint *in, size_t input, vector<mint> &out, size_t n
 		else append_fps_words<false>(out, values, q.size());
 	};
 	if (direct) detail::log_derivative(t, span<const mint>(in, c), n, scratch, f, sink);
-	else detail::log_derivative(t, f, n, scratch, sink);
+	else detail::log_derivative(t, ConstWords(f), n, scratch, f, sink);
 }
 }
 }

@@ -415,38 +415,51 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T>, priva
 		else return export_work(import_work(*this).exp(deg));
 	}
 
-	F pow(long long k) const {
-		if constexpr (!is_native) return export_work(import_work(*this).pow(k));
+	F pow(long long k, int deg = -1) const {
+		if constexpr (!is_native) return export_work(import_work(*this).pow(k, deg));
 		else {
 			assert(k >= 0);
-			const int n = int(size());
+			const int n = deg < 0 ? int(size()) : deg;
 			if (n == 0) return {};
-			if (k == 0) {
-				F r(n);
-				r[0] = 1;
+			const int e = k % T::mod();
+			if (k <= 1 || (unsigned(n) <= T::mod() && e <= 1)) {
+				F r = e ? pre(n) : F{1};
+				if (k != e) r *= empty() ? T(0) : (*this)[0].pow(k - e);
+				r.resize(n);
 				return r;
 			}
-			if (k == 1) return *this;
+			const int last = std::min<int>(size(), (n - 1) / k + 1);
 			int first = 0;
-			while (first < n && (*this)[first] == T(0)) ++first;
-			if (first == n || first > (n - 1) / k) return F(n);
+			while (first < last && (*this)[first] == T(0)) ++first;
+			if (first == last) return F(n);
 			const int shift = first * k;
 			const int len = n - shift;
+			const int count = std::min<int>(size() - first, len);
 			const T lead = (*this)[first];
 			if (unsigned(len) < T::mod()) {
-				auto terms = Sparse::collect(data() + first, size() - first, len);
+				auto terms = Sparse::collect(data() + first, count, len);
 				if (terms.size() <= 12) return sparse_power(std::move(terms), first, shift, len, lead.pow(k), T(k));
 			}
-			if (k <= 4) {
-				F part;
-				if (first) part.assign(begin() + first, begin() + first + len);
-				const F &f = first ? part : *this;
-				F r = multiply(f, f);
-				r.resize(len);
-				if (k > 2) {
-					r = multiply(r, k == 3 ? f : r);
-					r.resize(len);
+			if (k <= 4 || (len <= (1 << 22) && e <= 4)) {
+#if CP_GCC_LINUX64
+				if (e >= 3 && count == len && len >= 1024 && len <= (1 << 22) && NTT::vectorized() &&
+					!fps_detail::multiply_detail::can_shorten(len, len, std::bit_ceil(unsigned(len))) &&
+					(*this)[first + len - 1] != 0 && !fps_detail::multiply_detail::constant::fits(*this, *this)) {
+					F r = fps_detail::blocked_poly::detail::small_power({data() + first, unsigned(len)}, e, shift);
+					if (e != k) r *= lead.pow(k - e);
+					return r;
 				}
+#endif
+				F part;
+				if (count < int(size())) part.assign(begin() + first, begin() + first + count);
+				const F &f = part.empty() ? *this : part;
+				F r = multiply(f, f);
+				if (e > 2) {
+					if (int(r.size()) > len) r.resize(len);
+					r = multiply(r, e == 3 ? f : r);
+				}
+				if (e != k) r *= lead.pow(k - e);
+				r.resize(len);
 				if (shift) r.insert(r.begin(), shift, T(0));
 				return r;
 			}
@@ -454,11 +467,11 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T>, priva
 #if CP_GCC_LINUX64
 			if (len >= 256 && len <= (1 << 24) && NTT::vectorized()) {
 				F r;
-				fps_detail::blocked_poly::native_power(data() + first, size() - first, r, len, T(k).val(), lead.pow(k), shift);
+				fps_detail::blocked_poly::native_power(data() + first, count, r, len, e, lead.pow(k), shift);
 				return r;
 			}
 #endif
-			F f(begin() + first, end());
+			F f(begin() + first, begin() + first + count);
 			f.resize(len);
 			f = f.log_derivative(len);
 			f *= T(k);

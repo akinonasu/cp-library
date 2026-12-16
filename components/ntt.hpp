@@ -361,6 +361,20 @@ struct NTT : mint_detail::Ops {
 		for (int i = count; i < n; ++i) dst[i] = T::word(src[i]).inv().v;
 	}
 	__attribute__((target("avx2"))) static void inverse_sequence8(U *dst, int first, int n) {
+		if (n >= 8192 && n - first >= 4096) {
+			const int split = n - (n + first + 63) / 64 * 32;
+			inverse_sequence8(dst + split, first + split, n - split);
+			for (int i = split - 8; i >= 8; i -= 8) {
+				I8 x, y;
+				load_pairs(dst + first + 2 * i, x, y);
+				store8(dst + i, add8(x, x));
+			}
+			for (int i = 7; i >= 0; --i) {
+				const U x = dst[first + 2 * i];
+				dst[i] = add(x, x);
+			}
+			return;
+		}
 		if (n >= 4096) {
 			const int count = n / 32 * 32;
 			const I8 step = _mm256_set1_epi32(in(32));

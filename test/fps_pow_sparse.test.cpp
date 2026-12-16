@@ -7,6 +7,5 @@ int main() {
 	int n = 0, k = 0;
 	long long exponent = 0;
 	input.read(n), input.read(k), input.read(exponent);
-	auto a = read_sparse_fps(input, k, n);
-	write_fps(output, a.pow(exponent));
+	write_fps(output, read_sparse_fps(input, k).pow(exponent, n));
 }

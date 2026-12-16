@@ -1,6 +1,41 @@
 #line 1 "test/fps_pow.test.cpp"
 #define PROBLEM "https://judge.yosupo.jp/problem/pow_of_formal_power_series"
-#line 1 "test/fixtures/fps_bulk_io.hpp"
+#line 1 "components/fast_io_residue_input.hpp"
+
+
+#line 1 "components/fast_io_bulk.hpp"
+
+
+
+#line 1 "components/compiler_features.hpp"
+
+
+
+#if defined(__x86_64__) || defined(__i386__)
+#define CP_X86 1
+#else
+#define CP_X86 0
+#endif
+#if CP_X86 && defined(__GNUC__) && !defined(__clang__)
+#define CP_GCC_X86 1
+#else
+#define CP_GCC_X86 0
+#endif
+#if CP_X86 && (defined(__GNUC__) || defined(__clang__))
+#define CP_GNU_X86 1
+#else
+#define CP_GNU_X86 0
+#endif
+#if CP_GCC_X86 && defined(__linux__) && defined(__x86_64__)
+#define CP_GCC_LINUX64 1
+#else
+#define CP_GCC_LINUX64 0
+#endif
+
+
+#line 5 "components/fast_io_bulk.hpp"
+
+#line 1 "components/fast_io_output.hpp"
 
 
 
@@ -244,6 +279,601 @@ public:
 };
 
 
+#line 5 "components/fast_io_output.hpp"
+#include <limits>
+#include <utility>
+
+namespace fast_io_detail {
+struct BulkOutput {
+	static char *small(char *out, std::uint32_t value) {
+		unsigned n = 1 + (value >= 10) + (value >= 100) + (value >= 1000);
+		if constexpr (std::endian::native == std::endian::little) {
+			std::uint32_t word;
+			std::memcpy(&word, FastOutput::quads[value].data(), 4);
+			word >>= (4 - n) * 8;
+			std::memcpy(out, &word, 4);
+		} else std::memcpy(out, FastOutput::quads[value].data() + 4 - n, n);
+		return out + n;
+	}
+	static char *number(char *out, std::uint32_t value) {
+		if (value >= 100000000) {
+			out = small(out, value / 100000000);
+			value %= 100000000;
+			std::memcpy(out, FastOutput::quads[value / 10000].data(), 4);
+			std::memcpy(out + 4, FastOutput::quads[value % 10000].data(), 4);
+			return out + 8;
+		}
+		if (value >= 10000) {
+			out = small(out, value / 10000);
+			std::memcpy(out, FastOutput::quads[value % 10000].data(), 4);
+			return out + 4;
+		}
+		return small(out, value);
+	}
+	template<std::size_t Fields, class Read>
+#if defined(__GNUC__) || defined(__clang__)
+	[[gnu::noinline]]
+#endif
+	static void records(FastOutput &out, std::size_t count, Read read) {
+		constexpr auto bytes = 11 * Fields;
+		constexpr auto block = std::max<std::size_t>(1, (1 << 16) / bytes);
+		for (std::size_t base = 0; base < count;) {
+			const auto n = std::min(count - base, block);
+			char *begin = out.reserve(n * bytes), *p = begin;
+			for (std::size_t i = 0; i < n; ++i) {
+				auto values = read(base + i);
+				for (std::size_t j = 0; j < Fields; ++j) {
+					p = number(p, std::uint32_t(values[j]));
+					*p++ = j + 1 == Fields ? '\n' : ' ';
+				}
+			}
+			out.length += p - begin;
+			base += n;
+		}
+	}
+	static void write(FastOutput &out, std::string_view text) {
+		if (text.size() <= (1 << 16)) return out.write(text);
+		if (out.length && !out.flush()) throw std::runtime_error("output failed");
+		std::size_t done = 0;
+		while (done < text.size()) {
+			const auto written = std::fwrite(text.data() + done, 1, text.size() - done, out.file);
+			if (!written) throw std::runtime_error("output failed");
+			done += written;
+		}
+	}
+};
+
+}
+
+template<std::size_t Fields, class Read>
+void write_unsigned_records(FastOutput &output, std::size_t count, Read read) {
+	static_assert(Fields > 0 && Fields <= std::numeric_limits<std::size_t>::max() / 11);
+	fast_io_detail::BulkOutput::records<Fields>(output, count, std::move(read));
+}
+
+
+#line 8 "components/fast_io_bulk.hpp"
+#include <span>
+#line 10 "components/fast_io_bulk.hpp"
+
+#if CP_GCC_LINUX64
+#include <immintrin.h>
+#pragma GCC push_options
+_Pragma("GCC target(\"avx2\")")
+#pragma GCC optimize("O3")
+namespace fast_io_detail {
+struct BulkInput {
+	alignas(32) static inline constexpr auto rows = [] {
+		std::array<std::array<unsigned char, 16>, 11> r{};
+		for (int n = 0; n <= 10; ++n)
+			for (int i = 0; i < 16; ++i) r[n][i] = i < 16 - n ? 128 : i - (16 - n);
+		return r;
+	}();
+	static constexpr std::size_t kChunk = 1 << 17, kCapacity = kChunk / 4 + 66;
+
+	static unsigned separators(__m256i bytes) {
+		return unsigned(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_max_epu8(bytes, _mm256_set1_epi8(' ')), _mm256_set1_epi8(' '))));
+	}
+
+	template <bool Signed = false>
+	[[gnu::always_inline]] static __m256i two(const char *&p, __m256i &invalid, unsigned *signs = nullptr) {
+		const auto bytes = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(p));
+		const unsigned sep = separators(bytes), a = std::countr_zero(sep), b = std::countr_zero(sep & (sep - 1));
+		unsigned n0 = 0, n1 = 0;
+		if constexpr (Signed) {
+			if (a < 1 || a > 11 || b <= a + 1 || b - a - 1 > 11) [[unlikely]] {
+				invalid = _mm256_set1_epi32(-1);
+				p += std::min(b + 1, 32u);
+				*signs = 0;
+				return _mm256_setzero_si256();
+			}
+			n0 = p[0] == '-', n1 = p[a + 1] == '-';
+			*signs = n0 | (n1 << 1);
+		}
+		if (a < n0 + 1 || a - n0 > 10 || b <= a + n1 + 1 || b - a - n1 - 1 > 10) [[unlikely]] {
+			invalid = _mm256_set1_epi32(-1);
+			p += std::min(b + 1, 32u);
+			return _mm256_setzero_si256();
+		}
+		auto window = bytes;
+		if constexpr (Signed) window = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i *>(p + a + 1 + n1)), _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + n0)));
+		else window = _mm256_inserti128_si256(bytes, _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + a + 1)), 1);
+		const auto control = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[b - a - n1 - 1].data())),
+			_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[a - n0].data())));
+		const auto digits = _mm256_shuffle_epi8(_mm256_sub_epi8(window, _mm256_set1_epi8('0')), control);
+		invalid = _mm256_or_si256(invalid, _mm256_subs_epu8(digits, _mm256_set1_epi8(9)));
+		p += b + 1;
+		return _mm256_madd_epi16(_mm256_maddubs_epi16(digits, _mm256_set1_epi16(0x010a)), _mm256_set1_epi32(0x00010064));
+	}
+
+	template <bool Signed = false>
+	static std::uint32_t one(const char *&p, bool &bad) {
+		bool negative = false;
+		if constexpr (Signed) negative = *p == '-', p += negative;
+		const auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p));
+		const auto spaces = _mm_cmpeq_epi8(_mm_max_epu8(bytes, _mm_set1_epi8(' ')), _mm_set1_epi8(' '));
+		const unsigned n = std::countr_zero(unsigned(_mm_movemask_epi8(spaces)) | 0x10000u);
+		if (n < 1 || n > 10) [[unlikely]] {
+			bad = true;
+			p += std::min(n + 1, 16u);
+			return 0;
+		}
+		const auto digits = _mm_shuffle_epi8(_mm_sub_epi8(bytes, _mm_set1_epi8('0')),
+			_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[n].data())));
+		const auto invalid = _mm_subs_epu8(digits, _mm_set1_epi8(9));
+		bad |= !_mm_testz_si128(invalid, invalid);
+		const auto groups = _mm_madd_epi16(_mm_maddubs_epi16(digits, _mm_set1_epi16(0x010a)), _mm_set1_epi32(0x00010064));
+		const auto halves = _mm_madd_epi16(_mm_packus_epi32(groups, groups), _mm_set1_epi32(0x00012710));
+		const std::uint64_t value = std::uint64_t(unsigned(_mm_cvtsi128_si32(halves))) * 100000000 + unsigned(_mm_extract_epi32(halves, 1));
+		if constexpr (Signed) bad |= value > 2147483647ULL + negative;
+		else bad |= value > 0xffffffffULL;
+		p += n + 1;
+		return negative ? 0u - std::uint32_t(value) : std::uint32_t(value);
+	}
+
+	static const char *after_separator(const char *p) {
+		const unsigned mask = separators(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(p)));
+		return mask ? p + std::countr_zero(mask) + 1 : nullptr;
+	}
+
+	template <bool Signed = false>
+	static std::size_t lockstep(const char *(&streams)[4], const char *const (&end)[4], unsigned *const (&out)[4], __m256i &invalid) {
+		const char *p[4] = {streams[0], streams[1], streams[2], streams[3]};
+		std::size_t done = 0;
+		for (;;) {
+			std::ptrdiff_t left = end[0] - p[0];
+			for (int k = 1; k < 4; ++k) left = std::min(left, end[k] - p[k]);
+			const auto steps = std::min(left / 33, std::ptrdiff_t((kCapacity - done) / 2));
+			if (steps <= 0) break;
+			for (auto j = steps; j; --j, done += 2) {
+				unsigned signs0 = 0, signs1 = 0, signs2 = 0, signs3 = 0;
+				const auto g0 = two<Signed>(p[0], invalid, &signs0), g1 = two<Signed>(p[1], invalid, &signs1), g2 = two<Signed>(p[2], invalid, &signs2), g3 = two<Signed>(p[3], invalid, &signs3);
+				const auto k = _mm256_set1_epi32(0x00012710);
+				const auto h01 = _mm256_castsi256_ps(_mm256_madd_epi16(_mm256_packus_epi32(g0, g1), k));
+				const auto h23 = _mm256_castsi256_ps(_mm256_madd_epi16(_mm256_packus_epi32(g2, g3), k));
+				const auto high = _mm256_castps_si256(_mm256_shuffle_ps(h01, h23, 0x88));
+				const auto low = _mm256_castps_si256(_mm256_shuffle_ps(h01, h23, 0xdd));
+				auto max_high = _mm256_set1_epi32(42), max_low = _mm256_set1_epi32(94967295);
+				auto signs = _mm256_setzero_si256();
+				if constexpr (Signed) {
+					signs = _mm256_setr_epi32(signs0 & 1, signs1 & 1, signs2 & 1, signs3 & 1, signs0 >> 1, signs1 >> 1, signs2 >> 1, signs3 >> 1);
+					max_high = _mm256_set1_epi32(21), max_low = _mm256_add_epi32(_mm256_set1_epi32(47483647), signs);
+				}
+				const auto overflow = _mm256_or_si256(_mm256_cmpgt_epi32(high, max_high),
+					_mm256_and_si256(_mm256_cmpeq_epi32(high, max_high), _mm256_cmpgt_epi32(low, max_low)));
+				invalid = _mm256_or_si256(invalid, overflow);
+				auto value = _mm256_add_epi32(_mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)), low);
+				if constexpr (Signed) {
+					const auto mask = _mm256_sub_epi32(_mm256_setzero_si256(), signs);
+					value = _mm256_sub_epi32(_mm256_xor_si256(value, mask), mask);
+				}
+				const auto q = _mm256_permutevar8x32_epi32(value, _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7));
+				const auto q01 = _mm256_castsi256_si128(q), q23 = _mm256_extracti128_si256(q, 1);
+				_mm_storel_epi64(reinterpret_cast<__m128i *>(out[0] + done), q01);
+				_mm_storeh_pd(reinterpret_cast<double *>(out[1] + done), _mm_castsi128_pd(q01));
+				_mm_storel_epi64(reinterpret_cast<__m128i *>(out[2] + done), q23);
+				_mm_storeh_pd(reinterpret_cast<double *>(out[3] + done), _mm_castsi128_pd(q23));
+			}
+		}
+		for (int k = 0; k < 4; ++k) streams[k] = p[k];
+		return done;
+	}
+
+	template <bool Signed = false, class Emit>
+	static std::size_t chunk_blocks(const char *&p, const char *limit, std::size_t count, unsigned *const (&out)[4], Emit &&emit) {
+		const auto bytes = std::min({kChunk, 2 * (count - 32), std::size_t(limit - p) - 64}) & ~std::size_t(3);
+		const std::size_t stream = bytes / 4;
+		const char *p1 = after_separator(p + stream), *p2 = after_separator(p + 2 * stream);
+		const char *p3 = after_separator(p + 3 * stream), *last = after_separator(p + bytes);
+		if (!p1 || !p2 || !p3 || !last) return 0;
+		const char *s[4] = {p, p1, p2, p3}, *const end[4] = {p1, p2, p3, last};
+		auto invalid = _mm256_setzero_si256();
+		const auto done = lockstep<Signed>(s, end, out, invalid);
+		bool bad = !_mm256_testz_si256(invalid, invalid);
+		std::size_t n[4];
+		for (int k = 0; k < 4; ++k) {
+			n[k] = done;
+			while (s[k] < end[k] && n[k] < kCapacity) out[k][n[k]++] = one<Signed>(s[k], bad);
+			bad |= s[k] != end[k];
+		}
+		const auto parsed = n[0] + n[1] + n[2] + n[3];
+		if (bad || parsed > count) return 0;
+		for (int k = 0; k < 4; ++k) emit(out[k], n[k]);
+		p = last;
+		return parsed;
+	}
+
+	static std::size_t chunk(const char *&p, const char *limit, unsigned *dst, std::size_t count, unsigned *scratch) {
+		unsigned *const out[4] = {dst, scratch, scratch + kCapacity, scratch + 2 * kCapacity};
+		bool first = true;
+		unsigned *next = dst;
+		return chunk_blocks(p, limit, count, out, [&](const unsigned *values, std::size_t n) {
+			if (!first) std::memcpy(next, values, n * sizeof(unsigned));
+			first = false;
+			next += n;
+		});
+	}
+
+	template <bool Signed = false, class Emit>
+	static void read_blocks(FastInput &in, std::size_t count, Emit emit) {
+		std::unique_ptr<unsigned[]> scratch;
+		std::size_t done = 0;
+		bool chunks = true;
+		while (done < count) {
+			const char *p = in.current;
+			while (p != in.end && static_cast<unsigned char>(*p) <= ' ') ++p;
+			while (chunks && count - done >= 1024 && in.end - p >= 1088) {
+				if (!scratch) scratch = std::make_unique_for_overwrite<unsigned[]>(4 * kCapacity);
+				unsigned *const out[4] = {scratch.get(), scratch.get() + kCapacity, scratch.get() + 2 * kCapacity, scratch.get() + 3 * kCapacity};
+				const auto parsed = chunk_blocks<Signed>(p, in.end, count - done, out, emit);
+				if (!parsed) {
+					chunks = false;
+					break;
+				}
+				done += parsed;
+			}
+			unsigned tail[64];
+			std::size_t used = 0;
+			while (!Signed && done + 2 <= count && in.end - p >= 32) {
+				const char *next = p;
+				auto invalid = _mm256_setzero_si256();
+				const auto groups = two(next, invalid);
+				if (!_mm256_testz_si256(invalid, invalid)) break;
+				const auto halves = _mm256_madd_epi16(_mm256_packus_epi32(groups, groups), _mm256_set1_epi32(0x00012710));
+				const unsigned h0 = _mm256_extract_epi32(halves, 0), l0 = _mm256_extract_epi32(halves, 1);
+				const unsigned h1 = _mm256_extract_epi32(halves, 4), l1 = _mm256_extract_epi32(halves, 5);
+				if (h0 > 42 || (h0 == 42 && l0 > 94967295) || h1 > 42 || (h1 == 42 && l1 > 94967295)) break;
+				tail[used++] = h0 * 100000000 + l0;
+				tail[used++] = h1 * 100000000 + l1;
+				if (used == 64) {
+					emit(tail, used);
+					used = 0;
+				}
+				done += 2;
+				p = next;
+			}
+			if (used) emit(tail, used);
+			in.current = p;
+			if (done < count) {
+				std::conditional_t<Signed, std::int32_t, unsigned> value = 0;
+				in.read(value);
+				emit(reinterpret_cast<unsigned *>(&value), 1);
+				++done;
+			}
+		}
+	}
+
+	static void read(FastInput &in, unsigned *out, std::size_t count) {
+		read_blocks(in, count, [&](const unsigned *values, std::size_t n) {
+			std::memcpy(out, values, n * sizeof(unsigned));
+			out += n;
+		});
+	}
+
+};
+}
+#pragma GCC pop_options
+#endif
+
+
+namespace fast_io_detail {
+template <class Emit, class T, std::size_t... I>
+void emit_record(Emit &emit, const T *values, std::index_sequence<I...>) {
+	emit(values[I]...);
+}
+}
+
+template <class Emit>
+void read_unsigned_blocks(FastInput &input, std::size_t count, Emit emit) {
+#if CP_GCC_LINUX64
+	if (__builtin_cpu_supports("avx2")) {
+		fast_io_detail::BulkInput::read_blocks(input, count, emit);
+		return;
+	}
+#endif
+	std::uint32_t values[64];
+	while (count) {
+		const auto n = std::min<std::size_t>(count, 64);
+		for (std::size_t i = 0; i < n; ++i) input.read(values[i]);
+		emit(values, n);
+		count -= n;
+	}
+}
+
+inline void read_unsigned(FastInput &input, std::span<std::uint32_t> out) {
+	read_unsigned_blocks(input, out.size(), [&](const std::uint32_t *values, std::size_t count) {
+		std::memcpy(out.data(), values, count * sizeof(std::uint32_t));
+		out = out.subspan(count);
+	});
+}
+
+template <std::size_t Fields, class Emit>
+void read_unsigned_records(FastInput &input, std::size_t count, Emit emit) {
+	static_assert(Fields > 0);
+	if (count > std::numeric_limits<std::size_t>::max() / Fields) throw std::length_error("input size");
+	std::array<std::uint32_t, Fields> pending;
+	std::size_t used = 0;
+	constexpr auto indices = std::make_index_sequence<Fields>();
+	read_unsigned_blocks(input, count * Fields, [&](const std::uint32_t *values, std::size_t n) {
+		std::size_t i = 0;
+		if (used) {
+			while (used < Fields && i < n) pending[used++] = values[i++];
+			if (used == Fields) {
+				fast_io_detail::emit_record(emit, pending.data(), indices);
+				used = 0;
+			}
+		}
+		for (; i < n && n - i >= Fields; i += Fields) fast_io_detail::emit_record(emit, values + i, indices);
+		while (i < n) pending[used++] = values[i++];
+	});
+}
+
+template <class Emit>
+void read_signed_blocks(FastInput &input, std::size_t count, Emit emit) {
+#if CP_GCC_LINUX64
+	if (__builtin_cpu_supports("avx2")) {
+		fast_io_detail::BulkInput::read_blocks<true>(input, count, [&](const unsigned *values, std::size_t n) {
+			emit(reinterpret_cast<const std::int32_t *>(values), n);
+		});
+		return;
+	}
+#endif
+	std::int32_t values[64];
+	while (count) {
+		const auto n = std::min<std::size_t>(count, 64);
+		for (std::size_t i = 0; i < n; ++i) input.read(values[i]);
+		emit(values, n);
+		count -= n;
+	}
+}
+
+template <std::size_t Fields, class Emit>
+void read_signed_records(FastInput &input, std::size_t count, Emit emit) {
+	static_assert(Fields > 0);
+	if (count > std::numeric_limits<std::size_t>::max() / Fields) throw std::length_error("input size");
+	std::array<std::int32_t, Fields> pending;
+	std::size_t used = 0;
+	constexpr auto indices = std::make_index_sequence<Fields>();
+	read_signed_blocks(input, count * Fields, [&](const std::int32_t *values, std::size_t n) {
+		std::size_t i = 0;
+		if (used) {
+			while (used < Fields && i < n) pending[used++] = values[i++];
+			if (used == Fields) {
+				fast_io_detail::emit_record(emit, pending.data(), indices);
+				used = 0;
+			}
+		}
+		for (; i < n && n - i >= Fields; i += Fields) fast_io_detail::emit_record(emit, values + i, indices);
+		while (i < n) pending[used++] = values[i++];
+	});
+}
+
+
+#line 4 "components/fast_io_residue_input.hpp"
+#include <optional>
+namespace fast_io_detail {
+#if CP_GCC_LINUX64
+#pragma GCC push_options
+_Pragma("GCC target(\"avx2\")")
+#pragma GCC optimize("O3")
+struct ResidueParser {
+	struct alignas(32) Shuffle {
+		std::array<signed char, 32> first, second;
+	};
+	static constexpr auto slot = [](std::uint64_t mask) { return mask * 10057736131028012495ULL >> 56; };
+	static inline constexpr auto table = [] {
+		struct {
+			Shuffle controls[256];
+			std::uint64_t keys[256];
+		} t{};
+		for (auto &key : t.keys) key = ~std::uint64_t(0);
+		for (int i = 0; i < 81; ++i) {
+			Shuffle row;
+			row.first.fill(-1);
+			row.second.fill(-1);
+			std::uint64_t mask = 0;
+			int start = 0, code = i;
+			for (int j = 0; j < 4; ++j, code /= 3) {
+				const int n = 7 + code % 3;
+				auto &v = j % 2 ? row.second : row.first;
+				for (int k = 0; k < n; ++k) v[16 * (1 + j / 2) - n + k] = start + k - 8 * j;
+				mask |= 1ULL << (start + n);
+				start += n + 1;
+			}
+			assert(t.keys[slot(mask)] == ~std::uint64_t(0));
+			t.keys[slot(mask)] = mask;
+			t.controls[slot(mask)] = row;
+		}
+		return t;
+	}();
+	static __m256i load(const char *p) { return _mm256_loadu_si256(reinterpret_cast<const __m256i *>(p)); }
+	static unsigned separators(__m256i bytes) {
+		return _mm256_movemask_epi8(_mm256_cmpgt_epi8(_mm256_set1_epi8(' ' + 1), bytes));
+	}
+	static __m256i groups(__m256i bytes, const std::array<signed char, 32> &row) {
+		const auto order = _mm256_load_si256(reinterpret_cast<const __m256i *>(row.data()));
+		const auto digits = _mm256_shuffle_epi8(_mm256_sub_epi8(bytes, _mm256_set1_epi8('0')), order);
+		return _mm256_madd_epi16(_mm256_maddubs_epi16(digits, _mm256_set1_epi16(0x010a)), _mm256_set1_epi32(0x00010064));
+	}
+	static __m256 halves(__m256i a, __m256i b, const Shuffle &row) {
+		const auto pairs = _mm256_packus_epi32(groups(a, row.first), groups(b, row.second));
+		return _mm256_castsi256_ps(_mm256_madd_epi16(pairs, _mm256_set1_epi32(0x00012710)));
+	}
+	static __m256i join(__m256 x, __m256 y) {
+		const auto high = _mm256_castps_si256(_mm256_shuffle_ps(x, y, 0x88));
+		const auto low = _mm256_castps_si256(_mm256_shuffle_ps(x, y, 0xdd));
+		const auto values = _mm256_add_epi32(_mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)), low);
+		return _mm256_permute4x64_epi64(values, 0xd8);
+	}
+	static bool nine(const char *p, unsigned *out) {
+		const auto a = load(p), b = load(p + 8), c = load(p + 40), d = load(p + 48);
+		constexpr unsigned m0 = (1u << 9) | (1u << 19) | (1u << 29), m1 = (m0 >> 8) | (1u << 31);
+		constexpr auto &row = table.controls[slot(m0 | (1ULL << 39))];
+		const auto bad = (separators(a) ^ m0) | (separators(b) ^ m1) | (separators(c) ^ m0) | (separators(d) ^ m1);
+		if (bad) return false;
+		_mm256_storeu_si256(reinterpret_cast<__m256i *>(out), join(halves(a, b, row), halves(c, d, row)));
+		return true;
+	}
+	static bool one(const char *p, unsigned *out) {
+		const auto bytes = load(p);
+		if (separators(bytes) != 0xaaaaaaaa) return false;
+		const auto digits = _mm256_and_si256(bytes, _mm256_set1_epi16(15));
+		_mm256_storeu_si256(reinterpret_cast<__m256i *>(out), _mm256_cvtepu16_epi32(_mm256_castsi256_si128(digits)));
+		_mm256_storeu_si256(reinterpret_cast<__m256i *>(out + 8), _mm256_cvtepu16_epi32(_mm256_extracti128_si256(digits, 1)));
+		return true;
+	}
+	[[gnu::always_inline]] static __m256 four(const char *&p, std::uint64_t &mismatch) {
+		const auto a = load(p), b = load(p + 8);
+		const unsigned low = separators(a) & 0x7fffffffu, high = separators(b) & 0xff800000u;
+		const auto mask = low | (std::uint64_t(high & -high) << 8);
+		const auto i = slot(mask);
+		mismatch |= table.keys[i] ^ mask;
+		p += std::countr_zero(high) + 9;
+		return halves(a, b, table.controls[i]);
+	}
+	[[gnu::always_inline]] static bool pair(const char *&a, const char *&b, unsigned *x, unsigned *y, unsigned &fails) {
+		std::uint64_t mismatch = 0;
+		const char *s = a, *t = b;
+		const auto v = join(four(s, mismatch), four(t, mismatch));
+		if (mismatch) [[unlikely]] {
+			if (!fails) return false;
+			--fails;
+			bool bad = false;
+			for (int k = 0; k < 4; ++k) {
+				x[k] = BulkInput::one(a, bad);
+				y[k] = BulkInput::one(b, bad);
+			}
+			return !bad;
+		}
+		_mm_storeu_si128(reinterpret_cast<__m128i *>(x), _mm256_castsi256_si128(v));
+		_mm_storeu_si128(reinterpret_cast<__m128i *>(y), _mm256_extracti128_si256(v, 1));
+		a = s;
+		b = t;
+		return true;
+	}
+	[[gnu::noinline]] static void varied(const char *&p, const char *limit, unsigned *&out, std::size_t &count) {
+		constexpr std::size_t stream = 32768;
+		alignas(32) unsigned scratch[3][stream / 2 + 32];
+		while (count >= 1024 && limit - p >= 1088) {
+			const auto len = std::min({stream, (count - 64) / 2, std::size_t(limit - p - 128) / 4});
+			const char *cur[4] = {p}, *end[4];
+			unsigned *dst[4] = {out, scratch[0], scratch[1], scratch[2]};
+			for (int i = 0; i < 4; ++i) {
+				end[i] = BulkInput::after_separator(p + (i + 1) * len);
+				if (!end[i]) return;
+				if (i != 3) cur[i + 1] = end[i];
+			}
+			unsigned done = 0, fails = len / 512 + 4;
+			for (;;) {
+				auto left = end[0] - cur[0];
+				for (int i = 1; i < 4; ++i) left = std::min(left, end[i] - cur[i]);
+				if (left < 44) break;
+				for (auto steps = left / 44; steps; --steps, done += 4) {
+					if (!pair(cur[0], cur[1], dst[0] + done, dst[1] + done, fails)) return;
+					if (!pair(cur[2], cur[3], dst[2] + done, dst[3] + done, fails)) return;
+				}
+			}
+			bool bad = false;
+			unsigned total = 0;
+			for (int i = 0; i < 4; ++i) {
+				unsigned n = done;
+				while (cur[i] < end[i] && !bad) dst[i][n++] = BulkInput::one(cur[i], bad);
+				if (bad || cur[i] != end[i] || total + n > count) return;
+				if (i) std::memcpy(out + total, dst[i], n * sizeof(unsigned));
+				total += n;
+			}
+			count -= total;
+			out += total;
+			p = end[3];
+		}
+	}
+	static std::size_t read(const char *&p, const char *limit, unsigned *out, std::size_t count) {
+		while (p != limit && static_cast<unsigned char>(*p) <= ' ') ++p;
+		while (count >= 8 && limit - p >= 80 && nine(p, out)) p += 80, out += 8, count -= 8;
+		while (count >= 16 && limit - p >= 32 && one(p, out)) p += 32, out += 16, count -= 16;
+		if (count >= 1024) varied(p, limit, out, count);
+		return count;
+	}
+};
+#pragma GCC pop_options
+
+class ResidueInput {
+	friend struct U64Parser;
+	std::optional<FastInput> fallback;
+	const char *p = "", *end = p;
+	void *mapping = MAP_FAILED;
+	std::size_t size = 0;
+
+public:
+	explicit ResidueInput(FILE *file = stdin, std::size_t populate_limit = 1u << 24) {
+		struct stat st;
+		const auto offset = ftello(file);
+		const int fd = fileno(file);
+		if (__builtin_cpu_supports("avx2") && fd >= 0 && offset >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > offset) {
+			size = st.st_size;
+			const int flags = offset == 0 && size <= populate_limit ? MAP_PRIVATE | MAP_POPULATE : MAP_PRIVATE;
+			mapping = mmap(nullptr, size, PROT_READ, flags, fd, 0);
+			if (mapping != MAP_FAILED) {
+				p = static_cast<const char *>(mapping) + offset;
+				end = static_cast<const char *>(mapping) + size;
+				return;
+			}
+		}
+		fallback.emplace(file);
+	}
+	~ResidueInput() {
+		if (mapping != MAP_FAILED) munmap(mapping, size);
+	}
+	template<class T>
+	bool read(T &value) {
+		if (fallback) return fallback->read(value);
+		while (p != end && static_cast<unsigned char>(*p) <= ' ') ++p;
+		auto r = std::from_chars(p, end, value);
+		p = r.ptr;
+		return r.ec == std::errc{};
+	}
+	friend void read_unsigned(ResidueInput &input, std::span<unsigned> values) {
+		if (!input.fallback) {
+			const auto left = ResidueParser::read(input.p, input.end, values.data(), values.size());
+			values = values.last(left);
+			if (left < 1024) {
+				for (auto &v : values) input.read(v);
+				return;
+			}
+			input.fallback.emplace(std::string_view(input.p, input.end - input.p));
+		}
+		::read_unsigned(*input.fallback, values);
+	}
+};
+#else
+using ResidueInput = FastInput;
+#endif
+}
+
+#line 1 "test/fixtures/fps_bulk_io.hpp"
+
+
+
 #line 1 "fps/fps.hpp"
 
 
@@ -260,8 +890,7 @@ public:
 #include <initializer_list>
 #line 9 "components/ntt.hpp"
 #include <new>
-#line 11 "components/ntt.hpp"
-#include <utility>
+#line 12 "components/ntt.hpp"
 #include <vector>
 
 #line 1 "components/mint_arithmetic.hpp"
@@ -273,32 +902,6 @@ public:
 
 
 #line 1 "math/mint.hpp"
-
-
-#line 1 "components/compiler_features.hpp"
-
-
-
-#if defined(__x86_64__) || defined(__i386__)
-#define CP_X86 1
-#else
-#define CP_X86 0
-#endif
-#if CP_X86 && defined(__GNUC__) && !defined(__clang__)
-#define CP_GCC_X86 1
-#else
-#define CP_GCC_X86 0
-#endif
-#if CP_X86 && (defined(__GNUC__) || defined(__clang__))
-#define CP_GNU_X86 1
-#else
-#define CP_GNU_X86 0
-#endif
-#if CP_GCC_X86 && defined(__linux__) && defined(__x86_64__)
-#define CP_GCC_LINUX64 1
-#else
-#define CP_GCC_LINUX64 0
-#endif
 
 
 #line 5 "math/mint.hpp"
@@ -888,6 +1491,20 @@ struct NTT : mint_detail::Ops {
 		for (int i = count; i < n; ++i) dst[i] = T::word(src[i]).inv().v;
 	}
 	__attribute__((target("avx2"))) static void inverse_sequence8(U *dst, int first, int n) {
+		if (n >= 8192 && n - first >= 4096) {
+			const int split = n - (n + first + 63) / 64 * 32;
+			inverse_sequence8(dst + split, first + split, n - split);
+			for (int i = split - 8; i >= 8; i -= 8) {
+				I8 x, y;
+				load_pairs(dst + first + 2 * i, x, y);
+				store8(dst + i, add8(x, x));
+			}
+			for (int i = 7; i >= 0; --i) {
+				const U x = dst[first + 2 * i];
+				dst[i] = add(x, x);
+			}
+			return;
+		}
 		if (n >= 4096) {
 			const int count = n / 32 * 32;
 			const I8 step = _mm256_set1_epi32(in(32));
@@ -1563,8 +2180,6 @@ inline mint horner(const mint* a, std::size_t n, mint x) {
 
 
 
-#line 6 "components/fps_workspace.hpp"
-#include <limits>
 #line 9 "components/fps_workspace.hpp"
 #if defined(__linux__)
 #include <sys/mman.h>
@@ -2238,8 +2853,6 @@ struct SparseSeries : SparseBase<SparseSeries> {
 
 #line 11 "components/fps_blocked.hpp"
 #include <cstdlib>
-#line 13 "components/fps_blocked.hpp"
-#include <span>
 #line 16 "components/fps_blocked.hpp"
 
 #if CP_GCC_LINUX64
@@ -2635,6 +3248,7 @@ struct InverseProductSumBottom {
 	}
 };
 
+template<bool Raw = false>
 struct ForwardProductBottom {
 	static constexpr bool kForward = true, kInverse = false;
 	ProductBottom product;
@@ -2647,8 +3261,11 @@ struct ForwardProductBottom {
 			if (j + 1 < count) product.prepare(a + 32, first + j + 1, window[(j + 1) & 1]);
 			const Word* b = product.b + 8 * (4 * (first + j) - product.origin);
 #pragma GCC unroll 4
-			for (int t = 0; t < 4; ++t)
-				store(a + 8 * t, reduce(times(leaf_product(window[j & 1][t], b + 8 * t), undo_montgomery), kP));
+			for (int t = 0; t < 4; ++t) {
+				Vec x = leaf_product(window[j & 1][t], b + 8 * t);
+				if constexpr (!Raw) x = reduce(times(x, undo_montgomery), kP);
+				store(a + 8 * t, x);
+			}
 		}
 	}
 };
@@ -2942,7 +3559,7 @@ public:
 	void forward_product(ConstWords in, size_t shift, Words out,
 						ConstWords b) const {
 		const detail::ProductBottom product{roots_, inverse_roots_, b.data()};
-		run(out, source(in, shift, out.size()), detail::ForwardProductBottom{product}, 0, Half::kBoth);
+		run(out, source(in, shift, out.size()), detail::ForwardProductBottom<>{product}, 0, Half::kBoth);
 	}
 
 	void multiply(Words a, ConstWords b) const {
@@ -3026,18 +3643,19 @@ inline Vec montgomery(Vec a, Vec b) { return mint_detail::Ops::mul8(a, b); }
 
 class Indices {
 public:
-	explicit Indices(size_t k) {
+	explicit Indices(size_t k, Word step = 1) {
 		alignas(32) Word x[8];
-		for (Word i = 0; i < 8; ++i) x[i] = Word((std::uint64_t(k + i) << 32) % kP);
+		for (Word i = 0; i < 8; ++i) x[i] = multiply_mod(Word((k + i * std::uint64_t(step)) % kP), kR);
 		value_ = load(x);
+		step_ = broadcast(multiply_mod(step, kStep));
 	}
 
 	Vec value() const { return value_; }
-	void next() { value_ = reduce(add(value_, broadcast(kStep)), kP); }
+	void next() { value_ = reduce(add(value_, step_), kP); }
 
 private:
 	static constexpr Word kStep = Word((std::uint64_t(8) << 32) % kP);
-	Vec value_;
+	Vec value_, step_;
 };
 
 inline Word scalar_inverse(Word x) { return ntt::power(x, kP - 2); }
@@ -3117,17 +3735,24 @@ template <class T> inline detail::Vec coefficients(span<const T> f, size_t at) {
 	else return value;
 }
 
-template <class T> inline void derivative_impl(span<const T> f, Words d) {
-	using namespace detail;
-	const size_t n = d.size(), full = min(n, f.size() > 0 ? f.size() - 1 : 0) / 8 * 8;
-	Indices index(1);
-	for (size_t i = 0; i < full; i += 8, index.next())
-		store_unaligned(d.data() + i, canonical(montgomery(coefficients(f, i + 1), index.value())));
-	for (size_t i = full; i < n; ++i)
-		d[i] = i + 1 < f.size() ? multiply_mod(Word(i + 1), mint_scalar(f[i + 1])) : 0;
+namespace detail {
+template <class T> inline void derivative_block(span<const T> f, size_t first, size_t count,
+									Word* out, const Word* sub, Word scale) {
+	const size_t inside = f.size() > first ? min(count, f.size() - first) : 0, full = inside / 8 * 8;
+	Indices index(multiply_mod(Word(first), scale), scale);
+	for (size_t c = 0; c < full; c += 8) {
+		const Vec d = reduce(montgomery(coefficients(f, first + c), index.value()), kP);
+		store_unaligned(out + c, sub ? difference(d, load(sub + c)) : d);
+		index.next();
+	}
+	for (size_t c = full; c < count; ++c) {
+		const Word d = c < inside ? multiply_mod(multiply_mod(Word(first + c), scale), mint_scalar(f[first + c])) : 0;
+		out[c] = sub ? (d + kP - sub[c]) % kP : d;
+	}
+}
 }
 
-inline void derivative(ConstWords f, Words d) { derivative_impl(f, d); }
+inline void derivative(ConstWords f, Words d) { detail::derivative_block(f, 1, d.size(), d.data(), nullptr, 1); }
 
 inline void divide_by_index(ConstWords a, size_t first, Words q) {
 	if (a.size() != q.size() || first == 0 || first + a.size() > kModulus) std::abort();
@@ -3211,20 +3836,6 @@ inline size_t log_block(size_t n) {
 }
 
 inline size_t log_blocks(size_t n) { return (n - 1 + log_block(n) - 1) / log_block(n); }
-
-template <class T> inline void subtract_derivative(span<const T> f, size_t first, size_t count,
-									Word* out, size_t size) {
-	const size_t inside = f.size() > first + 1 ? min(count, f.size() - first - 1) : 0, full = inside / 8 * 8;
-	Indices index(first + 1);
-	for (size_t c = 0; c < full; c += 8, index.next()) {
-		const Vec d = canonical(montgomery(coefficients(f, first + 1 + c), index.value()));
-		store_unaligned(out + c, reduce(_mm256_sub_epi32(add(d, broadcast(kP)), load_unaligned(out + size + c)), kP));
-	}
-	for (size_t c = full; c < count; ++c) {
-		const Word d = c < inside ? multiply_mod(Word(first + 1 + c), mint_scalar(f[first + 1 + c])) : 0;
-		out[c] = (d + kP - out[size + c]) % kP;
-	}
-}
 
 struct ToeplitzBottom {
 	static constexpr bool kForward = false, kInverse = true;
@@ -3326,13 +3937,9 @@ inline void mint_forward(const Transform& t, span<const mint> f, Words out) {
 	transform_with(out, MintSource(f), ForwardBottom{t.roots()}, t.roots(), t.inverse_roots(), 0, Half::kBoth);
 }
 
-struct NoLogTransform {
-	void operator()(size_t, ConstWords) const {}
-};
-
-template <class Input, class Sink, class Transformed = NoLogTransform>
+template <bool Euler = false, class Input, class Sink, class Transformed = std::nullptr_t>
 [[gnu::always_inline]] inline void log_derivative(const Transform& t, Input f, size_t n,
-												Words scratch, ConstWords prefix, const Sink& sink, const Transformed& transformed = {}) {
+												Words scratch, ConstWords prefix, const Sink& sink, const Transformed& transformed = {}, Word scale = 1, Words tail = {}) {
 	const size_t k = log_block(n), len = 2 * k, blocks = log_blocks(n);
 	const auto buffer = [&scratch, len](size_t i) __attribute__((target("avx2"))) { return scratch.subspan(i * Arena::footprint(len), len); };
 	const Words ht = buffer(0), q0 = buffer(blocks);
@@ -3347,10 +3954,8 @@ template <class Input, class Sink, class Transformed = NoLogTransform>
 	}
 	for (size_t j = 0; j < blocks; ++j) {
 		const size_t first = j * k, count = min(k, n - 1 - first);
-		const Words work = j == 0 ? q0 : buffer(blocks + 1);
-		if (j == 0) {
-			derivative_impl(f.first(min(f.size(), count + 1)), work.first(count));
-		} else {
+		const Words work = j == 0 ? q0 : Euler && j == 3 ? tail : buffer(blocks + 1);
+		if (j) {
 			if (j == 1) {
 				t.inverse_product(window(1), q0, work, Half::kUpper);
 			} else if (blocks == 3) {
@@ -3361,26 +3966,27 @@ template <class Input, class Sink, class Transformed = NoLogTransform>
 											work.data(), window(3).data()},
 							work, Half::kUpper);
 			} else {
-				const InverseProductBottom product{{t.roots(), t.inverse_roots(), work.data()}, window(1).data()};
+				const InverseProductBottom product{{t.roots(), t.inverse_roots(), buffer(blocks + 1).data()}, window(1).data()};
 				t.inverse_with(SideProductBottom{product, window(3).data()}, work, Half::kUpper);
 			}
-			subtract_derivative(f, first, count, work.data(), k);
+		}
+		derivative_block(f, Euler ? first : first + 1, count, work.data(), j ? work.data() + k : nullptr, scale);
+		if constexpr (Euler) {
+			if (j + 1 == blocks && blocks >= 3) {
+				const ProductBottom product{t.roots(), t.inverse_roots(), ht.data()};
+				transform_with(tail, Source(work.data(), count, 0), ForwardProductBottom<true>{product},
+							   t.roots(), t.inverse_roots(), 0, Half::kBoth);
+				break;
+			}
 		}
 		t.cyclic_product(work.first(count), 0, work, ht, Half::kLower);
 		sink(first, ConstWords(work.first(count)));
 		if (j + 1 < blocks) {
 			t.forward(work.first(k), 0, work);
-			transformed(j, ConstWords(work));
+			if constexpr (Euler) transformed(j, ConstWords(work));
 		}
 	}
 }
-
-template <class Sink, class Transformed = NoLogTransform>
-[[gnu::always_inline]] inline void log_derivative(const Transform& t, ConstWords f, size_t n,
-		Words scratch, const Sink& sink, const Transformed& transformed = {}) {
-	log_derivative(t, f, n, scratch, f, sink, transformed);
-}
-
 
 inline int log_derivative_log(size_t n) { return countr_zero(2 * log_block(n)); }
 
@@ -3398,7 +4004,7 @@ inline void log(const Transform& t, ConstWords f, Words g,
 	using namespace detail;
 	const size_t n = g.size();
 	if (n <= kLogBase) return log_direct(f, g);
-	log_derivative(t, f, n, scratch, [g](size_t first, ConstWords q) __attribute__((target("avx2"))) {
+	log_derivative(t, f, n, scratch, f, [g](size_t first, ConstWords q) __attribute__((target("avx2"))) {
 		detail::divide_by_index(first + 1, g.subspan(first + 1, q.size()), [q](size_t i) __attribute__((target("avx2"))) { return load(q.data() + i); });
 	});
 	g[0] = 0;
@@ -3447,7 +4053,7 @@ inline void native_log(const mint *in, size_t input, vector<mint> &out, size_t n
 		else append_fps_words<false>(out, values, q.size());
 	};
 	if (direct) detail::log_derivative(t, span<const mint>(in, c), n, scratch, f, sink);
-	else detail::log_derivative(t, f, n, scratch, sink);
+	else detail::log_derivative(t, ConstWords(f), n, scratch, f, sink);
 }
 }
 }
@@ -3502,7 +4108,7 @@ inline int exp_log(size_t n) { return countr_zero(detail::exp_length(n)) - 1; }
 namespace detail {
 
 struct QTransforms {
-	ConstWords low, block2;
+	ConstWords low, block2, tail;
 };
 struct NoQTransforms {};
 
@@ -3543,18 +4149,14 @@ template <class Given>
 												 Words work, const Given& given) {
 	const size_t n = g.size(), half = m / 2, rest = n - m, count = min(rest, half);
 	const bool upper = rest > half;
-	const Words g0t = gt.first(m), glt = gt.subspan(m, m), own = w.first(m), r = w.subspan(m, m);
+	const Words g0t = gt.first(m), glt = gt.subspan(m, m), own = w.subspan(m), r = w.first(m);
 	ConstWords qt = own, q2t = lo;
-	bool given_low = false, given_block2 = false;
-	if constexpr (std::is_same_v<Given, QTransforms>) {
-		given_low = !given.low.empty(), given_block2 = !given.block2.empty();
-		if (given_low) qt = given.low;
-		if (given_block2) q2t = given.block2;
-	}
+	constexpr bool power = std::is_same_v<Given, QTransforms>;
+	if constexpr (power) qt = given.low, q2t = given.block2;
 	const auto q = [g](size_t i) __attribute__((target("avx2"))) { return load_padded(g, i); };
 	if (first) t.forward(g.first(half), 0, g0t);
 	t.forward(g.first(m), 0, glt);
-	if (given_low) {
+	if constexpr (power) {
 		t.inverse_product(qt, glt, r, upper ? Half::kBoth : Half::kLower);
 	} else if (upper) {
 		t.forward(lo, 0, own);
@@ -3563,17 +4165,25 @@ template <class Given>
 		t.cyclic_product(lo, 0, r, glt, Half::kLower);
 	}
 
-	t.forward(r.first(half), 0, work);
-	t.inverse_product(ht, work, work, Half::kLower);
+	const auto correct = [&](ConstWords in, Words to, bool last) __attribute__((target("avx2"))) {
+		if constexpr (power) {
+			if (last) {
+				t.forward(in, 0, to);
+				t.inverse_with(SideProductBottom{{{t.roots(), t.inverse_roots(), ht.data()}, to.data()}, given.tail.data()}, to, Half::kLower);
+				return;
+			}
+		}
+		t.cyclic_product(in, 0, to, ht, Half::kLower);
+	};
+	correct(r.first(half), work, !upper);
 	detail::divide_by_index(m, r.first(count), [&](size_t i) __attribute__((target("avx2"))) {
-		const Vec x = reduce(add(load(work.data() + i), q(m + i)), kP);
+		const Vec x = power && !upper ? load(work.data() + i) : reduce(add(load(work.data() + i), q(m + i)), kP);
 		return add(x, _mm256_sub_epi32(broadcast(kP), load(lo.data() + i)));
 	});
-	if (upper && !given_block2) t.forward(g.subspan(m, half), 0, lo);
-	t.forward(r.first(count), 0, work);
+	if (upper && !power) t.forward(g.subspan(m, half), 0, lo);
 	const Word scale = kInverseScales[1][countr_zero(m)];
-	const Source none(nullptr, 0, 0);
-	product_to(t, work, none, InverseProductBottom{{t.roots(), t.inverse_roots(), work.data()}, g0t.data()}, scale,
+	const ProductBottom product{t.roots(), t.inverse_roots(), g0t.data()};
+	product_to(t, work, Source(r.data(), count, 0), product, scale,
 			   Half::kLower, g.subspan(m, count));
 	if (!upper) return;
 
@@ -3586,12 +4196,10 @@ template <class Given>
 		const Vec sum = add(load(r.data() + i), load(work.data() + i));
 		store(r.data() + i, canonical(_mm256_sub_epi32(add(sum, broadcast(2 * kP)), xg)));
 	}
-	t.forward(r.subspan(half, half), 0, own);
-	t.inverse_product(ht, own, own, Half::kLower);
+	correct(r.subspan(half, half), work, true);
 	detail::divide_by_index(m + half, r.first(rest - half),
-							[&](size_t i) __attribute__((target("avx2"))) { return add(load(own.data() + i), q(m + half + i)); });
-	t.forward(r.first(rest - half), 0, own);
-	product_to(t, own, none, InverseProductBottom{{t.roots(), t.inverse_roots(), own.data()}, g0t.data()}, scale,
+							[&](size_t i) __attribute__((target("avx2"))) { return power ? load(work.data() + i) : add(load(work.data() + i), q(m + half + i)); });
+	product_to(t, work, Source(r.data(), rest - half, 0), product, scale,
 			   Half::kLower, g.subspan(m + half, rest - half));
 }
 
@@ -3604,7 +4212,8 @@ template <class Given = NoQTransforms>
 		scratch = scratch.subspan(Arena::footprint(words));
 		return s;
 	};
-	const Words h = take(len / 2), gt = take(len), ht = take(len / 2), w = take(len);
+	const Words h = take(len / 2), gt = take(len), ht = take(len / 2);
+	const Words w = take(std::is_same_v<Given, QTransforms> ? len / 2 : len);
 	size_t m = kExpBase;
 	inverse_direct(g, h.first(m / 2));
 	t.forward(h.first(m / 2), 0, ht.first(m));
@@ -3664,50 +4273,11 @@ inline void exp(const Transform& t, ConstWords f, Words g,
 
 namespace blocked_poly {
 
-namespace detail {
-
-template <bool kSum>
-void times_x(const Word* roots, const Word* a, const Word* b, Word e,
-			 Word alpha, Word beta, Words out) {
-	const size_t leaves = out.size() / 8;
-	const Factor scale(e);
-	const Vec rotate = _mm256_setr_epi32(7, 0, 1, 2, 3, 4, 5, 6), odd = _mm256_setr_epi32(0, -1, 0, -1, 0, -1, 0, -1);
-	const Word constants[2] = {(alpha + beta) % kP, (alpha + kP - beta) % kP};
-	for (size_t p = 0; p < leaves; p += 8) {
-		const bool upper = p >= leaves / 2;
-
-		const Factors r = entries(roots, p / 16 * 8);
-		const Vec pick = p % 16 ? _mm256_setr_epi32(4, 4, 5, 5, 6, 6, 7, 7) : _mm256_setr_epi32(0, 0, 1, 1, 2, 2, 3, 3);
-		const Vec rw = _mm256_permutevar8x32_epi32(r.w, pick), rq = _mm256_permutevar8x32_epi32(r.q, pick);
-		const Factors w{_mm256_blend_epi32(rw, _mm256_sub_epi32(broadcast(kP), rw), 0xAA), _mm256_xor_si256(rq, odd)};
-		Vec y[8];
-#pragma GCC unroll 8
-		for (size_t i = 0; i < 8; ++i) {
-			Vec c = load(a + 8 * (p + i));
-			if constexpr (kSum) c = upper ? difference(c, load(b + 8 * (p + i))) : reduce(add(c, load(b + 8 * (p + i))), kP);
-			y[i] = reduce(times(c, scale), kP);
-		}
-
-		const Vec t01 = _mm256_unpackhi_epi32(y[0], y[1]), t23 = _mm256_unpackhi_epi32(y[2], y[3]);
-		const Vec t45 = _mm256_unpackhi_epi32(y[4], y[5]), t67 = _mm256_unpackhi_epi32(y[6], y[7]);
-		const Vec u03 = _mm256_unpackhi_epi64(t01, t23), u47 = _mm256_unpackhi_epi64(t45, t67);
-		const Vec z = canonical(add(times(_mm256_permute2x128_si256(u03, u47, 0x31), w), broadcast(constants[upper])));
-		const Vec zh = _mm256_permute2x128_si256(z, z, 0x11);
-		const Vec lane0[8] = {z,  _mm256_srli_si256(z, 4),  _mm256_srli_si256(z, 8),  _mm256_srli_si256(z, 12),
-							  zh, _mm256_srli_si256(zh, 4), _mm256_srli_si256(zh, 8), _mm256_srli_si256(zh, 12)};
-#pragma GCC unroll 8
-		for (size_t i = 0; i < 8; ++i)
-			store(out.data() + 8 * (p + i), _mm256_blend_epi32(_mm256_permutevar8x32_epi32(y[i], rotate), lane0[i], 1));
-	}
-}
-
-}
-
-inline int power_log(size_t n) { return max(detail::log_derivative_log(n), exp_log(n)); }
+inline int power_log(size_t n) { return exp_log(n); }
 
 inline size_t power_scratch(size_t n) {
-	return 3 * Arena::footprint(detail::exp_length(n) / 2) +
-		   max(detail::log_derivative_scratch(n), detail::exp_newton_scratch(n));
+	const size_t stride = Arena::footprint(detail::exp_length(n) / 2);
+	return 3 * stride + max(5 * stride, detail::log_derivative_scratch(n + 1));
 }
 
 inline void power(const Transform& t, ConstWords f, Word e, Word c,
@@ -3716,51 +4286,37 @@ inline void power(const Transform& t, ConstWords f, Word e, Word c,
 	const size_t n = g.size(), m = exp_length(n) / 2, k = m / 2, stride = Arena::footprint(m);
 	if (f.empty() || f[0] == 0) std::abort();
 	const Words lo = scratch.first(m), rest = scratch.subspan(3 * stride);
-	const auto q = [&](size_t i) __attribute__((target("avx2"))) { return i < m ? lo.data() + i : g.data() + i; };
-	const Factor factor(e);
-
-	const bool reuse = m >= 128 && log_block(n) == k && log_blocks(n) >= 3;
-	const bool block2 = reuse && log_blocks(n) == 4 && n - m > k;
-	const Words qt = scratch.subspan(stride, reuse ? m : 0);
-	const Words q2t = scratch.subspan(2 * stride, block2 ? m : 0);
-	const Word* d0t = nullptr;
-	lo[0] = 0;
-	if (n >= 2)
-		log_derivative(
-			t, f, n, rest,
-			[&](size_t first, ConstWords d) __attribute__((target("avx2"))) {
-				size_t i = 0;
-				for (; i + 8 <= d.size(); i += 8) {
-					const size_t at = first + 1 + i;
-					const Vec x = reduce(times(load(d.data() + i), factor), kP);
-					if (at + 8 <= m || at >= m) {
-						store_unaligned(q(at), x);
-					} else {
-						alignas(32) Word words[8];
-						store(words, x);
-						for (size_t j = 0; j < 8; ++j) *q(at + j) = words[j];
-					}
+	const Words qt = scratch.subspan(stride, n > m ? m : 0);
+	const Words tail = scratch.subspan(2 * stride, m);
+	ConstWords q0, q2t;
+	log_derivative<true>(t, f, n + 1, rest, f,
+		[&](size_t first, ConstWords d) __attribute__((target("avx2"))) {
+			std::copy_n(d.data(), d.size(), (first < m ? lo : g).data() + first);
+		},
+		[&](size_t j, ConstWords dt) __attribute__((target("avx2"))) {
+			if (j == 0) q0 = dt;
+			if (j == 1) {
+				for (size_t i = 0; i < k; i += 8) {
+					store(qt.data() + i, reduce(add(load(q0.data() + i), load(dt.data() + i)), kP));
+					store(qt.data() + k + i, difference(load(q0.data() + k + i), load(dt.data() + k + i)));
 				}
-				for (; i < d.size(); ++i) *q(first + 1 + i) = multiply_mod(d[i], e);
-			},
-			[&](size_t j, ConstWords dt) __attribute__((target("avx2"))) {
-				if (j == 0) d0t = dt.data();
-				if (j == 1 && reuse) times_x<true>(t.roots(), d0t, dt.data(), e, kP - *q(m), 0, qt);
-				if (j == 2 && block2) times_x<false>(t.roots(), dt.data(), nullptr, e, *q(m), kP - *q(m + k), q2t);
-			});
+			}
+			if (j == 2) q2t = dt;
+		}, e, tail);
 	const Words start = g.first(min(n, kExpBase));
 	exp_direct(lo, start);
 	for (Word& x : start) x = multiply_mod(x, c);
-	if (n > kExpBase) exp_newton(t, lo, g, rest, QTransforms{qt, q2t});
+	if (n > kExpBase) exp_newton(t, lo, g, rest.first(5 * stride), QTransforms{qt, q2t, tail});
 }
 
 namespace detail {
-template <bool differentiated>
-[[gnu::noinline]] mint exp_tail_coefficient(const mint* in, size_t input, const mint* g, size_t n) {
+template <bool differentiated, bool Power = false>
+[[gnu::noinline]] mint exp_tail_coefficient(const mint* in, size_t input, const mint* g, size_t n, Word e = 0) {
 	const size_t count = min(n, input ? input - 1 : 0), full = count / 8 * 8;
 	const Vec reversed = _mm256_setr_epi32(7, 6, 5, 4, 3, 2, 1, 0);
 	Vec total = _mm256_setzero_si256();
-	Indices index(1);
+	const Word step = Power ? e + 1 : 1;
+	Indices index(Power ? (step + kP - Word(n)) % kP : 1, step);
 	size_t j = 0;
 	for (; j < full;) {
 		Vec even = _mm256_setzero_si256(), odd = even;
@@ -3784,7 +4340,8 @@ template <bool differentiated>
 	mint result = mint::word(Word(_mm_cvtsi128_si32(_mm256_castsi256_si128(total))));
 	for (; j < count; ++j) {
 		mint value = in[j + 1] * g[n - j - 1];
-		if constexpr (!differentiated) value *= mint(j + 1);
+		if constexpr (Power) value *= mint(step) * mint(j + 1) - mint(n);
+		else if constexpr (!differentiated) value *= mint(j + 1);
 		result += value;
 	}
 	return result / mint(n);
@@ -3846,19 +4403,28 @@ inline void native_exp(const mint *in, size_t input, vector<mint> &out, size_t n
 	native_exp_regular(in, input, out, n, differentiated);
 }
 
+inline size_t power_prefix(size_t n) {
+	const size_t m = std::bit_floor(n);
+	const size_t prefix = n >= m + m / 2 ? m + m / 2 : m;
+	return m >= 4096 && n - prefix <= 8 ? prefix : n;
+}
+
 inline void native_power(const mint *in, size_t input, vector<mint> &out, size_t n, Word e, mint c, size_t zeros = 0) {
-	const int lg = power_log(n);
-	const size_t size = min(input, n);
-	Arena arena(Transform::words(lg) + Arena::footprint(n) + Arena::footprint(power_scratch(n)));
+	const size_t prefix = power_prefix(n), start = out.size() + zeros;
+	const int lg = power_log(prefix);
+	Arena arena(Transform::words(lg) + Arena::footprint(prefix) + Arena::footprint(power_scratch(prefix)));
 	const Transform t(arena, lg);
-	auto g = arena.take(n), scratch = arena.take(power_scratch(n));
-	copy_coefficients(in, g.first(size));
-	power(t, g.first(size), e, min(c.v, c.v - mint::mod()), g, scratch);
-	if (zeros) {
-		prepare_fps_output(out, out.size() + zeros + n);
-		out.resize(out.size() + zeros);
-	}
-	append_fps_words<true>(out, g.data(), n);
+	auto g = arena.take(prefix), scratch = arena.take(power_scratch(prefix));
+	auto f = g.first(min(input, prefix));
+	copy_coefficients(in, f);
+	power(t, f, e, min(c.v, c.v - mint::mod()), g, scratch);
+	prepare_fps_output(out, start + n);
+	if (zeros) out.resize(start);
+	append_fps_words<true>(out, g.data(), prefix);
+	if (prefix == n) return;
+	const mint inv = in[0].inv();
+	for (size_t i = prefix; i < n; ++i)
+		out.push_back(inv * detail::exp_tail_coefficient<false, true>(in, input, out.data() + start, i, e));
 }
 }
 }
@@ -4014,6 +4580,33 @@ struct InverseSquareBottom {
 		}
 	}
 };
+
+inline vector<mint> small_power(span<const mint> f, unsigned e, size_t shift) {
+	assert(e == 3 || e == 4);
+	const size_t n = f.size(), len = 2 * std::bit_ceil(n);
+	const int lg = countr_zero(len);
+	Arena arena(Transform::words(lg) + (e == 3 ? 2 : 1) * Arena::footprint(len));
+	const Transform t(arena, lg);
+	auto a = arena.take(len), b = e == 3 ? arena.take(len) : a;
+	const auto square = [&](Words src) __attribute__((target("avx2"))) {
+		transform_with(b, Source(nullptr, 0, 0), InverseSquareBottom{t.roots(), t.inverse_roots(), src.data()},
+					   t.roots(), t.inverse_roots(), kInverseScales[0][lg], Half::kLower);
+	};
+	mint_forward(t, f, a);
+	square(a);
+	if (e == 3) {
+		transform_with(b, Source(b.data(), n, 0), ProductBottom{t.roots(), t.inverse_roots(), a.data()},
+					   t.roots(), t.inverse_roots(), kInverseScales[0][lg], Half::kLower);
+	} else {
+		t.forward(b.first(n), 0, b);
+		square(b);
+	}
+	vector<mint> out;
+	prepare_fps_output(out, shift + n);
+	out.resize(shift);
+	append_fps_words<true>(out, b.data(), n);
+	return out;
+}
 
 inline bool radix4(size_t nv) { return countr_zero(nv) % 2 == 0; }
 
@@ -4373,8 +4966,6 @@ inline bool remaining(std::span<const mint> a, unsigned value) {
 #pragma GCC pop_options
 #endif
 
-#line 13 "components/fps_convolution.hpp"
-#include <optional>
 #line 15 "components/fps_convolution.hpp"
 #if CP_GCC_LINUX64
 #pragma GCC push_options
@@ -5478,38 +6069,51 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T>, priva
 		else return export_work(import_work(*this).exp(deg));
 	}
 
-	F pow(long long k) const {
-		if constexpr (!is_native) return export_work(import_work(*this).pow(k));
+	F pow(long long k, int deg = -1) const {
+		if constexpr (!is_native) return export_work(import_work(*this).pow(k, deg));
 		else {
 			assert(k >= 0);
-			const int n = int(size());
+			const int n = deg < 0 ? int(size()) : deg;
 			if (n == 0) return {};
-			if (k == 0) {
-				F r(n);
-				r[0] = 1;
+			const int e = k % T::mod();
+			if (k <= 1 || (unsigned(n) <= T::mod() && e <= 1)) {
+				F r = e ? pre(n) : F{1};
+				if (k != e) r *= empty() ? T(0) : (*this)[0].pow(k - e);
+				r.resize(n);
 				return r;
 			}
-			if (k == 1) return *this;
+			const int last = std::min<int>(size(), (n - 1) / k + 1);
 			int first = 0;
-			while (first < n && (*this)[first] == T(0)) ++first;
-			if (first == n || first > (n - 1) / k) return F(n);
+			while (first < last && (*this)[first] == T(0)) ++first;
+			if (first == last) return F(n);
 			const int shift = first * k;
 			const int len = n - shift;
+			const int count = std::min<int>(size() - first, len);
 			const T lead = (*this)[first];
 			if (unsigned(len) < T::mod()) {
-				auto terms = Sparse::collect(data() + first, size() - first, len);
+				auto terms = Sparse::collect(data() + first, count, len);
 				if (terms.size() <= 12) return sparse_power(std::move(terms), first, shift, len, lead.pow(k), T(k));
 			}
-			if (k <= 4) {
-				F part;
-				if (first) part.assign(begin() + first, begin() + first + len);
-				const F &f = first ? part : *this;
-				F r = multiply(f, f);
-				r.resize(len);
-				if (k > 2) {
-					r = multiply(r, k == 3 ? f : r);
-					r.resize(len);
+			if (k <= 4 || (len <= (1 << 22) && e <= 4)) {
+#if CP_GCC_LINUX64
+				if (e >= 3 && count == len && len >= 1024 && len <= (1 << 22) && NTT::vectorized() &&
+					!fps_detail::multiply_detail::can_shorten(len, len, std::bit_ceil(unsigned(len))) &&
+					(*this)[first + len - 1] != 0 && !fps_detail::multiply_detail::constant::fits(*this, *this)) {
+					F r = fps_detail::blocked_poly::detail::small_power({data() + first, unsigned(len)}, e, shift);
+					if (e != k) r *= lead.pow(k - e);
+					return r;
 				}
+#endif
+				F part;
+				if (count < int(size())) part.assign(begin() + first, begin() + first + count);
+				const F &f = part.empty() ? *this : part;
+				F r = multiply(f, f);
+				if (e > 2) {
+					if (int(r.size()) > len) r.resize(len);
+					r = multiply(r, e == 3 ? f : r);
+				}
+				if (e != k) r *= lead.pow(k - e);
+				r.resize(len);
 				if (shift) r.insert(r.begin(), shift, T(0));
 				return r;
 			}
@@ -5517,11 +6121,11 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T>, priva
 #if CP_GCC_LINUX64
 			if (len >= 256 && len <= (1 << 24) && NTT::vectorized()) {
 				F r;
-				fps_detail::blocked_poly::native_power(data() + first, size() - first, r, len, T(k).val(), lead.pow(k), shift);
+				fps_detail::blocked_poly::native_power(data() + first, count, r, len, e, lead.pow(k), shift);
 				return r;
 			}
 #endif
-			F f(begin() + first, end());
+			F f(begin() + first, begin() + first + count);
 			f.resize(len);
 			f = f.log_derivative(len);
 			f *= T(k);
@@ -5714,402 +6318,6 @@ using fps = FormalPowerSeries<>;
 
 #line 1 "components/fps_io.hpp"
 
-
-
-#line 1 "components/fast_io_bulk.hpp"
-
-
-
-#line 5 "components/fast_io_bulk.hpp"
-
-#line 1 "components/fast_io_output.hpp"
-
-
-
-#line 7 "components/fast_io_output.hpp"
-
-namespace fast_io_detail {
-struct BulkOutput {
-	static char *small(char *out, std::uint32_t value) {
-		unsigned n = 1 + (value >= 10) + (value >= 100) + (value >= 1000);
-		if constexpr (std::endian::native == std::endian::little) {
-			std::uint32_t word;
-			std::memcpy(&word, FastOutput::quads[value].data(), 4);
-			word >>= (4 - n) * 8;
-			std::memcpy(out, &word, 4);
-		} else std::memcpy(out, FastOutput::quads[value].data() + 4 - n, n);
-		return out + n;
-	}
-	static char *number(char *out, std::uint32_t value) {
-		if (value >= 100000000) {
-			out = small(out, value / 100000000);
-			value %= 100000000;
-			std::memcpy(out, FastOutput::quads[value / 10000].data(), 4);
-			std::memcpy(out + 4, FastOutput::quads[value % 10000].data(), 4);
-			return out + 8;
-		}
-		if (value >= 10000) {
-			out = small(out, value / 10000);
-			std::memcpy(out, FastOutput::quads[value % 10000].data(), 4);
-			return out + 4;
-		}
-		return small(out, value);
-	}
-	template<std::size_t Fields, class Read>
-#if defined(__GNUC__) || defined(__clang__)
-	[[gnu::noinline]]
-#endif
-	static void records(FastOutput &out, std::size_t count, Read read) {
-		constexpr auto bytes = 11 * Fields;
-		constexpr auto block = std::max<std::size_t>(1, (1 << 16) / bytes);
-		for (std::size_t base = 0; base < count;) {
-			const auto n = std::min(count - base, block);
-			char *begin = out.reserve(n * bytes), *p = begin;
-			for (std::size_t i = 0; i < n; ++i) {
-				auto values = read(base + i);
-				for (std::size_t j = 0; j < Fields; ++j) {
-					p = number(p, std::uint32_t(values[j]));
-					*p++ = j + 1 == Fields ? '\n' : ' ';
-				}
-			}
-			out.length += p - begin;
-			base += n;
-		}
-	}
-	static void write(FastOutput &out, std::string_view text) {
-		if (text.size() <= (1 << 16)) return out.write(text);
-		if (out.length && !out.flush()) throw std::runtime_error("output failed");
-		std::size_t done = 0;
-		while (done < text.size()) {
-			const auto written = std::fwrite(text.data() + done, 1, text.size() - done, out.file);
-			if (!written) throw std::runtime_error("output failed");
-			done += written;
-		}
-	}
-};
-
-}
-
-template<std::size_t Fields, class Read>
-void write_unsigned_records(FastOutput &output, std::size_t count, Read read) {
-	static_assert(Fields > 0 && Fields <= std::numeric_limits<std::size_t>::max() / 11);
-	fast_io_detail::BulkOutput::records<Fields>(output, count, std::move(read));
-}
-
-
-#line 10 "components/fast_io_bulk.hpp"
-
-#if CP_GCC_LINUX64
-#include <immintrin.h>
-#pragma GCC push_options
-_Pragma("GCC target(\"avx2\")")
-#pragma GCC optimize("O3")
-namespace fast_io_detail {
-struct BulkInput {
-	alignas(32) static inline constexpr auto rows = [] {
-		std::array<std::array<unsigned char, 16>, 11> r{};
-		for (int n = 0; n <= 10; ++n)
-			for (int i = 0; i < 16; ++i) r[n][i] = i < 16 - n ? 128 : i - (16 - n);
-		return r;
-	}();
-	static constexpr std::size_t kChunk = 1 << 17, kCapacity = kChunk / 4 + 66;
-
-	static unsigned separators(__m256i bytes) {
-		return unsigned(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_max_epu8(bytes, _mm256_set1_epi8(' ')), _mm256_set1_epi8(' '))));
-	}
-
-	template <bool Signed = false>
-	[[gnu::always_inline]] static __m256i two(const char *&p, __m256i &invalid, unsigned *signs = nullptr) {
-		const auto bytes = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(p));
-		const unsigned sep = separators(bytes), a = std::countr_zero(sep), b = std::countr_zero(sep & (sep - 1));
-		unsigned n0 = 0, n1 = 0;
-		if constexpr (Signed) {
-			if (a < 1 || a > 11 || b <= a + 1 || b - a - 1 > 11) [[unlikely]] {
-				invalid = _mm256_set1_epi32(-1);
-				p += std::min(b + 1, 32u);
-				*signs = 0;
-				return _mm256_setzero_si256();
-			}
-			n0 = p[0] == '-', n1 = p[a + 1] == '-';
-			*signs = n0 | (n1 << 1);
-		}
-		if (a < n0 + 1 || a - n0 > 10 || b <= a + n1 + 1 || b - a - n1 - 1 > 10) [[unlikely]] {
-			invalid = _mm256_set1_epi32(-1);
-			p += std::min(b + 1, 32u);
-			return _mm256_setzero_si256();
-		}
-		auto window = bytes;
-		if constexpr (Signed) window = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i *>(p + a + 1 + n1)), _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + n0)));
-		else window = _mm256_inserti128_si256(bytes, _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + a + 1)), 1);
-		const auto control = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[b - a - n1 - 1].data())),
-			_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[a - n0].data())));
-		const auto digits = _mm256_shuffle_epi8(_mm256_sub_epi8(window, _mm256_set1_epi8('0')), control);
-		invalid = _mm256_or_si256(invalid, _mm256_subs_epu8(digits, _mm256_set1_epi8(9)));
-		p += b + 1;
-		return _mm256_madd_epi16(_mm256_maddubs_epi16(digits, _mm256_set1_epi16(0x010a)), _mm256_set1_epi32(0x00010064));
-	}
-
-	template <bool Signed = false>
-	static std::uint32_t one(const char *&p, bool &bad) {
-		bool negative = false;
-		if constexpr (Signed) negative = *p == '-', p += negative;
-		const auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p));
-		const auto spaces = _mm_cmpeq_epi8(_mm_max_epu8(bytes, _mm_set1_epi8(' ')), _mm_set1_epi8(' '));
-		const unsigned n = std::countr_zero(unsigned(_mm_movemask_epi8(spaces)) | 0x10000u);
-		if (n < 1 || n > 10) [[unlikely]] {
-			bad = true;
-			p += std::min(n + 1, 16u);
-			return 0;
-		}
-		const auto digits = _mm_shuffle_epi8(_mm_sub_epi8(bytes, _mm_set1_epi8('0')),
-			_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[n].data())));
-		const auto invalid = _mm_subs_epu8(digits, _mm_set1_epi8(9));
-		bad |= !_mm_testz_si128(invalid, invalid);
-		const auto groups = _mm_madd_epi16(_mm_maddubs_epi16(digits, _mm_set1_epi16(0x010a)), _mm_set1_epi32(0x00010064));
-		const auto halves = _mm_madd_epi16(_mm_packus_epi32(groups, groups), _mm_set1_epi32(0x00012710));
-		const std::uint64_t value = std::uint64_t(unsigned(_mm_cvtsi128_si32(halves))) * 100000000 + unsigned(_mm_extract_epi32(halves, 1));
-		if constexpr (Signed) bad |= value > 2147483647ULL + negative;
-		else bad |= value > 0xffffffffULL;
-		p += n + 1;
-		return negative ? 0u - std::uint32_t(value) : std::uint32_t(value);
-	}
-
-	static const char *after_separator(const char *p) {
-		const unsigned mask = separators(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(p)));
-		return mask ? p + std::countr_zero(mask) + 1 : nullptr;
-	}
-
-	template <bool Signed = false>
-	static std::size_t lockstep(const char *(&streams)[4], const char *const (&end)[4], unsigned *const (&out)[4], __m256i &invalid) {
-		const char *p[4] = {streams[0], streams[1], streams[2], streams[3]};
-		std::size_t done = 0;
-		for (;;) {
-			std::ptrdiff_t left = end[0] - p[0];
-			for (int k = 1; k < 4; ++k) left = std::min(left, end[k] - p[k]);
-			const auto steps = std::min(left / 33, std::ptrdiff_t((kCapacity - done) / 2));
-			if (steps <= 0) break;
-			for (auto j = steps; j; --j, done += 2) {
-				unsigned signs0 = 0, signs1 = 0, signs2 = 0, signs3 = 0;
-				const auto g0 = two<Signed>(p[0], invalid, &signs0), g1 = two<Signed>(p[1], invalid, &signs1), g2 = two<Signed>(p[2], invalid, &signs2), g3 = two<Signed>(p[3], invalid, &signs3);
-				const auto k = _mm256_set1_epi32(0x00012710);
-				const auto h01 = _mm256_castsi256_ps(_mm256_madd_epi16(_mm256_packus_epi32(g0, g1), k));
-				const auto h23 = _mm256_castsi256_ps(_mm256_madd_epi16(_mm256_packus_epi32(g2, g3), k));
-				const auto high = _mm256_castps_si256(_mm256_shuffle_ps(h01, h23, 0x88));
-				const auto low = _mm256_castps_si256(_mm256_shuffle_ps(h01, h23, 0xdd));
-				auto max_high = _mm256_set1_epi32(42), max_low = _mm256_set1_epi32(94967295);
-				auto signs = _mm256_setzero_si256();
-				if constexpr (Signed) {
-					signs = _mm256_setr_epi32(signs0 & 1, signs1 & 1, signs2 & 1, signs3 & 1, signs0 >> 1, signs1 >> 1, signs2 >> 1, signs3 >> 1);
-					max_high = _mm256_set1_epi32(21), max_low = _mm256_add_epi32(_mm256_set1_epi32(47483647), signs);
-				}
-				const auto overflow = _mm256_or_si256(_mm256_cmpgt_epi32(high, max_high),
-					_mm256_and_si256(_mm256_cmpeq_epi32(high, max_high), _mm256_cmpgt_epi32(low, max_low)));
-				invalid = _mm256_or_si256(invalid, overflow);
-				auto value = _mm256_add_epi32(_mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)), low);
-				if constexpr (Signed) {
-					const auto mask = _mm256_sub_epi32(_mm256_setzero_si256(), signs);
-					value = _mm256_sub_epi32(_mm256_xor_si256(value, mask), mask);
-				}
-				const auto q = _mm256_permutevar8x32_epi32(value, _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7));
-				const auto q01 = _mm256_castsi256_si128(q), q23 = _mm256_extracti128_si256(q, 1);
-				_mm_storel_epi64(reinterpret_cast<__m128i *>(out[0] + done), q01);
-				_mm_storeh_pd(reinterpret_cast<double *>(out[1] + done), _mm_castsi128_pd(q01));
-				_mm_storel_epi64(reinterpret_cast<__m128i *>(out[2] + done), q23);
-				_mm_storeh_pd(reinterpret_cast<double *>(out[3] + done), _mm_castsi128_pd(q23));
-			}
-		}
-		for (int k = 0; k < 4; ++k) streams[k] = p[k];
-		return done;
-	}
-
-	template <bool Signed = false, class Emit>
-	static std::size_t chunk_blocks(const char *&p, const char *limit, std::size_t count, unsigned *const (&out)[4], Emit &&emit) {
-		const auto bytes = std::min({kChunk, 2 * (count - 32), std::size_t(limit - p) - 64}) & ~std::size_t(3);
-		const std::size_t stream = bytes / 4;
-		const char *p1 = after_separator(p + stream), *p2 = after_separator(p + 2 * stream);
-		const char *p3 = after_separator(p + 3 * stream), *last = after_separator(p + bytes);
-		if (!p1 || !p2 || !p3 || !last) return 0;
-		const char *s[4] = {p, p1, p2, p3}, *const end[4] = {p1, p2, p3, last};
-		auto invalid = _mm256_setzero_si256();
-		const auto done = lockstep<Signed>(s, end, out, invalid);
-		bool bad = !_mm256_testz_si256(invalid, invalid);
-		std::size_t n[4];
-		for (int k = 0; k < 4; ++k) {
-			n[k] = done;
-			while (s[k] < end[k] && n[k] < kCapacity) out[k][n[k]++] = one<Signed>(s[k], bad);
-			bad |= s[k] != end[k];
-		}
-		const auto parsed = n[0] + n[1] + n[2] + n[3];
-		if (bad || parsed > count) return 0;
-		for (int k = 0; k < 4; ++k) emit(out[k], n[k]);
-		p = last;
-		return parsed;
-	}
-
-	static std::size_t chunk(const char *&p, const char *limit, unsigned *dst, std::size_t count, unsigned *scratch) {
-		unsigned *const out[4] = {dst, scratch, scratch + kCapacity, scratch + 2 * kCapacity};
-		bool first = true;
-		unsigned *next = dst;
-		return chunk_blocks(p, limit, count, out, [&](const unsigned *values, std::size_t n) {
-			if (!first) std::memcpy(next, values, n * sizeof(unsigned));
-			first = false;
-			next += n;
-		});
-	}
-
-	template <bool Signed = false, class Emit>
-	static void read_blocks(FastInput &in, std::size_t count, Emit emit) {
-		std::unique_ptr<unsigned[]> scratch;
-		std::size_t done = 0;
-		bool chunks = true;
-		while (done < count) {
-			const char *p = in.current;
-			while (p != in.end && static_cast<unsigned char>(*p) <= ' ') ++p;
-			while (chunks && count - done >= 1024 && in.end - p >= 1088) {
-				if (!scratch) scratch = std::make_unique_for_overwrite<unsigned[]>(4 * kCapacity);
-				unsigned *const out[4] = {scratch.get(), scratch.get() + kCapacity, scratch.get() + 2 * kCapacity, scratch.get() + 3 * kCapacity};
-				const auto parsed = chunk_blocks<Signed>(p, in.end, count - done, out, emit);
-				if (!parsed) {
-					chunks = false;
-					break;
-				}
-				done += parsed;
-			}
-			unsigned tail[64];
-			std::size_t used = 0;
-			while (!Signed && done + 2 <= count && in.end - p >= 32) {
-				const char *next = p;
-				auto invalid = _mm256_setzero_si256();
-				const auto groups = two(next, invalid);
-				if (!_mm256_testz_si256(invalid, invalid)) break;
-				const auto halves = _mm256_madd_epi16(_mm256_packus_epi32(groups, groups), _mm256_set1_epi32(0x00012710));
-				const unsigned h0 = _mm256_extract_epi32(halves, 0), l0 = _mm256_extract_epi32(halves, 1);
-				const unsigned h1 = _mm256_extract_epi32(halves, 4), l1 = _mm256_extract_epi32(halves, 5);
-				if (h0 > 42 || (h0 == 42 && l0 > 94967295) || h1 > 42 || (h1 == 42 && l1 > 94967295)) break;
-				tail[used++] = h0 * 100000000 + l0;
-				tail[used++] = h1 * 100000000 + l1;
-				if (used == 64) {
-					emit(tail, used);
-					used = 0;
-				}
-				done += 2;
-				p = next;
-			}
-			if (used) emit(tail, used);
-			in.current = p;
-			if (done < count) {
-				std::conditional_t<Signed, std::int32_t, unsigned> value = 0;
-				in.read(value);
-				emit(reinterpret_cast<unsigned *>(&value), 1);
-				++done;
-			}
-		}
-	}
-
-	static void read(FastInput &in, unsigned *out, std::size_t count) {
-		read_blocks(in, count, [&](const unsigned *values, std::size_t n) {
-			std::memcpy(out, values, n * sizeof(unsigned));
-			out += n;
-		});
-	}
-
-};
-}
-#pragma GCC pop_options
-#endif
-
-
-namespace fast_io_detail {
-template <class Emit, class T, std::size_t... I>
-void emit_record(Emit &emit, const T *values, std::index_sequence<I...>) {
-	emit(values[I]...);
-}
-}
-
-template <class Emit>
-void read_unsigned_blocks(FastInput &input, std::size_t count, Emit emit) {
-#if CP_GCC_LINUX64
-	if (__builtin_cpu_supports("avx2")) {
-		fast_io_detail::BulkInput::read_blocks(input, count, emit);
-		return;
-	}
-#endif
-	std::uint32_t values[64];
-	while (count) {
-		const auto n = std::min<std::size_t>(count, 64);
-		for (std::size_t i = 0; i < n; ++i) input.read(values[i]);
-		emit(values, n);
-		count -= n;
-	}
-}
-
-inline void read_unsigned(FastInput &input, std::span<std::uint32_t> out) {
-	read_unsigned_blocks(input, out.size(), [&](const std::uint32_t *values, std::size_t count) {
-		std::memcpy(out.data(), values, count * sizeof(std::uint32_t));
-		out = out.subspan(count);
-	});
-}
-
-template <std::size_t Fields, class Emit>
-void read_unsigned_records(FastInput &input, std::size_t count, Emit emit) {
-	static_assert(Fields > 0);
-	if (count > std::numeric_limits<std::size_t>::max() / Fields) throw std::length_error("input size");
-	std::array<std::uint32_t, Fields> pending;
-	std::size_t used = 0;
-	constexpr auto indices = std::make_index_sequence<Fields>();
-	read_unsigned_blocks(input, count * Fields, [&](const std::uint32_t *values, std::size_t n) {
-		std::size_t i = 0;
-		if (used) {
-			while (used < Fields && i < n) pending[used++] = values[i++];
-			if (used == Fields) {
-				fast_io_detail::emit_record(emit, pending.data(), indices);
-				used = 0;
-			}
-		}
-		for (; i < n && n - i >= Fields; i += Fields) fast_io_detail::emit_record(emit, values + i, indices);
-		while (i < n) pending[used++] = values[i++];
-	});
-}
-
-template <class Emit>
-void read_signed_blocks(FastInput &input, std::size_t count, Emit emit) {
-#if CP_GCC_LINUX64
-	if (__builtin_cpu_supports("avx2")) {
-		fast_io_detail::BulkInput::read_blocks<true>(input, count, [&](const unsigned *values, std::size_t n) {
-			emit(reinterpret_cast<const std::int32_t *>(values), n);
-		});
-		return;
-	}
-#endif
-	std::int32_t values[64];
-	while (count) {
-		const auto n = std::min<std::size_t>(count, 64);
-		for (std::size_t i = 0; i < n; ++i) input.read(values[i]);
-		emit(values, n);
-		count -= n;
-	}
-}
-
-template <std::size_t Fields, class Emit>
-void read_signed_records(FastInput &input, std::size_t count, Emit emit) {
-	static_assert(Fields > 0);
-	if (count > std::numeric_limits<std::size_t>::max() / Fields) throw std::length_error("input size");
-	std::array<std::int32_t, Fields> pending;
-	std::size_t used = 0;
-	constexpr auto indices = std::make_index_sequence<Fields>();
-	read_signed_blocks(input, count * Fields, [&](const std::int32_t *values, std::size_t n) {
-		std::size_t i = 0;
-		if (used) {
-			while (used < Fields && i < n) pending[used++] = values[i++];
-			if (used == Fields) {
-				fast_io_detail::emit_record(emit, pending.data(), indices);
-				used = 0;
-			}
-		}
-		for (; i < n && n - i >= Fields; i += Fields) fast_io_detail::emit_record(emit, values + i, indices);
-		while (i < n) pending[used++] = values[i++];
-	});
-}
 
 
 #line 1 "components/fps_write.hpp"
@@ -6395,11 +6603,73 @@ inline void write_fps(FastOutput &output, const fps &f) {
 }
 
 
-#line 3 "test/fps_pow.test.cpp"
+#line 4 "test/fps_pow.test.cpp"
+
+#if CP_GCC_LINUX64
+static bool dense_power(fps_detail::blocked_poly::Arena &arena, fps_detail::Words a, long long exponent) {
+	using namespace fps_detail::blocked_poly;
+	const std::size_t n = a.size();
+	if (exponent == 1) return true;
+	const auto last = exponent ? (n - 1) / exponent + 1 : 0;
+	std::size_t first = 0;
+	while (first < last && !a[first]) ++first;
+	if (first == last) {
+		std::fill(a.begin(), a.end(), 0u);
+		a[0] = exponent == 0;
+		return true;
+	}
+	const std::size_t shift = first * exponent, len = n - shift;
+	if (exponent <= 4 || exponent % mint::mod() <= 1 || len < 256 || power_prefix(len) != len) return false;
+	std::size_t terms = 0;
+	for (auto x : a.subspan(first + 1, len - 1))
+		if (x && ++terms > 12) break;
+	if (!terms) {
+		const unsigned c = fps_detail::blocked_poly::ntt::power(a[first], exponent % (mint::mod() - 1));
+		std::fill(a.begin(), a.end(), 0u);
+		a[shift] = c;
+		return true;
+	}
+	if (terms <= 12) return false;
+	const auto f = a.subspan(first & ~std::size_t(7), len);
+	if (first % 8) std::memmove(f.data(), a.data() + first, len * sizeof(unsigned));
+	const Transform t(arena, power_log(len));
+	const unsigned c = fps_detail::blocked_poly::ntt::power(f[0], exponent % (mint::mod() - 1));
+	power(t, f, exponent % mint::mod(), c, f, arena.take(power_scratch(len)));
+	if (shift) {
+		std::memmove(a.data() + shift, f.data(), len * sizeof(unsigned));
+		std::fill_n(a.begin(), shift, 0u);
+	}
+	return true;
+}
+#endif
 
 int main() {
-	FastInput input;
+	fast_io_detail::ResidueInput input;
 	FastOutput output;
-	int n = 0; long long exponent = 0; input.read(n); input.read(exponent);
-	write_fps(output, read_fps(input, n).pow(exponent));
+	int n = 0;
+	long long exponent = 0;
+	input.read(n), input.read(exponent);
+	fps f;
+#if CP_GCC_LINUX64
+	if (n >= 256 && fps_detail::NTT::vectorized()) {
+		using namespace fps_detail::blocked_poly;
+		Arena arena(Arena::footprint(n) + Transform::words(power_log(n)) + Arena::footprint(power_scratch(n)));
+		auto a = arena.take(n);
+		read_unsigned(input, a);
+		if (dense_power(arena, a, exponent)) {
+			fps_detail::write_coefficients_native(output, a.data(), n);
+			return 0;
+		}
+		fps_detail::append_fps_words<false>(f, a.data(), n);
+	} else
+#endif
+	{
+		f.resize(n);
+		for (auto &x : f) {
+			unsigned value = 0;
+			input.read(value);
+			x = mint::raw(value);
+		}
+	}
+	write_fps(output, f.pow(exponent));
 }
