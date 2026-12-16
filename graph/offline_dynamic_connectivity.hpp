@@ -5,6 +5,7 @@
 #include "../components/radix_sort.hpp"
 #include "../data_structure/rollback_union_find.hpp"
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -13,7 +14,7 @@
 #include <vector>
 
 class OfflineDynamicConnectivity {
-	struct Event { std::uint64_t key; int time; std::uint32_t order; };
+	struct Event { std::uint64_t key; int time; bool remove; };
 	struct Query { int type, u, v; };
 	int n_;
 	std::vector<Event> events_;
@@ -25,8 +26,7 @@ class OfflineDynamicConnectivity {
 		assert(events_.size() < static_cast<std::size_t>(std::numeric_limits<int>::max()));
 		if (u > v) std::swap(u, v);
 		std::uint64_t key = (std::uint64_t(static_cast<unsigned>(u)) << 32) | static_cast<unsigned>(v);
-		std::uint32_t order = static_cast<std::uint32_t>(events_.size()) | (std::uint32_t(remove) << 31);
-		events_.push_back({key, query_count(), order});
+		events_.push_back({key, query_count(), remove});
 	}
 	int query_(int type, int u, int v) {
 		assert(queries_.size() < static_cast<std::size_t>(std::numeric_limits<int>::max()));
@@ -34,61 +34,119 @@ class OfflineDynamicConnectivity {
 		queries_.push_back({type, u, v});
 		return id;
 	}
+	template <class Append>
+	bool pair_edges_(Append append) const {
+		if (events_.empty()) return true;
+		struct Slot { int first = -1, count = 0; };
+		const auto bits = std::bit_width(events_.size());
+		std::vector<Slot> slots(std::size_t(1) << bits);
+		std::size_t budget = events_.size();
+		for (int i = 0; i < int(events_.size()); ++i) {
+			const auto &e = events_[i];
+			std::size_t id = e.key * 0x9e3779b97f4a7c15ULL >> (64 - bits);
+			while (slots[id].first >= 0 && events_[slots[id].first].key != e.key) {
+				if (!budget) return false;
+				--budget;
+				id = (id + 1) & (slots.size() - 1);
+			}
+			auto &slot = slots[id];
+			if (!e.remove) {
+				if (slot.count++ == 0) slot.first = i;
+			} else if (slot.count && --slot.count == 0) append(events_[slot.first], e.time);
+		}
+		for (const auto &slot : slots) if (slot.count) append(events_[slot.first], query_count());
+		return true;
+	}
+	template <class State, class Visit>
+	void sweep_(State &state, Visit &visit, const std::vector<OfflineTimeSegments::Interval> &intervals,
+				const std::vector<std::pair<int, int>> &edges, int first_end) const {
+		auto process = [&](int id) { visit(id, std::as_const(state.uf)); };
+		std::vector<int> head(queries_.size() + 1, -1), next(intervals.size());
+		auto add = [&](int id, int time) {
+			next[id] = head[time];
+			head[time] = id;
+		};
+		auto merge = [&](int time) {
+			for (int i = head[time]; i != -1; i = next[i]) state.merge(edges[i].first, edges[i].second);
+		};
+		for (auto [l, r, id] : intervals) add(id, l);
+		for (int i = 0; i < first_end; ++i) {
+			merge(i);
+			process(i);
+		}
+		state.rollback(0);
+		if (first_end < query_count()) {
+			std::fill(head.begin(), head.end(), -1);
+			for (auto [l, r, id] : intervals) add(id, r);
+			for (int i = query_count(); i > first_end; --i) {
+				merge(i);
+				head[i] = int(state.snapshot());
+			}
+			for (int i = first_end; i < query_count(); ++i) {
+				state.rollback(head[i + 1]);
+				process(i);
+			}
+			state.rollback(0);
+		}
+	}
 	template <bool Hooks, class Link, class Cut, class Visit>
 	void run_(Link &link, Cut &cut, Visit &visit) const {
 		if (queries_.empty()) return;
-		auto events = events_;
-		stable_radix_sort(events, [](const Event &event) { return event.key; });
 		std::vector<OfflineTimeSegments::Interval> intervals;
 		std::vector<std::pair<int, int>> edges;
-		intervals.reserve(events.size() / 2), edges.reserve(events.size() / 2);
-		for (std::size_t i = 0; i < events.size();) {
-			std::uint64_t key = events[i].key;
-			int count = 0, start = 0;
-			auto append = [&](int end) {
-				if (start == end) return;
-				intervals.push_back({start, end, static_cast<int>(edges.size())});
-				edges.emplace_back(static_cast<int>(key >> 32), static_cast<int>(key & 0xffffffffU));
-			};
-			do {
-				const auto &event = events[i++];
-				if (!(event.order >> 31)) {
-					if (count++ == 0) start = event.time;
-				} else if (count && --count == 0) append(event.time);
-			} while (i < events.size() && events[i].key == key);
-			if (count) append(query_count());
+		int first_end = query_count(), last_start = 0;
+		intervals.reserve(events_.size() / 2), edges.reserve(events_.size() / 2);
+		auto append = [&](const Event &event, int end) {
+			if (event.time == end) return;
+			first_end = std::min(first_end, end);
+			last_start = std::max(last_start, event.time);
+			intervals.push_back({event.time, end, static_cast<int>(edges.size())});
+			edges.emplace_back(static_cast<int>(event.key >> 32), static_cast<int>(event.key & 0xffffffffU));
+		};
+		if (!pair_edges_(append)) {
+			intervals.clear(), edges.clear();
+			first_end = query_count(), last_start = 0;
+			auto events = events_;
+			stable_radix_sort<10>(events, [](const Event &event) { return event.key; });
+			for (std::size_t i = 0; i < events.size();) {
+				int count = 0;
+				std::size_t start = i;
+				do {
+					if (!events[i].remove) {
+						if (count++ == 0) start = i;
+					} else if (count && --count == 0) append(events[start], events[i].time);
+					++i;
+				} while (i < events.size() && events[i].key == events[start].key);
+				if (count) append(events[start], query_count());
+			}
 		}
-		OfflineTimeSegments timeline(query_count(), intervals);
 		struct State {
 			RollbackUnionFind uf;
-			std::vector<std::pair<int, int>> history;
 			Link &link;
 			Cut &cut;
 			std::size_t snapshot() const { return uf.snapshot(); }
 			void merge(int u, int v) {
+				if (uf.component_count() == 1) return;
 				int a = uf.leader(u), b = uf.leader(v);
 				if (a == b) return;
-				if (uf.size(a) < uf.size(b)) std::swap(a, b);
-				uf.merge(a, b);
-				if constexpr (Hooks) {
-					history.emplace_back(a, b);
-					link(a, b);
-				}
+				uf.join_(a, b);
+				if constexpr (Hooks) link(a, b);
 			}
 			void rollback(std::size_t saved) {
 				if constexpr (Hooks) {
 					while (uf.snapshot() > saved) {
-						auto [a, b] = history.back();
+						int b = uf.history_.back().child, a = uf.parent_[b];
 						cut(a, b);
-						history.pop_back(), uf.undo();
+						uf.undo();
 					}
 				} else uf.rollback(saved);
 			}
 		};
-		State state{RollbackUnionFind(n_), {}, link, cut};
+		State state{RollbackUnionFind(n_), link, cut};
 		std::size_t capacity = std::min<std::size_t>(n_ ? n_ - 1 : 0, edges.size());
 		state.uf.reserve(capacity);
-		if constexpr (Hooks) state.history.reserve(capacity);
+		if (!intervals.empty() && last_start <= first_end) return sweep_(state, visit, intervals, edges, first_end);
+		OfflineTimeSegments timeline(query_count(), intervals);
 		timeline.run(state, [&](State &s, int id) { s.merge(edges[id].first, edges[id].second); },
 			[&](int id, const State &s) { visit(id, s.uf); });
 	}
