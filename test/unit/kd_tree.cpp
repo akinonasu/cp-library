@@ -193,6 +193,32 @@ int main() {
 	range_check(duplicates, identical, {7, -9}, {8, -8});
 	range_check(duplicates, identical, {6, -10}, {7, -9});
 
+	std::mt19937 rng(42895);
+	for (int n : {1023, 1024, 1025, 4099}) {
+		std::vector<Point> points(n);
+		for (int i = 0; i < n; ++i) points[i] = {i % 73, i / 73};
+		std::shuffle(points.begin(), points.end(), rng);
+		for (int leaf : {1, 16, 256, 257}) {
+			Tree tree(points, leaf);
+			for (int i = 0; i < n; ++i) assert(tree.point(i) == points[i]);
+			for (int i : {0, 63, 64, 255, 256, n - 2, n - 1}) {
+				nearest_check(tree, points, points[i], i, 8);
+				nearest_check(tree, points, points[n - i - 1], i, 9);
+				nearest_check(tree, points, {-2, 10}, i, 37);
+			}
+			range_check(tree, points, {5, 3}, {46, 12});
+		}
+	}
+	std::vector<Point> clusters(2049);
+	for (int i = 0; i < int(clusters.size()); ++i) clusters[i] = {i % 3, 5};
+	clusters.back()[0] = 1000000000000000000LL;
+	Tree clustered(clusters);
+	for (int i : {0, 1, 2, 37, 2048}) {
+		for (int k : {2, 8, 32, 33, 699, 2047}) nearest_check(clustered, clusters, clusters[i], i, k);
+		nearest_check(clustered, clusters, {1, 6}, i, 7);
+	}
+	range_check(clustered, clusters, {0, 5}, {2, 6});
+
 	std::vector<Point> periodic(4097);
 	for (int i = 0; i < int(periodic.size()); ++i) periodic[i] = {i % 256, 0};
 	for (int leaf : {1, 16, 4097}) {
@@ -213,6 +239,15 @@ int main() {
 	for (const auto& point : wide)
 		for (int excluded = -1; excluded < 5; ++excluded) nearest_check(wide_tree, wide, point, excluded, 8);
 	range_check(wide_tree, wide, {-limit, -limit}, {limit, limit});
+	std::vector<Point> large(1537);
+	for (int i = 0; i < int(large.size()); ++i)
+		large[i] = {std::int64_t(rng() % 97) << 32, int(rng() % 17) - 8};
+	wide_tree.build(large);
+	for (int k : {511, 512, 513, 768, 1024, 1536, 1537}) {
+		nearest_check(wide_tree, large, {0, 0}, -1, k);
+		nearest_check(wide_tree, large, large[773], 773, k);
+	}
+	range_check(wide_tree, large, {0, -5}, {50LL << 32, 5});
 	using IntTree = KDTree<int, 2>;
 	constexpr int low = std::numeric_limits<int>::min(), high = std::numeric_limits<int>::max();
 	std::vector<IntTree::point_type> extremes{ {low, low}, {high, high}, {low, high}, {high, low} };
@@ -223,6 +258,10 @@ int main() {
 	std::vector<UnsignedTree::point_type> unsigned_points{ {0}, {std::numeric_limits<std::uint64_t>::max()} };
 	UnsignedTree unsigned_tree(unsigned_points, 1);
 	nearest_check(unsigned_tree, unsigned_points, {0}, 0, 3);
+	unsigned_points.resize(1025, {1});
+	unsigned_tree.build(unsigned_points);
+	nearest_check(unsigned_tree, unsigned_points, unsigned_points[1], 1, 35);
+	nearest_check(unsigned_tree, unsigned_points, {0}, 0, 33);
 
 	using FloatingTree = KDTree<double, 2>;
 	std::vector<FloatingTree::point_type> fractions{ {-0.0, 0.0}, {0.0, -0.0}, {0.25, 0.5}, {-0.5, -0.25} };
@@ -231,6 +270,15 @@ int main() {
 	double infinity = std::numeric_limits<double>::infinity();
 	range_check(real_tree, fractions, {-infinity, -infinity}, {infinity, infinity});
 	range_check(real_tree, fractions, {-infinity, -infinity}, {0.0, 0.0});
+
+	fractions.resize(1031);
+	for (int i = 0; i < int(fractions.size()); ++i) fractions[i] = {i * 0.25, (i % 7) * 0.5};
+	real_tree.build(fractions);
+	for (int i : {0, 64, 511, 512, 1030}) {
+		nearest_check(real_tree, fractions, fractions[i], i, 513);
+		nearest_check(real_tree, fractions, {fractions[i][0] + 0.125, 1.25}, i, 3);
+	}
+	range_check(real_tree, fractions, {-infinity, 1.5}, {64.5, infinity});
 
 	std::vector<Point> line(20000);
 	for (int i = 0; i < int(line.size()); ++i) line[i] = {i, 3LL * i};
