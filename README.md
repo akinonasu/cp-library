@@ -383,6 +383,7 @@
 | `math/matrix_mod2.hpp` | mod 2 専用の行列積・階数・逆行列・連立方程式 | [使い方](docs/matrix_mod2.md) |
 | `math/matrix_light.hpp` | 軽量な行列演算 | [使い方](docs/matrix_light.md) |
 | `math/xor_basis.hpp` | XOR 基底・順序統計・共通部分・復元・ロールバック・区間クエリ | [使い方](docs/xor_basis.md) |
+| `math/integer_programming.hpp` | 整数線形計画・0–1 整数計画の最適解と復元 | [使い方](docs/integer_programming.md) |
 
 ### math/number_theory
 
@@ -682,6 +683,13 @@
 | `components/smawk.hpp` | SMAWK | [使い方](docs/smawk.md) |
 | `components/monotone_minima.hpp` | Monotone Minima | [使い方](docs/monotone_minima.md) |
 | `components/online_monge_minima.hpp` | Online Monge Minima | [使い方](docs/online_monge_minima.md) |
+| `components/integer_programming_model.hpp` | 整数線形計画のモデルと解 | [使い方](docs/integer_programming_model.md) |
+| `components/integer_presolve.hpp` | 整数線形計画の前処理と成分分解 | [使い方](docs/integer_presolve.md) |
+| `components/integer_search.hpp` | 整数線形計画の分枝限定法 | [使い方](docs/integer_search.md) |
+| `components/integer_relaxation.hpp` | 整数線形計画の LP 緩和と上界 | [使い方](docs/integer_relaxation.md) |
+| `components/integer_binary.hpp` | 0–1 整数計画の探索 | [使い方](docs/integer_binary.md) |
+| `components/integer_knapsack.hpp` | 単一制約の整数ナップサック | [使い方](docs/integer_knapsack.md) |
+| `components/integer_network.hpp` | 整数線形計画からグラフ問題への変換 | [使い方](docs/integer_network.md) |
 | `components/xor_basis_core.hpp` | XOR 基底の内部演算 | [使い方](docs/xor_basis_core.md) |
 | `components/fps_factorials.hpp` | 階乗・逆階乗生成 | [使い方](docs/fps_factorials.md) |
 | `components/barrett32.hpp` | 32 bit Barrett 演算 | [使い方](docs/barrett32.md) |

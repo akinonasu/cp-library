@@ -67,13 +67,13 @@ struct Solver {
 			blocked[c] ^= change;
 		}
 	}
-	int solve(Mask vertices) {
+	int solve(Mask vertices, bool connected = false) {
 		if (!vertices) return 0;
 		if (std::has_single_bit(vertices)) {
 			if constexpr (Restore) result[std::countr_zero(vertices)] = 0;
 			return 1;
 		}
-		for (int complement = 0; complement < 2; ++complement) {
+		for (int complement = connected; complement < 2; ++complement) {
 			Mask part = vertices & -vertices;
 			for (Mask todo = part; todo;) {
 				Mask neighbors = adjacent[std::countr_zero(todo)];
@@ -125,6 +125,51 @@ struct Solver {
 		}
 		return best;
 	}
+	int solve_blocks(Mask unseen) {
+		struct Block {
+			Mask others;
+			int anchor;
+		} blocks[64];
+		int count = 0;
+		auto visit = [&](auto &&self, int v, Mask ancestors, Mask &group) -> Mask {
+			unseen ^= bit(v);
+			group = bit(v);
+			Mask back = adjacent[v] & ancestors;
+			while (Mask children = adjacent[v] & unseen) {
+				Mask child;
+				Mask reached = self(self, std::countr_zero(children), ancestors | bit(v), child) & ~bit(v);
+				if (!reached) blocks[count++] = {child, v};
+				else group |= child, back |= reached;
+			}
+			return back;
+		};
+		while (unseen) {
+			Mask group;
+			visit(visit, std::countr_zero(unseen), 0, group);
+		}
+		int answer = 1;
+		while (count) {
+			auto [others, anchor] = blocks[--count];
+			if (std::has_single_bit(others)) {
+				answer = std::max(answer, 2);
+				if constexpr (Restore) result[std::countr_zero(others)] = !result[anchor];
+				continue;
+			}
+			Mask block = others | bit(anchor);
+			int wanted = Restore ? result[anchor] : 0;
+			answer = std::max(answer, solve(block, true));
+			if constexpr (Restore) {
+				int local = result[anchor];
+				if (local == wanted) continue;
+				for (Mask s = block; s; s &= s - 1) {
+					int &c = result[std::countr_zero(s)];
+					if (c == local) c = wanted;
+					else if (c == wanted) c = local;
+				}
+			}
+		}
+		return answer;
+	}
 	int run(int n, std::span<const std::pair<int, int>> edges, int *out) {
 		assert(0 <= n && n <= 64);
 		for (auto [u, v] : edges) {
@@ -133,7 +178,7 @@ struct Solver {
 			adjacent[v] |= bit(u);
 		}
 		result = out;
-		return solve(first(n));
+		return n ? solve_blocks(first(n)) : 0;
 	}
 };
 }
