@@ -1,6 +1,11 @@
 #include "convolution/convolution_mod_2_64.hpp"
+#include <algorithm>
 #include <cassert>
 #include <random>
+
+#if CP_GCC_LINUX64
+static_assert(alignof(ntt_u64_detail::Kernel) >= 32);
+#endif
 
 template<class T>
 void check(int n, int m) {
@@ -23,6 +28,49 @@ void check(int n, int m) {
 	assert(convolution_mod_2_64(a, a) == naive(a, a));
 }
 
+void periodic(std::size_t n, std::size_t m, bool constant) {
+	using T = std::uint64_t;
+	std::mt19937_64 random(n * 7 + m);
+	std::vector<T> a(n), b(m);
+	const T period[] = {(T(8) << 60) + 37, (T(9) << 60) + 2};
+	for (std::size_t i = 0; i < n; ++i) a[i] = period[constant ? 0 : i % 2];
+	for (std::size_t j = 0; j < m; ++j) {
+		const T top = j % 16 < 7 ? 8 : j % 16 < 14 ? 15 : 11 + j % 2;
+		b[j] = (top << 60) | (random() >> 4);
+	}
+	const auto c = convolution_mod_2_64(a, b);
+	assert(c.size() == n + m - 1);
+	auto get = [&](std::size_t i) -> T { return i < m ? b[i] : 0; };
+	T sum[2] = {};
+	for (std::size_t i = 0; i < c.size(); ++i) {
+		sum[i % 2] += a[0] * get(i) + a[1] * get(i - 1);
+		sum[i % 2] -= a[n - 2] * get(i - n) + a[n - 1] * get(i - n - 1);
+		assert(sum[i % 2] == c[i]);
+	}
+}
+
+void large_products() {
+	using T = std::uint64_t;
+	constexpr std::size_t n = 1u << 19, split = (15'300'000 - n) / 63;
+	constexpr T large = (T(1) << 63) + 13, small = (T(15) << 60) + 3;
+	std::vector<T> a(n, small);
+	std::fill_n(a.begin(), split, large);
+	for (T sign : {T(1), ~T(0)}) {
+		auto b = a;
+		std::reverse(b.begin(), b.end());
+		for (auto &v : b) v *= sign;
+		const auto c = convolution_mod_2_64(a, b);
+		assert(c.size() == 2 * n - 1);
+		for (std::size_t k = 0; k < n; ++k) {
+			const auto d = n - 1 - k;
+			const auto x = split - std::min(d, split);
+			const auto y = n - split - std::min(d, n - split);
+			const T want = sign * (x * large * large + y * small * small + (k + 1 - x - y) * large * small);
+			assert(c[k] == want && c[2 * n - 2 - k] == want);
+		}
+	}
+}
+
 int main() {
 	using T = std::uint64_t;
 	assert(convolution_mod_2_64(std::vector<T>{}, std::vector<T>{1}).empty());
@@ -33,6 +81,21 @@ int main() {
 	check<T>(511, 514);
 	check<T>(513, 513);
 	check<T>(129, 1033);
+	check<unsigned long long>(129, 4103);
+	check<unsigned long long>(2049, 2049);
+	check<T>(2305, 2048);
+	periodic(4096, 4097, false);
+	periodic(4851, 4270, false);
+	periodic(4117, 5101, false);
+	periodic(8193, 2241, false);
+	periodic(1931, 4095, true);
+	periodic(13337, 8000, true);
+	periodic(65537, 100, false);
+	periodic(1000, 71013, false);
+	periodic(97021, 8700, false);
+	periodic(65536, 524288, false);
+	periodic(1u << 19, 1u << 19, false);
+	large_products();
 	std::vector<T> a(4096, ~T(0));
 	auto result = convolution_mod_2_64(a, a);
 	for (std::size_t i = 0; i < result.size(); ++i)

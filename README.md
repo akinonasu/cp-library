@@ -583,6 +583,8 @@
 | `components/convolution_mod_mixed.hpp` | FFT と NTT を併用する畳み込み | [使い方](docs/convolution_mod_mixed.md) |
 | `components/ntt_mod_lazy.hpp` | 剰余の正規化を遅らせるブロック変換 | [使い方](docs/ntt_mod_lazy.md) |
 | `components/ntt_mod_blocked.hpp` | 任意法畳み込みのブロック変換 | [使い方](docs/ntt_mod_blocked.md) |
+| `components/ntt_mod_2_64.hpp` | mod 2^64 の畳み込み用 NTT | [使い方](docs/ntt_mod_2_64.md) |
+| `components/convolution_mod_2_64_crt.hpp` | mod 2^64 の畳み込みの係数復元 | [使い方](docs/convolution_mod_2_64_crt.md) |
 | `components/convolution_dispatch.hpp` | 畳み込みの型別振り分け | [使い方](docs/convolution_dispatch.md) |
 | `components/gcd_convolution_mint.hpp` | modint998244353 の GCD 畳み込み | [使い方](docs/gcd_convolution_mint.md) |
 | `components/lcm_convolution_mint.hpp` | modint998244353 の LCM 畳み込み | [使い方](docs/lcm_convolution_mint.md) |
@@ -807,6 +809,7 @@
 | `components/binary_search.hpp` | 条件が切り替わる境界の二分探索 | [使い方](docs/binary_search.md) |
 | `components/fast_io.hpp` | Fast I/O | [使い方](docs/fast_io.md) |
 | `components/fast_io_residue_input.hpp` | 剰余列の一括入力 | [使い方](docs/fast_io_residue_input.md) |
+| `components/fast_io_u64.hpp` | 符号なし 64 bit 整数列の一括入出力 | [使い方](docs/fast_io_u64.md) |
 | `components/fast_io_residues.hpp` | 剰余列の一括出力 | [使い方](docs/fast_io_residues.md) |
 | `components/fast_io_bulk.hpp` | 整数の一括入出力 | [使い方](docs/fast_io_bulk.md) |
 | `components/fast_io_output.hpp` | 非負整数の一括出力 | [使い方](docs/fast_io_output.md) |

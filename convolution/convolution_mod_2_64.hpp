@@ -2,6 +2,7 @@
 #define CONVOLUTION_MOD_2_64_HPP
 
 #include "convolution_ntt.hpp"
+#include "../components/convolution_mod_2_64_crt.hpp"
 #include <concepts>
 
 namespace convolution_mod_2_64_detail {
@@ -68,6 +69,20 @@ std::vector<T> convolution_mod_2_64(const std::vector<T> &a, const std::vector<T
 			for (std::size_t j = 0; j < large.size(); ++j) result[i + j] += small[i] * large[j];
 		return result;
 	}
+#if CP_GCC_LINUX64
+	if (__builtin_cpu_supports("avx2")) {
+		if (ntt_u64_detail::Product::fits(a.size(), b.size())) {
+			ntt_u64_detail::Product product(a.size(), b.size());
+			std::copy(a.begin(), a.end(), a.size() >= b.size() ? product.large() : product.small());
+			std::copy(b.begin(), b.end(), a.size() >= b.size() ? product.small() : product.large());
+			return product.values<T>();
+		}
+		const auto &large = a.size() >= b.size() ? a : b;
+		const auto &small = a.size() >= b.size() ? b : a;
+		if (large.size() >= 4096 && small.size() <= 65536 && large.size() >= 8 * small.size())
+			return ntt_u64_detail::blocked(large, small);
+	}
+#endif
 	auto residues = products(a, b, std::make_index_sequence<primes.size()>{});
 	std::vector<T> result(length);
 	for (std::size_t k = 0; k < length; ++k) {
