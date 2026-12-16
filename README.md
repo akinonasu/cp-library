@@ -82,6 +82,8 @@
 | `convolution/multiplicative_convolution_light.hpp` | 軽量版の乗法畳み込み | [使い方](docs/multiplicative_convolution_light.md) |
 | `convolution/multivariate_convolution.hpp` | 多変数の切り捨て畳み込み | [使い方](docs/multivariate_convolution.md) |
 | `convolution/multivariate_convolution_light.hpp` | 軽量版の多変数畳み込み | [使い方](docs/multivariate_convolution_light.md) |
+| `convolution/convolution_large.hpp` | 大規模な畳み込み | [使い方](docs/convolution_large.md) |
+| `convolution/convolution_mod_2_64.hpp` | mod 2^64 の畳み込み | [使い方](docs/convolution_mod_2_64.md) |
 
 ### data_structure
 
@@ -221,6 +223,13 @@
 | `fps/multipoint_eval.hpp` | 多点評価 | [使い方](docs/multipoint_eval.md) |
 | `fps/interpolate.hpp` | 多項式補間 | [使い方](docs/interpolate.md) |
 | `fps/taylor_shift.hpp` | Taylor Shift | [使い方](docs/taylor_shift.md) |
+| `fps/interpolate_geometric.hpp` | 等比数列上の多項式補間 | [使い方](docs/interpolate_geometric.md) |
+| `fps/multipoint_eval_geometric.hpp` | 等比数列上の多点評価 | [使い方](docs/multipoint_eval_geometric.md) |
+| `fps/polynomial_factorization.hpp` | 有限体上の多項式の因数分解 | [使い方](docs/polynomial_factorization.md) |
+| `fps/polynomial_roots.hpp` | 有限体上の多項式の根 | [使い方](docs/polynomial_roots.md) |
+| `fps/prefix_sum_of_polynomial.hpp` | 多項式の不定和 | [使い方](docs/prefix_sum_of_polynomial.md) |
+| `fps/set_power_series.hpp` | 集合冪級数 | [使い方](docs/set_power_series.md) |
+| `fps/shift_of_sampling_points.hpp` | 多項式の標本点シフト | [使い方](docs/shift_of_sampling_points.md) |
 
 ### geometry
 
@@ -363,6 +372,10 @@
 | `math/subset_sum_count.hpp` | 部分和ごとの作り方の個数 | [使い方](docs/subset_sum_count.md) |
 | `math/single_subset_sum_count.hpp` | 指定した部分和の作り方の個数 | [使い方](docs/single_subset_sum_count.md) |
 | `math/sum_of_exponential_times_polynomial.hpp` | 指数関数と多項式の積の総和・整数の冪和 | [使い方](docs/sum_of_exponential_times_polynomial.md) |
+| `math/burnside.hpp` | Burnside の補題 | [使い方](docs/burnside.md) |
+| `math/count_bounded_increasing_sequences.hpp` | 各項に上下限がある広義単調増加列の個数 | [使い方](docs/count_bounded_increasing_sequences.md) |
+| `math/polya.hpp` | Pólya の数え上げ | [使い方](docs/polya.md) |
+| `math/q_binomial_mod.hpp` | q 二項係数（素数 mod） | [使い方](docs/q_binomial_mod.md) |
 
 ### math/floor_sum
 
@@ -384,6 +397,12 @@
 | `math/matrix_light.hpp` | 軽量な行列演算 | [使い方](docs/matrix_light.md) |
 | `math/xor_basis.hpp` | XOR 基底・順序統計・共通部分・復元・ロールバック・区間クエリ | [使い方](docs/xor_basis.md) |
 | `math/integer_programming.hpp` | 整数線形計画・0–1 整数計画の最適解と復元 | [使い方](docs/integer_programming.md) |
+| `math/determinant_mod.hpp` | 任意 mod の行列式 | [使い方](docs/determinant_mod.md) |
+| `math/hafnian.hpp` | ハフニアン | [使い方](docs/hafnian.md) |
+| `math/permanent.hpp` | パーマネント | [使い方](docs/permanent.md) |
+| `math/pfaffian.hpp` | パフィアン | [使い方](docs/pfaffian.md) |
+| `math/sparse_matrix.hpp` | 疎行列（CSR） | [使い方](docs/sparse_matrix.md) |
+| `math/sparse_matrix_det.hpp` | 疎行列の行列式（Wiedemann 法） | [使い方](docs/sparse_matrix_det.md) |
 
 ### math/number_theory
 
@@ -435,6 +454,8 @@
 | `math/single_stirling_first.hpp` | 第1種 Stirling 数の単項計算 | [使い方](docs/single_stirling_first.md) |
 | `math/stirling_number_second.hpp` | 第2種 Stirling 数の列挙（固定 N・固定 K） | [使い方](docs/stirling_number_second.md) |
 | `math/single_stirling_second.hpp` | 第2種 Stirling 数の単項計算 | [使い方](docs/single_stirling_second.md) |
+| `math/catalan_number.hpp` | Catalan 数と Fuss–Catalan 数 | [使い方](docs/catalan_number.md) |
+| `math/stirling_number_small_prime.hpp` | 小さな素数を法とする第1種・第2種 Stirling 数 | [使い方](docs/stirling_number_small_prime.md) |
 
 ### math/util
 
@@ -469,6 +490,7 @@
 | --- | --- | --- |
 | `string/lcs.hpp` | 最長共通部分列 | [使い方](docs/lcs.md) |
 | `string/edit_distance.hpp` | 編集距離 | [使い方](docs/edit_distance.md) |
+| `string/prefix_substring_lcs.hpp` | Prefix-Substring LCS | [使い方](docs/prefix_substring_lcs.md) |
 
 ### string/palindrome
 
@@ -476,6 +498,7 @@
 | --- | --- | --- |
 | `string/manacher.hpp` | 回文半径・全中心の最大回文長・区間の回文判定 | [使い方](docs/manacher.md) |
 | `string/eertree.hpp` | Eertree（回文木）・回文の出現回数 | [使い方](docs/eertree.md) |
+| `string/double_ended_eertree.hpp` | 両端回文木（Double-Ended Eertree） | [使い方](docs/double_ended_eertree.md) |
 
 ### string/pattern_matching
 
@@ -485,6 +508,8 @@
 | `string/wildcard_pattern_matching.hpp` | ワイルドカード付きパターンマッチング | [使い方](docs/wildcard_pattern_matching.md) |
 | `string/aho_corasick.hpp` | Aho–Corasick・複数パターン検索 | [使い方](docs/aho_corasick.md) |
 | `string/dynamic_pattern_matching.hpp` | Dynamic Pattern Matching（固定本文） | [使い方](docs/dynamic_pattern_matching.md) |
+| `string/kmp.hpp` | KMP 法（パターン検索） | [使い方](docs/kmp.md) |
+| `string/prefix_function.hpp` | Prefix Function（border・周期） | [使い方](docs/prefix_function.md) |
 
 ### string/substring
 
@@ -499,6 +524,8 @@
 | `string/suffix_automaton.hpp` | Suffix Automaton・文字追加・部分文字列検索・出現回数 | [使い方](docs/suffix_automaton.md) |
 | `string/suffix_tree.hpp` | Suffix Tree（静的文字列） | [使い方](docs/suffix_tree.md) |
 | `string/basic_substring_structure.hpp` | Basic Substring Structure・部分文字列の階段状ブロック分解 | [使い方](docs/basic_substring_structure.md) |
+| `string/lyndon_factorization.hpp` | Lyndon 分解（Duval 法） | [使い方](docs/lyndon_factorization.md) |
+| `string/minimum_cyclic_rotation.hpp` | 辞書順最小の巡回シフト | [使い方](docs/minimum_cyclic_rotation.md) |
 
 ### tree
 
@@ -649,6 +676,7 @@
 | `components/fps_backend.hpp` | FPS の互換ヘッダー | [使い方](docs/fps_backend.md) |
 | `components/fps_light_backend.hpp` | 軽量 FPS の共通実装 | [使い方](docs/fps_light_backend.md) |
 | `components/fps_light_core.hpp` | 軽量 FPS の基本演算 | [使い方](docs/fps_light_core.md) |
+| `components/finite_field_polynomial.hpp` | 有限体上の多項式の除算とべき乗 | [使い方](docs/finite_field_polynomial.md) |
 
 ### components/geometry
 
@@ -740,6 +768,8 @@
 | `components/mint_factorials.hpp` | modint998244353 の階乗・逆階乗生成 | [使い方](docs/mint_factorials.md) |
 | `components/mint_inner_product.hpp` | mint の積和部品 | [使い方](docs/mint_inner_product.md) |
 | `components/mint_simd.hpp` | modint998244353 の共通 SIMD 演算 | [使い方](docs/mint_simd.md) |
+| `components/prime_binomial_table.hpp` | 素数を法とする二項係数の前計算 | [使い方](docs/prime_binomial_table.md) |
+| `components/square_matrix_view.hpp` | 正方行列の入力と 2 項の線形結合 | [使い方](docs/square_matrix_view.md) |
 
 ### components/string
 
@@ -756,6 +786,7 @@
 | `components/suffix_array.hpp` | SA-IS による接尾辞配列の構築 | [使い方](docs/suffix_array.md) |
 | `components/suffix_locus.hpp` | 本文の区間から Suffix Tree の位置を検索 | [使い方](docs/suffix_locus.md) |
 | `components/suffix_range.hpp` | Suffix Range Core | [使い方](docs/suffix_range.md) |
+| `components/sequence_span.hpp` | Sequence Span | [使い方](docs/sequence_span.md) |
 
 ### components/tree
 
