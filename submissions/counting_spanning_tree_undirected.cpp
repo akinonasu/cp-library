@@ -367,7 +367,12 @@ vector<T> basic_multiply(const vector<T> &a, const vector<T> &b, int n, int inne
 
 
 
-#line 10 "components/field_arithmetic.hpp"
+#line 7 "components/field_arithmetic.hpp"
+#include <array>
+#include <bit>
+#line 11 "components/field_arithmetic.hpp"
+#include <cstdlib>
+#line 14 "components/field_arithmetic.hpp"
 #if CP_GNU_X86
 #include <immintrin.h>
 #endif
@@ -411,7 +416,27 @@ struct ModularField {
 		}
 		return sum;
 	}
-	static V inv(V a) { return (T(1) / T::raw(a)).val(); }
+	static V inv(V a) {
+		if constexpr (mod % 2 == 0) return (T(1) / T::raw(a)).val();
+		static constexpr auto inverse = [] {
+			std::array<V, 64> p{1};
+			for (int i = 1; i < 64; ++i) p[i] = (p[i - 1] + (p[i - 1] & 1 ? mod : 0)) / 2;
+			return p;
+		}();
+		assert(a);
+		int s = std::countr_zero(a);
+		V u = a >> s, v = mod, x = 1, y = 0;
+		while (u != v) {
+			int d = int(u) - int(v), k = std::countr_zero(V(d));
+			if (u < v) std::swap(x, y), v = u;
+			x -= y;
+			y <<= k;
+			u = std::abs(d) >> k;
+			s += k;
+		}
+		assert(u == 1);
+		return mul(x >> 31 ? x + mod : x, inverse[s]);
+	}
 	static bool zero(V a, long double) { return !a; }
 	static bool better(V, V) { return false; }
 	static V product(V a, V x, V q) {
@@ -548,10 +573,9 @@ inline bool avx512_product() {
 
 template <uint32_t mod, bool vec = false>
 constexpr auto product_limits() {
-	constexpr int64_t radius = mod / 2;
-	constexpr int64_t residue = (uint64_t(1) << 32) % mod;
-	constexpr int64_t bound = (int64_t(1) << 31) * residue + 0xffffffffu;
-	constexpr int step = int(std::min<int64_t>(32, (std::numeric_limits<int64_t>::max() - bound) / (radius * (vec ? mod - 1 : radius))));
+	constexpr int64_t radius = mod / 2, residue = (1ULL << 32) % mod;
+	constexpr int64_t bound = (1LL << 31) * residue + UINT32_MAX;
+	constexpr int step = int(std::min<int64_t>(32, (INT64_MAX - bound) / (radius * (vec ? mod - 1 : radius))));
 	return std::pair{step, int(residue)};
 }
 
@@ -719,20 +743,6 @@ namespace matrix_detail {
 template <class Ops>
 struct ModularElimination {
 	using V = typename Ops::V;
-	static void hessenberg(vector<V> &b, int n, int k, V inverse, vector<V> &factors) {
-		auto at = [&](size_t i) { return b.data() + i * n; };
-		bool any = false;
-		for (int i = k + 1; i < n; ++i) {
-			V factor = factors[i] = Ops::mul(at(i)[k - 1], inverse);
-			if (!factor) continue;
-			any = true;
-			Ops::axpy(at(i) + k, at(k) + k, n - k, Ops::neg(factor));
-			at(i)[k - 1] = 0;
-		}
-		if (!any) return;
-		for (int j = 0; j < n; ++j) at(j)[k] = Ops::add(at(j)[k], Ops::dot(at(j) + k + 1, factors.data() + k + 1, n - k - 1));
-	}
-
 	using Rows = const V *const *;
 	static constexpr V mod = Ops::mod;
 	static constexpr V inv32 = [] { V v = mod; for (int i = 0; i < 4; ++i) v *= 2 - mod * v; return v; }();
@@ -936,10 +946,12 @@ struct ModularElimination {
 					update(row + col + 1, src, c, done, col + 1, stride - col - 1);
 				}
 				result.determinant = Ops::mul(result.determinant, pivot);
-				Ops::scale(row + col + 1, stride - col - 1, Ops::inv(pivot));
+				V inv = Ops::inv(pivot);
+				Ops::scale(row + col + 1, stride - col - 1, det_only ? Ops::neg(inv) : inv);
 				row[col] = 1;
 				src[done] = row;
-				for (int i = rank + 1; i < h; ++i) active |= (v[i] = Ops::neg(v[i]));
+				if constexpr (det_only) active = active || std::any_of(v + rank + 1, v + h, [](V x) { return x; });
+				else for (int i = rank + 1; i < h; ++i) active |= (v[i] = Ops::neg(v[i]));
 				result.pivots.push_back(col);
 				++rank;
 			}
@@ -987,7 +999,6 @@ struct ModularElimination {
 
 
 
-#include <bit>
 #line 6 "components/matrix_series.hpp"
 
 namespace matrix_detail {
@@ -1273,7 +1284,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		return Arithmetic::field(work, [&]<class Ops>(auto &b) {
 			using V = typename Ops::V;
 			auto at = [&](int i, int j) -> V& { return b[std::size_t(i) * w + j]; };
-			std::vector<V> factors;
+			std::vector<V> factors(Arithmetic::modular ? h : 0);
 			for (int k = 1; k < h; ++k) {
 				int pivot = -1;
 				for (int i = k; i < h; ++i) if (!Ops::zero(at(i, k - 1), eps)
@@ -1284,16 +1295,20 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 					for (int i = 0; i < h; ++i) std::swap(at(i, k), at(i, pivot));
 				}
 				V inverse = Ops::inv(at(k, k - 1));
-				if constexpr (requires { Arithmetic::template hessenberg<Ops>(b, h, k, inverse, factors); })
-					if (Arithmetic::template hessenberg<Ops>(b, h, k, inverse, factors)) continue;
-
+				[[maybe_unused]] bool any = false;
 				for (int i = k + 1; i < h; ++i) {
 					V factor = Ops::mul(at(i, k - 1), inverse);
+					if constexpr (Arithmetic::modular) factors[i] = factor;
 					if (Ops::zero(factor, eps)) continue;
+					any = true;
 					Ops::axpy(b.data() + std::size_t(i) * w + k, b.data() + std::size_t(k) * w + k, w - k, Ops::neg(factor));
 					at(i, k - 1) = V(0);
-					for (int j = 0; j < h; ++j) at(j, k) = Ops::add(at(j, k), Ops::mul(factor, at(j, i)));
+					if constexpr (!Arithmetic::modular)
+						for (int j = 0; j < h; ++j) at(j, k) = Ops::add(at(j, k), Ops::mul(factor, at(j, i)));
 				}
+				if constexpr (Arithmetic::modular) if (any)
+					for (int j = 0; j < h; ++j)
+						at(j, k) = Ops::add(at(j, k), Ops::dot(&at(j, k) + 1, factors.data() + k + 1, h - k - 1));
 			}
 			std::vector<std::vector<V>> p(h + 1);
 			p[0] = {V(1)};
@@ -1796,8 +1811,6 @@ public:
 
 
 
-#line 5 "components/fast_io.hpp"
-#include <array>
 #line 8 "components/fast_io.hpp"
 #include <charconv>
 #line 11 "components/fast_io.hpp"

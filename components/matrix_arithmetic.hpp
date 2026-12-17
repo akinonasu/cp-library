@@ -57,10 +57,9 @@ inline bool avx512_product() {
 
 template <uint32_t mod, bool vec = false>
 constexpr auto product_limits() {
-	constexpr int64_t radius = mod / 2;
-	constexpr int64_t residue = (uint64_t(1) << 32) % mod;
-	constexpr int64_t bound = (int64_t(1) << 31) * residue + 0xffffffffu;
-	constexpr int step = int(std::min<int64_t>(32, (std::numeric_limits<int64_t>::max() - bound) / (radius * (vec ? mod - 1 : radius))));
+	constexpr int64_t radius = mod / 2, residue = (1ULL << 32) % mod;
+	constexpr int64_t bound = (1LL << 31) * residue + UINT32_MAX;
+	constexpr int step = int(std::min<int64_t>(32, (INT64_MAX - bound) / (radius * (vec ? mod - 1 : radius))));
 	return std::pair{step, int(residue)};
 }
 

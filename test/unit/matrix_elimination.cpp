@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <numeric>
 #include <random>
 
 template <std::uint32_t P>
@@ -14,6 +15,20 @@ struct Mod {
 	std::uint32_t val() const { return v; }
 	friend Mod operator/(Mod a, Mod b) { Mod r = 1; for (auto e = P - 2; e; e >>= 1, b.v = std::uint64_t(b.v) * b.v % P) if (e & 1) r.v = std::uint64_t(r.v) * b.v % P; r.v = std::uint64_t(r.v) * a.v % P; return r; }
 };
+
+template <std::uint32_t P>
+void check_inverses() {
+	using Ops = matrix_detail::ModularField<Mod<P>>;
+	auto test = [](std::uint32_t x) {
+		if (std::gcd(x, P) == 1) assert(std::uint64_t(x) * Ops::inv(x) % P == 1);
+	};
+	for (std::uint32_t x = 1; x < P; x <<= 1) {
+		test(x);
+		test(P - x);
+	}
+	std::mt19937 random(P);
+	for (int i = 0; i < 4096; ++i) test(random() % P);
+}
 
 template <std::uint32_t P>
 void wide_panel(int width, int n) {
@@ -127,6 +142,12 @@ void check() {
 	}
 }
 int main() {
+	check_inverses<2>();
+	check_inverses<15>();
+	check_inverses<65537>();
+	check_inverses<998244353>();
+	check_inverses<2147483645>();
+	check_inverses<2147483647>();
 	check<2>();
 	check<17>();
 	check<998244353>();

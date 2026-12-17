@@ -1549,7 +1549,9 @@ _Pragma("GCC pop_options")
 #endif
 
 
-#line 10 "components/field_arithmetic.hpp"
+#line 11 "components/field_arithmetic.hpp"
+#include <cstdlib>
+#line 14 "components/field_arithmetic.hpp"
 #if CP_GNU_X86
 #include <immintrin.h>
 #endif
@@ -1593,7 +1595,27 @@ struct ModularField {
 		}
 		return sum;
 	}
-	static V inv(V a) { return (T(1) / T::raw(a)).val(); }
+	static V inv(V a) {
+		if constexpr (mod % 2 == 0) return (T(1) / T::raw(a)).val();
+		static constexpr auto inverse = [] {
+			std::array<V, 64> p{1};
+			for (int i = 1; i < 64; ++i) p[i] = (p[i - 1] + (p[i - 1] & 1 ? mod : 0)) / 2;
+			return p;
+		}();
+		assert(a);
+		int s = std::countr_zero(a);
+		V u = a >> s, v = mod, x = 1, y = 0;
+		while (u != v) {
+			int d = int(u) - int(v), k = std::countr_zero(V(d));
+			if (u < v) std::swap(x, y), v = u;
+			x -= y;
+			y <<= k;
+			u = std::abs(d) >> k;
+			s += k;
+		}
+		assert(u == 1);
+		return mul(x >> 31 ? x + mod : x, inverse[s]);
+	}
 	static bool zero(V a, long double) { return !a; }
 	static bool better(V, V) { return false; }
 	static V product(V a, V x, V q) {

@@ -14,16 +14,6 @@ struct FastMatrixArithmetic : GaussianMatrixArithmetic<T> {
 		auto r = GaussianMatrixArithmetic<T>::template eliminate<ModularField<T>, det_only>(b, h, w, w, false, 0);
 		return std::pair{T::raw(r.determinant), int(r.pivots.size())};
 	}
-	template <class Ops>
-	static bool hessenberg(vector<typename Ops::V> &a, int n, int k, typename Ops::V inverse, vector<typename Ops::V> &factors) {
-		if constexpr (modular) if (n >= 16) {
-			factors.resize(n);
-			ModularElimination<Ops>::hessenberg(a, n, k, inverse, factors);
-			return true;
-		}
-		return false;
-	}
-
 	static vector<T> multiply(const vector<T> &a, const vector<T> &b, int n, int inner, int m) {
 		return matrix_detail::multiply(a, b, n, inner, m);
 	}

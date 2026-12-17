@@ -1925,7 +1925,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		return Arithmetic::field(work, [&]<class Ops>(auto &b) {
 			using V = typename Ops::V;
 			auto at = [&](int i, int j) -> V& { return b[std::size_t(i) * w + j]; };
-			std::vector<V> factors;
+			std::vector<V> factors(Arithmetic::modular ? h : 0);
 			for (int k = 1; k < h; ++k) {
 				int pivot = -1;
 				for (int i = k; i < h; ++i) if (!Ops::zero(at(i, k - 1), eps)
@@ -1936,16 +1936,20 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 					for (int i = 0; i < h; ++i) std::swap(at(i, k), at(i, pivot));
 				}
 				V inverse = Ops::inv(at(k, k - 1));
-				if constexpr (requires { Arithmetic::template hessenberg<Ops>(b, h, k, inverse, factors); })
-					if (Arithmetic::template hessenberg<Ops>(b, h, k, inverse, factors)) continue;
-
+				[[maybe_unused]] bool any = false;
 				for (int i = k + 1; i < h; ++i) {
 					V factor = Ops::mul(at(i, k - 1), inverse);
+					if constexpr (Arithmetic::modular) factors[i] = factor;
 					if (Ops::zero(factor, eps)) continue;
+					any = true;
 					Ops::axpy(b.data() + std::size_t(i) * w + k, b.data() + std::size_t(k) * w + k, w - k, Ops::neg(factor));
 					at(i, k - 1) = V(0);
-					for (int j = 0; j < h; ++j) at(j, k) = Ops::add(at(j, k), Ops::mul(factor, at(j, i)));
+					if constexpr (!Arithmetic::modular)
+						for (int j = 0; j < h; ++j) at(j, k) = Ops::add(at(j, k), Ops::mul(factor, at(j, i)));
 				}
+				if constexpr (Arithmetic::modular) if (any)
+					for (int j = 0; j < h; ++j)
+						at(j, k) = Ops::add(at(j, k), Ops::dot(&at(j, k) + 1, factors.data() + k + 1, h - k - 1));
 			}
 			std::vector<std::vector<V>> p(h + 1);
 			p[0] = {V(1)};

@@ -12,20 +12,6 @@ namespace matrix_detail {
 template <class Ops>
 struct ModularElimination {
 	using V = typename Ops::V;
-	static void hessenberg(vector<V> &b, int n, int k, V inverse, vector<V> &factors) {
-		auto at = [&](size_t i) { return b.data() + i * n; };
-		bool any = false;
-		for (int i = k + 1; i < n; ++i) {
-			V factor = factors[i] = Ops::mul(at(i)[k - 1], inverse);
-			if (!factor) continue;
-			any = true;
-			Ops::axpy(at(i) + k, at(k) + k, n - k, Ops::neg(factor));
-			at(i)[k - 1] = 0;
-		}
-		if (!any) return;
-		for (int j = 0; j < n; ++j) at(j)[k] = Ops::add(at(j)[k], Ops::dot(at(j) + k + 1, factors.data() + k + 1, n - k - 1));
-	}
-
 	using Rows = const V *const *;
 	static constexpr V mod = Ops::mod;
 	static constexpr V inv32 = [] { V v = mod; for (int i = 0; i < 4; ++i) v *= 2 - mod * v; return v; }();
@@ -229,10 +215,12 @@ struct ModularElimination {
 					update(row + col + 1, src, c, done, col + 1, stride - col - 1);
 				}
 				result.determinant = Ops::mul(result.determinant, pivot);
-				Ops::scale(row + col + 1, stride - col - 1, Ops::inv(pivot));
+				V inv = Ops::inv(pivot);
+				Ops::scale(row + col + 1, stride - col - 1, det_only ? Ops::neg(inv) : inv);
 				row[col] = 1;
 				src[done] = row;
-				for (int i = rank + 1; i < h; ++i) active |= (v[i] = Ops::neg(v[i]));
+				if constexpr (det_only) active = active || std::any_of(v + rank + 1, v + h, [](V x) { return x; });
+				else for (int i = rank + 1; i < h; ++i) active |= (v[i] = Ops::neg(v[i]));
 				result.pivots.push_back(col);
 				++rank;
 			}
