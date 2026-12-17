@@ -46,23 +46,6 @@ auto field(vector<T> &a, F &&f) {
 #pragma GCC optimize("O3")
 #endif
 
-template <uint32_t mod>
-void product_scalar(const uint32_t *a, const uint32_t *b, uint32_t *c, int n, int inner, int m) {
-	constexpr int step = mod <= (uint32_t(1) << 30) ? 16 : 4;
-	for (int i = 0; i < n; ++i) for (int j = 0; j < m; j += 32) {
-		int width = min(32, m - j);
-		for (int k = 0; k < inner; k += step) {
-			uint64_t sums[32]{};
-			for (int t = k; t < min(inner, k + step); ++t) {
-				uint64_t x = a[size_t(i) * inner + t];
-				const auto *row = b + size_t(t) * m + j;
-				for (int s = 0; s < width; ++s) sums[s] += x * row[s];
-			}
-			for (int s = 0; s < width; ++s) c[size_t(i) * m + j + s] = (sums[s] + c[size_t(i) * m + j + s]) % mod;
-		}
-	}
-}
-
 #if CP_GNU_X86
 inline bool avx512_product() {
 #if CP_LIBRARY_AVX512
@@ -133,15 +116,11 @@ __attribute__((target("avx512f,avx512dq"))) void product_packed_avx512(const int
 template <uint32_t mod, int rows = 4>
 __attribute__((target("avx2"))) void product_packed_avx2(const int32_t *a, const int32_t *b, uint32_t *c, int n, int inner, int m) {
 	const auto [step, residue] = product_limits<mod>();
-	auto reduce = [](int64_t sum) {
-		int64_t r = sum % int64_t(mod);
-		return uint32_t(r < 0 ? r + mod : r);
-	};
 	int i = 0;
-	for (; i + rows <= n; i += rows) {
-		for (int j = 0; j < m; j += 8) {
-			int width = min(8, m - j);
-			auto active = _mm256_cmpgt_epi32(_mm256_set1_epi32(width), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
+	for (int j = 0; j < m; j += 8) {
+		const int width = min(8, m - j);
+		const auto active = _mm256_cmpgt_epi32(_mm256_set1_epi32(width), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
+		for (i = 0; i + rows <= n; i += rows) {
 			__m256i sums[rows][2]{};
 			for (int k = 0; k < inner; k += step) {
 				for (int t = k; t < min(inner, k + step); ++t) {
@@ -158,16 +137,11 @@ __attribute__((target("avx2"))) void product_packed_avx2(const int32_t *a, const
 					sums[r][q] = _mm256_add_epi64(_mm256_mul_epi32(_mm256_srli_epi64(x, 32), _mm256_set1_epi32(residue)), _mm256_and_si256(x, _mm256_set1_epi64x(0xffffffffu)));
 				}
 			}
-			for (int r = 0; r < rows; ++r) {
-				int64_t even[4], odd[4];
-				_mm256_storeu_si256(reinterpret_cast<__m256i *>(even), sums[r][0]);
-				_mm256_storeu_si256(reinterpret_cast<__m256i *>(odd), sums[r][1]);
-				uint32_t result[8];
-				for (int q = 0; q < 4; ++q) result[q * 2] = reduce(even[q]), result[q * 2 + 1] = reduce(odd[q]);
-				_mm256_maskstore_epi32(reinterpret_cast<int *>(c + size_t(i + r) * m + j), active, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(result)));
+			for (int r = 0; r < rows; ++r) for (int q = 0; q < width; ++q) {
+				int64_t x = sums[r][q % 2][q / 2] % int64_t(mod);
+				c[size_t(i + r) * m + j + q] = uint32_t(x < 0 ? x + mod : x);
 			}
 		}
-
 	}
 	if constexpr (rows == 4) {
 		if (i < n) product_packed_avx2<mod, 1>(a + size_t(i) * inner, b, c + size_t(i) * m, n - i, inner, m);
@@ -188,7 +162,7 @@ vector<T> multiply(const vector<T> &a, const vector<T> &b, int n, int inner, int
 		if (m == 1 || !inner || uint64_t(n) * m <= 128u / unsigned(inner)) return basic_multiply(a, b, n, inner, m);
 		vector<T> c(size_t(n) * m, T(0));
 #if CP_GNU_X86
-		if (inner >= 8 && m >= 8 && avx2()) {
+		if (m >= 8 && avx2()) {
 			const int block = avx512_product() ? 16 : 8;
 			auto x = std::make_unique_for_overwrite<int32_t[]>(a.size());
 			auto y = std::make_unique_for_overwrite<int32_t[]>(b.size());
@@ -216,10 +190,12 @@ vector<T> multiply(const vector<T> &a, const vector<T> &b, int n, int inner, int
 			return c;
 		}
 #endif
-		auto x = residues(a), y = residues(b);
-		vector<uint32_t> z(c.size());
-		product_scalar<T::mod()>(x.data(), y.data(), z.data(), n, inner, m);
-		for (size_t i = 0; i < c.size(); ++i) c[i] = T::raw(z[i]);
+		auto left = residues(a);
+		vector<uint32_t> column(inner);
+		for (int j = 0; j < m; ++j) {
+			for (int t = 0; t < inner; ++t) column[t] = b[size_t(t) * m + j].val();
+			for (int i = 0; i < n; ++i) c[size_t(i) * m + j] = T::raw(ModularField<T>::dot(left.data() + size_t(i) * inner, column.data(), inner));
+		}
 		return c;
 	}
 }

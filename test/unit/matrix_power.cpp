@@ -138,6 +138,30 @@ void mixed_blocks() {
 	assert(a.pow(k) == expected);
 }
 
+template <class T>
+void check_functional() {
+	using Power = matrix_detail::FrobeniusPower<T>;
+	for (int n : {16, 17, 31, 32, 33}) {
+		Matrix<T> a(n);
+		for (int i = 5; i < n; ++i) if (i % 9) a(i, (i * i + 1) % n) = T(3 * i + 1);
+		a(1, 2) = T(1);
+		a(2, 3) = T(-1);
+		a(3, 1) = T(7);
+		a(4, 1) = T(2);
+		std::vector<T> values(a.data(), a.data() + n * n);
+		for (std::uint64_t k : {0ULL, 1ULL, 2ULL, 7ULL, 256ULL, ~0ULL}) {
+			auto expected = reference_power(a, k);
+			auto result = Power::functional(values, n, k);
+			assert(result && *result == std::vector<T>(expected.data(), expected.data() + n * n));
+			assert(a.pow(k) == expected);
+		}
+		values.back() = values[values.size() - 2] = T(1);
+		assert(!Power::functional(values, n, 7));
+		std::copy(values.begin(), values.end(), a.data());
+		assert(a.pow(257) == reference_power(a, 257));
+	}
+}
+
 struct CountProducts : matrix_detail::FastMatrixArithmetic<unsigned> {
 	inline static int count;
 	static std::vector<unsigned> multiply(const std::vector<unsigned> &a, const std::vector<unsigned> &b, int n, int k, int m) {
@@ -163,6 +187,9 @@ int main() {
 	static_assert(!matrix_detail::prime_modulus(1));
 	static_assert(!matrix_detail::prime_modulus(15));
 	static_assert(!matrix_detail::prime_modulus(2147395600));
+	check_functional<mint>();
+	check_functional<RecurrenceModint<2>>();
+	check_functional<RecurrenceModint<15>>();
 	modular<mint>();
 	mixed_blocks<12, 9, 6, 4, 2>();
 	mixed_blocks<33, 17, 9, 6, 2>();

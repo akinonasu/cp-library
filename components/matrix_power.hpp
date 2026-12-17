@@ -39,6 +39,31 @@ struct FrobeniusPower {
 		for (size_t i = 0; i < a.size(); ++i) matrix[i] = a[i].val();
 	}
 	V *upper_row(size_t i) { return upper.data() + i * (i + 1) / 2; }
+	static optional<vector<T>> functional(std::span<const T> a, int n, uint64_t k) {
+		using Edge = std::pair<int, V>;
+		vector<Edge> f(n);
+		for (int i = 0; i < n; ++i) {
+			for (int j = 0; j < n; ++j) if (V x = a[size_t(i) * n + j].val()) {
+				if (f[i].second) return nullopt;
+				f[i] = {j, x};
+			}
+		}
+		vector<Edge> p(n), next(n);
+		for (int i = 0; i < n; ++i) p[i] = {i, 1};
+		auto step = [&](Edge e) {
+			auto [j, x] = f[e.first];
+			return Edge{j, Ops::mul(e.second, x)};
+		};
+		for (; k; k >>= 1) {
+			if (k & 1) for (Edge &e : p) e = step(e);
+			if (k == 1) break;
+			std::transform(f.begin(), f.end(), next.begin(), step);
+			f.swap(next);
+		}
+		vector<T> result(a.size(), T(0));
+		for (int i = 0; i < n; ++i) result[size_t(i) * n + p[i].first] = T::raw(p[i].second);
+		return result;
+	}
 	Row chain(int skip, int first) {
 		Row x(stride);
 		for (int p : pivots) x[p] = 1;

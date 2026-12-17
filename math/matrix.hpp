@@ -37,9 +37,10 @@ struct FastMatrixArithmetic : GaussianMatrixArithmetic<T> {
 		return nullopt;
 	}
 	static optional<vector<T>> power(const vector<T> &a, int n, uint64_t k, bool sum = false) {
-		if constexpr (small_modint<T>) if constexpr (prime_modulus(T::mod())) {
+		if constexpr (small_modint<T>) if (n >= 16) {
 			using F = FrobeniusPower<T>;
-			if (n >= 16 && k >= (sum ? (n < 64 ? 1024 : 64) : 256)) {
+			if (!sum) if (auto p = F::functional(a, n, k)) return p;
+			if constexpr (prime_modulus(T::mod())) if (k >= (sum ? (n < 64 ? 1024 : 64) : 256)) {
 				F f(a, n);
 				if (sum) return f.template run<F::power_sum>(k);
 				return f.run(k);
