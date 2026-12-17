@@ -199,6 +199,15 @@ struct CountProducts : matrix_detail::FastMatrixArithmetic<unsigned> {
 };
 
 int main() {
+	std::mt19937 gen(275);
+	for (int n : {127, 128, 129}) {
+		Matrix<mint> a(n);
+		for (int i = 0; i < n * n; ++i) a.data()[i] = gen();
+		auto base = reference_power(a, 64);
+		assert(a.pow(64) == base);
+		assert(a.pow(65) == reference_product(base, a));
+	}
+
 	Matrix<unsigned, CountProducts> one(1);
 	one(0, 0) = 1;
 	for (std::uint64_t k : {0ULL, 1ULL, 2ULL, 13ULL, 64ULL, 1ULL << 63, ~0ULL}) {

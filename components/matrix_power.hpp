@@ -148,7 +148,7 @@ struct FrobeniusPower {
 		p.back() = 1;
 		V *w = b.data() + count - 1;
 		Sources terms, rows;
-		for (int j = 0; j < min(d, count); ++j) {
+		for (int j = 0; bits && j < min(d, count); ++j) {
 			terms[j] = w - j;
 			V *to = remainders.data() + size_t(j) * width;
 			rows[j] = to;

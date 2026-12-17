@@ -31,10 +31,12 @@ struct FastMatrixArithmetic : GaussianMatrixArithmetic<T> {
 		if constexpr (small_modint<T>) if (n >= 16) {
 			using F = FrobeniusPower<T>;
 			if (!sum) if (auto p = F::functional(a, n, k)) return p;
-			if constexpr (prime_modulus(T::mod())) if (k >= (sum ? (n < 64 ? 1024 : 64) : 256)) {
+			if constexpr (prime_modulus(T::mod())) {
+				unsigned limit = sum ? (n < 64 ? 1024 : 64) : 256;
+				if (n >= 128 && T::mod() >= 65536 && T::mod() < (1 << 30)) limit = sum ? 16 : 65;
+				if (k < limit) return nullopt;
 				F f(a, n);
-				if (sum) return f.template run<F::power_sum>(k, true);
-				return f.run(k, true);
+				return sum ? f.template run<F::power_sum>(k, true) : f.run(k, true);
 			}
 		}
 		return nullopt;

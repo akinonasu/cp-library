@@ -421,6 +421,7 @@ template <class T, class Arithmetic = matrix_detail::DefaultMatrixArithmetic<T>>
 class [[nodiscard, gnu::warn_unused]] Matrix {
 	static_assert(!std::is_same_v<T, bool>);
 	using Vec = std::vector<T>;
+	using Echelon = std::pair<Matrix, std::vector<int>>;
 	friend std::optional<std::pair<T, Vec>> matrix_detail::block_inverse<T>(const Vec &, int, bool);
 	int h = 0, w = 0;
 	Vec a;
@@ -454,7 +455,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		assert(h == w && w <= std::numeric_limits<int>::max() / 2);
 		Matrix work(h, w * 2);
 		for (int i = 0; i < h; ++i) {
-			std::copy((*this)[i].begin(), (*this)[i].end(), work[i].begin());
+			std::ranges::copy((*this)[i], work[i].begin());
 			work(i, w + i) = T{1};
 		}
 		return work;
@@ -471,7 +472,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 			return {d, int(piv.size())};
 		}
 	}
-	std::pair<Matrix, std::vector<int>> echelon(bool reduced, long double eps) const {
+	Echelon echelon(bool reduced, long double eps) const {
 		Matrix work = *this;
 		auto piv = work.reduce(w, reduced, eps).second;
 		return {std::move(work), std::move(piv)};
@@ -513,8 +514,8 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 	[[nodiscard]] bool empty() const { return !h || !w; }
 	[[nodiscard]] T *data() { return a.data(); }
 	[[nodiscard]] const T *data() const { return a.data(); }
-	[[nodiscard]] std::span<T> operator[](int i) { assert(0 <= i && i < h); return {w ? a.data() + std::size_t(i) * w : a.data(), std::size_t(w)}; }
-	[[nodiscard]] std::span<const T> operator[](int i) const { assert(0 <= i && i < h); return {w ? a.data() + std::size_t(i) * w : a.data(), std::size_t(w)}; }
+	[[nodiscard]] std::span<T> operator[](int i) { assert(0 <= i && i < h); return std::span(a).subspan(std::size_t(i) * w, w); }
+	[[nodiscard]] std::span<const T> operator[](int i) const { assert(0 <= i && i < h); return std::span(a).subspan(std::size_t(i) * w, w); }
 	[[nodiscard]] T &operator()(int i, int j) { assert(0 <= i && i < h && 0 <= j && j < w); return a[std::size_t(i) * w + j]; }
 	[[nodiscard]] const T &operator()(int i, int j) const { assert(0 <= i && i < h && 0 <= j && j < w); return a[std::size_t(i) * w + j]; }
 	[[nodiscard]] bool operator==(const Matrix &) const = default;
@@ -559,9 +560,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		assert(h == w);
 		if (!k) return identity(h);
 		if (k == 1) return *this;
-		if (auto power = Arithmetic::power(a, h, k)) {
-			return Matrix(std::move(*power), h, h);
-		}
+		if (auto power = Arithmetic::power(a, h, k)) return Matrix(std::move(*power), h, h);
 		Matrix x = *this;
 		for (; !(k & 1); k >>= 1) x *= x;
 		if (k == 1) return x;
@@ -607,8 +606,8 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		}
 	}
 	[[nodiscard]] int rank(long double eps = default_epsilon) const { return summary(eps).second; }
-	[[nodiscard]] std::pair<Matrix, std::vector<int>> row_echelon(long double eps = default_epsilon) const { return echelon(false, eps); }
-	[[nodiscard]] std::pair<Matrix, std::vector<int>> rref(long double eps = default_epsilon) const { return echelon(true, eps); }
+	[[nodiscard]] Echelon row_echelon(long double eps = default_epsilon) const { return echelon(false, eps); }
+	[[nodiscard]] Echelon rref(long double eps = default_epsilon) const { return echelon(true, eps); }
 
 	[[nodiscard]] std::optional<Matrix> inverse(long double eps = default_epsilon) const {
 		assert(h == w && eps >= 0);
@@ -624,16 +623,16 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		auto [work, piv] = rref(eps);
 		return nullspace(work, piv, w);
 	}
-	[[nodiscard]] std::optional<LinearSolution<T>> solve(const Vec &b, long double eps = default_epsilon) const {
+	[[nodiscard]] std::optional<Solution> solve(const Vec &b, long double eps = default_epsilon) const {
 		assert(int(b.size()) == h && w < std::numeric_limits<int>::max());
 		Matrix work(h, w + 1);
 		for (int i = 0; i < h; ++i) {
-			std::copy((*this)[i].begin(), (*this)[i].end(), work[i].begin());
+			std::ranges::copy((*this)[i], work[i].begin());
 			work(i, w) = b[i];
 		}
 		auto piv = work.reduce(w, true, eps).second;
 		for (int i = int(piv.size()); i < h; ++i) if (!matrix_detail::Field<T>::zero(work(i, w), eps)) return std::nullopt;
-		LinearSolution<T> res{Vec(w, T(0)), nullspace(work, piv, w)};
+		Solution res{Vec(w, T(0)), nullspace(work, piv, w)};
 		for (int i = 0; i < int(piv.size()); ++i) res.particular[piv[i]] = work(i, w);
 		return res;
 	}

@@ -1927,25 +1927,24 @@ vector<T> multiply(const vector<T> &a, const vector<T> &b, int n, int inner, int
 #if CP_GNU_X86
 		if (m >= 8 && avx2()) {
 			const int block = avx512_product() ? 16 : 8;
-			auto x = std::make_unique_for_overwrite<int32_t[]>(a.size());
-			auto y = std::make_unique_for_overwrite<int32_t[]>(b.size());
+			auto xy = std::make_unique_for_overwrite<int32_t[]>(a.size() + b.size());
+			auto *x = xy.get(), *y = x + a.size(), *out = y;
 			auto z = std::make_unique_for_overwrite<uint32_t[]>(c.size());
 			constexpr bool mont = std::is_same_v<T, mint_detail::Mint>;
 			for (size_t i = 0; i < a.size(); ++i) {
 				if constexpr (mont) x[i] = center<T::mod()>(a[i].v % T::mod());
 				else x[i] = center<T::mod()>(a[i].val());
 			}
-			auto *out = y.get();
 			for (int j = 0; j < m; j += block) {
 				int width = min(block, m - j);
 				for (int i = 0; i < inner; ++i) for (int t = 0; t < width; ++t)
 					*out++ = center<T::mod()>(b[size_t(i) * m + j + t].val());
 			}
 #if CP_LIBRARY_AVX512
-			if (block == 16) product_packed_avx512<T::mod()>(x.get(), y.get(), z.get(), n, inner, m);
+			if (block == 16) product_packed_avx512<T::mod()>(x, y, z.get(), n, inner, m);
 			else
 #endif
-			product_packed_avx2<T::mod()>(x.get(), y.get(), z.get(), n, inner, m);
+			product_packed_avx2<T::mod()>(x, y, z.get(), n, inner, m);
 			for (size_t i = 0; i < c.size(); ++i) {
 				if constexpr (mont) c[i] = T::word(z[i]);
 				else c[i] = T::raw(z[i]);
@@ -2298,6 +2297,7 @@ template <class T, class Arithmetic = matrix_detail::DefaultMatrixArithmetic<T>>
 class [[nodiscard, gnu::warn_unused]] Matrix {
 	static_assert(!std::is_same_v<T, bool>);
 	using Vec = std::vector<T>;
+	using Echelon = std::pair<Matrix, std::vector<int>>;
 	friend std::optional<std::pair<T, Vec>> matrix_detail::block_inverse<T>(const Vec &, int, bool);
 	int h = 0, w = 0;
 	Vec a;
@@ -2331,7 +2331,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		assert(h == w && w <= std::numeric_limits<int>::max() / 2);
 		Matrix work(h, w * 2);
 		for (int i = 0; i < h; ++i) {
-			std::copy((*this)[i].begin(), (*this)[i].end(), work[i].begin());
+			std::ranges::copy((*this)[i], work[i].begin());
 			work(i, w + i) = T{1};
 		}
 		return work;
@@ -2348,7 +2348,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 			return {d, int(piv.size())};
 		}
 	}
-	std::pair<Matrix, std::vector<int>> echelon(bool reduced, long double eps) const {
+	Echelon echelon(bool reduced, long double eps) const {
 		Matrix work = *this;
 		auto piv = work.reduce(w, reduced, eps).second;
 		return {std::move(work), std::move(piv)};
@@ -2390,8 +2390,8 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 	[[nodiscard]] bool empty() const { return !h || !w; }
 	[[nodiscard]] T *data() { return a.data(); }
 	[[nodiscard]] const T *data() const { return a.data(); }
-	[[nodiscard]] std::span<T> operator[](int i) { assert(0 <= i && i < h); return {w ? a.data() + std::size_t(i) * w : a.data(), std::size_t(w)}; }
-	[[nodiscard]] std::span<const T> operator[](int i) const { assert(0 <= i && i < h); return {w ? a.data() + std::size_t(i) * w : a.data(), std::size_t(w)}; }
+	[[nodiscard]] std::span<T> operator[](int i) { assert(0 <= i && i < h); return std::span(a).subspan(std::size_t(i) * w, w); }
+	[[nodiscard]] std::span<const T> operator[](int i) const { assert(0 <= i && i < h); return std::span(a).subspan(std::size_t(i) * w, w); }
 	[[nodiscard]] T &operator()(int i, int j) { assert(0 <= i && i < h && 0 <= j && j < w); return a[std::size_t(i) * w + j]; }
 	[[nodiscard]] const T &operator()(int i, int j) const { assert(0 <= i && i < h && 0 <= j && j < w); return a[std::size_t(i) * w + j]; }
 	[[nodiscard]] bool operator==(const Matrix &) const = default;
@@ -2436,9 +2436,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		assert(h == w);
 		if (!k) return identity(h);
 		if (k == 1) return *this;
-		if (auto power = Arithmetic::power(a, h, k)) {
-			return Matrix(std::move(*power), h, h);
-		}
+		if (auto power = Arithmetic::power(a, h, k)) return Matrix(std::move(*power), h, h);
 		Matrix x = *this;
 		for (; !(k & 1); k >>= 1) x *= x;
 		if (k == 1) return x;
@@ -2484,8 +2482,8 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		}
 	}
 	[[nodiscard]] int rank(long double eps = default_epsilon) const { return summary(eps).second; }
-	[[nodiscard]] std::pair<Matrix, std::vector<int>> row_echelon(long double eps = default_epsilon) const { return echelon(false, eps); }
-	[[nodiscard]] std::pair<Matrix, std::vector<int>> rref(long double eps = default_epsilon) const { return echelon(true, eps); }
+	[[nodiscard]] Echelon row_echelon(long double eps = default_epsilon) const { return echelon(false, eps); }
+	[[nodiscard]] Echelon rref(long double eps = default_epsilon) const { return echelon(true, eps); }
 
 	[[nodiscard]] std::optional<Matrix> inverse(long double eps = default_epsilon) const {
 		assert(h == w && eps >= 0);
@@ -2501,16 +2499,16 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		auto [work, piv] = rref(eps);
 		return nullspace(work, piv, w);
 	}
-	[[nodiscard]] std::optional<LinearSolution<T>> solve(const Vec &b, long double eps = default_epsilon) const {
+	[[nodiscard]] std::optional<Solution> solve(const Vec &b, long double eps = default_epsilon) const {
 		assert(int(b.size()) == h && w < std::numeric_limits<int>::max());
 		Matrix work(h, w + 1);
 		for (int i = 0; i < h; ++i) {
-			std::copy((*this)[i].begin(), (*this)[i].end(), work[i].begin());
+			std::ranges::copy((*this)[i], work[i].begin());
 			work(i, w) = b[i];
 		}
 		auto piv = work.reduce(w, true, eps).second;
 		for (int i = int(piv.size()); i < h; ++i) if (!matrix_detail::Field<T>::zero(work(i, w), eps)) return std::nullopt;
-		LinearSolution<T> res{Vec(w, T(0)), nullspace(work, piv, w)};
+		Solution res{Vec(w, T(0)), nullspace(work, piv, w)};
 		for (int i = 0; i < int(piv.size()); ++i) res.particular[piv[i]] = work(i, w);
 		return res;
 	}
@@ -2815,7 +2813,7 @@ struct FrobeniusPower {
 		p.back() = 1;
 		V *w = b.data() + count - 1;
 		Sources terms, rows;
-		for (int j = 0; j < min(d, count); ++j) {
+		for (int j = 0; bits && j < min(d, count); ++j) {
 			terms[j] = w - j;
 			V *to = remainders.data() + size_t(j) * width;
 			rows[j] = to;
@@ -3009,10 +3007,12 @@ struct FastMatrixArithmetic : GaussianMatrixArithmetic<T> {
 		if constexpr (small_modint<T>) if (n >= 16) {
 			using F = FrobeniusPower<T>;
 			if (!sum) if (auto p = F::functional(a, n, k)) return p;
-			if constexpr (prime_modulus(T::mod())) if (k >= (sum ? (n < 64 ? 1024 : 64) : 256)) {
+			if constexpr (prime_modulus(T::mod())) {
+				unsigned limit = sum ? (n < 64 ? 1024 : 64) : 256;
+				if (n >= 128 && T::mod() >= 65536 && T::mod() < (1 << 30)) limit = sum ? 16 : 65;
+				if (k < limit) return nullopt;
 				F f(a, n);
-				if (sum) return f.template run<F::power_sum>(k, true);
-				return f.run(k, true);
+				return sum ? f.template run<F::power_sum>(k, true) : f.run(k, true);
 			}
 		}
 		return nullopt;

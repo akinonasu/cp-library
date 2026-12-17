@@ -171,25 +171,24 @@ vector<T> multiply(const vector<T> &a, const vector<T> &b, int n, int inner, int
 #if CP_GNU_X86
 		if (m >= 8 && avx2()) {
 			const int block = avx512_product() ? 16 : 8;
-			auto x = std::make_unique_for_overwrite<int32_t[]>(a.size());
-			auto y = std::make_unique_for_overwrite<int32_t[]>(b.size());
+			auto xy = std::make_unique_for_overwrite<int32_t[]>(a.size() + b.size());
+			auto *x = xy.get(), *y = x + a.size(), *out = y;
 			auto z = std::make_unique_for_overwrite<uint32_t[]>(c.size());
 			constexpr bool mont = std::is_same_v<T, mint_detail::Mint>;
 			for (size_t i = 0; i < a.size(); ++i) {
 				if constexpr (mont) x[i] = center<T::mod()>(a[i].v % T::mod());
 				else x[i] = center<T::mod()>(a[i].val());
 			}
-			auto *out = y.get();
 			for (int j = 0; j < m; j += block) {
 				int width = min(block, m - j);
 				for (int i = 0; i < inner; ++i) for (int t = 0; t < width; ++t)
 					*out++ = center<T::mod()>(b[size_t(i) * m + j + t].val());
 			}
 #if CP_LIBRARY_AVX512
-			if (block == 16) product_packed_avx512<T::mod()>(x.get(), y.get(), z.get(), n, inner, m);
+			if (block == 16) product_packed_avx512<T::mod()>(x, y, z.get(), n, inner, m);
 			else
 #endif
-			product_packed_avx2<T::mod()>(x.get(), y.get(), z.get(), n, inner, m);
+			product_packed_avx2<T::mod()>(x, y, z.get(), n, inner, m);
 			for (size_t i = 0; i < c.size(); ++i) {
 				if constexpr (mont) c[i] = T::word(z[i]);
 				else c[i] = T::raw(z[i]);

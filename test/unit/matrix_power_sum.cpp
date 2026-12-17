@@ -54,6 +54,13 @@ void check() {
 }
 
 int main() {
+	std::mt19937 gen(424);
+	for (int n : {127, 128, 129}) {
+		Matrix<mint> a(n);
+		for (int i = 0; i < n * n; ++i) a.data()[i] = gen();
+		for (int k : {15, 16, 17, 63}) assert(a.pow_sum(k) == reference(a, k));
+	}
+
 	small(Matrix<int>(0));
 	small(Matrix<int>{{1, 1}, {0, 1}});
 	small(Matrix<double>{{0, -1}, {1, 0}});
