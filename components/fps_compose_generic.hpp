@@ -5,43 +5,52 @@
 
 namespace fps_detail::composition_fallback {
 template<class F>
-F composition_correlation(const F &a, const F &b) {
-	if (b.empty()) return {};
-	return multiply(a, F(b.rbegin(), b.rend()));
-}
-template<class F>
-F compose(const F &outer, const F &inner, int deg = -1) {
+F compose(const F &f, const F &g, int deg = -1) {
 	using T = typename F::value_type;
-	if (deg < 0) deg = int(outer.size());
-	assert(0 <= deg && deg <= (1 << 22) && (inner.empty() || inner[0] == T(0)));
-	F result(deg);
-	if (!deg || outer.empty()) return result;
-	const int count = std::min(deg, int(outer.size()));
-	if (count == 1) { result[0] = outer[0]; return result; }
-	auto stages = composition_stages(inner, deg, count);
-	F value(count);
-	std::copy_n(outer.begin(), count, value.begin());
-	if (!stages.empty()) value.resize(stages.back().after);
-	for (int level = int(stages.size()) - 1; level >= 0; --level) {
-		const auto &stage = stages[level];
-		const int n = stage.width, next = (n + 1) / 2;
-		F weights(n * stage.after);
-		for (int y = 0; y < stage.after; ++y) for (int x = 0; x < next; ++x)
-			weights[y * n + x] = value[y * next + x];
-		trim(weights);
-		F even = composition_correlation(weights, stage.even);
-		F odd = composition_correlation(weights, stage.odd);
-		auto get = [](const F &a, int i) { return 0 <= i && i < int(a.size()) ? a[i] : T(0); };
-		value.assign(n * stage.before, T(0));
-		for (int y = 0; y < stage.before; ++y) for (int x = 0; x < n; ++x) {
-			int i = y * n + x / 2;
-			if ((x & 1) == stage.parity)
-				value[y * n + x] = get(even, i + int(stage.even.size()) - 1);
-			else value[y * n + x] = -get(odd, i + int(stage.odd.size()) - 1 + (stage.parity == 0));
+	if (deg < 0) deg = int(f.size());
+	assert(0 <= deg && deg <= (1 << 22) && (g.empty() || g[0] == T(0)));
+	const int count = std::min(deg, int(f.size()));
+	if (count <= 1 || deg <= 32) {
+		F r(deg);
+		if (!count) return r;
+		r[0] = f[count - 1];
+		for (int i = count - 1; i-- > 0;) {
+			for (int k = deg - i; k-- > 1;) {
+				T a = 0, b = 0;
+				const int m = std::min(k, int(g.size()) - 1);
+				int j = 1;
+				for (; j < m; j += 2) {
+					a = a + g[j] * r[k - j];
+					b = b + g[j + 1] * r[k - j - 1];
+				}
+				if (j == m) a = a + g[j] * r[k - j];
+				r[k] = a + b;
+			}
+			r[0] = f[i];
+		}
+		return r;
+	}
+	auto stages = composition_stages(g, deg, count);
+	F r(f.begin(), f.begin() + count);
+	r.resize(stages.back().after);
+	for (int level = int(stages.size()); level-- > 0;) {
+		const auto &s = stages[level];
+		const int n = s.width, next = (n + 1) / 2;
+		F w(n * s.after);
+		for (int y = 0; y < s.after; ++y)
+			std::copy_n(r.begin() + y * next, next, w.begin() + y * n);
+		trim(w);
+		std::reverse(w.begin(), w.end());
+		F even = multiply(w, s.even), odd = multiply(w, s.odd);
+		auto get = [](const F &a, int i) { return std::size_t(i) < a.size() ? a[i] : T(0); };
+		r.resize(n * s.before);
+		for (int y = 0; y < s.before; ++y) for (int x = 0; x < n; ++x) {
+			int i = int(w.size()) - 1 - y * n - x / 2;
+			r[y * n + x] = (x & 1) == s.parity ? get(even, i) : -get(odd, i - (s.parity == 0));
 		}
 	}
-	std::reverse_copy(value.begin(), value.begin() + deg, result.begin());
-	return result;
+	std::reverse(r.begin(), r.end());
+	return r;
 }
 }
 

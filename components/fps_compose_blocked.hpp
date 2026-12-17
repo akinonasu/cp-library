@@ -9,6 +9,7 @@ _Pragma("GCC target(\"avx2\")")
 #pragma GCC optimize("O3")
 
 namespace fps_detail::composition_poly {
+using blocked_poly::multiply_mod;
 namespace detail {
 inline size_t compose_length(size_t n) {
 	return std::bit_ceil(std::max<size_t>(n, 256));
@@ -18,10 +19,9 @@ inline void compose_direct(ConstWords f, ConstWords g, Words h) {
 	const size_t n = h.size();
 	std::fill(h.begin(), h.end(), 0);
 	for (size_t i = std::min(f.size(), n); i-- > 0;) {
-		for (size_t k = n; k-- > 1;) {
-			std::uint64_t sum = 0;
-			for (size_t j = 1; j <= k && j < g.size(); ++j) sum += std::uint64_t(g[j]) * h[k - j] % kP;
-			h[k] = Word(sum % kP);
+		for (size_t k = n - i; g.size() > 1 && k-- > 1;) {
+			const size_t len = std::min(k, g.size() - 1);
+			h[k] = direct_product(g.data() + 1, h.data() + k - len, len);
 		}
 		h[0] = f[i];
 	}
@@ -150,11 +150,11 @@ struct Levels {
 	Word middle_scale() const {
 		Word scale = 1;
 		for (int i = lg - 2; i >= 6; --i)
-			scale = blocked_ntt::detail::multiply_mod(graeffe_scale(i), blocked_ntt::detail::multiply_mod(scale, scale));
+			scale = multiply_mod(graeffe_scale(i), multiply_mod(scale, scale));
 		return scale;
 	}
 
-	Words row_scratch() const { return transforms.subspan(middle_end(m), 3 * m); }
+	Words row_scratch() const { return transforms.subspan(middle_end(m), 2 * m); }
 	Words work() const { return transforms.subspan(middle_end(m) + tail_words(m)); }
 	static size_t shared_words(size_t m) { return Carve::words(storage(m)); }
 
@@ -176,16 +176,16 @@ inline void first_level(const Transform& t, ConstWords g, Levels& levels) {
 	const Tables& tables = levels.tables;
 	const ConstWords v = levels.first_scratch().first(h);
 	const Words t1 = levels.first_transform(0), t2 = levels.first_transform(1);
-	const size_t even = std::max<size_t>(std::min(h, (g.size() + 1) / 2), 1);
+	const size_t even = (g.size() + 1) / 2;
 	size_t j = 0;
-	for (; j + 8 <= even && 2 * j + 16 <= g.size(); j += 8) {
+	for (; 2 * j + 16 <= g.size(); j += 8) {
 		const Vec x = even_lanes(_mm256_loadu_si256(reinterpret_cast<const Vec*>(g.data() + 2 * j)),
 								 _mm256_loadu_si256(reinterpret_cast<const Vec*>(g.data() + 2 * j + 8)));
 		store(t1.data() + j, negate(twice_mod(x)));
 	}
 	for (; j < even; ++j) t1[j] = minus_twice(g[2 * j]);
 	t1[0] = 0;
-	std::fill(t1.begin() + std::ptrdiff_t(even), t1.begin() + std::ptrdiff_t(h), 0);
+	std::fill(t1.data() + even, t1.data() + h, 0);
 	const Words q = levels.work().first(m);
 	for (size_t i = 0; i < quarter; i += 8)
 		store(q.data() + quarter + i, twice_mod(even_lanes(load(t1.data() + 2 * i), load(t1.data() + 2 * i + 8))));
@@ -358,7 +358,7 @@ inline void shift_y(Words a, size_t width, const Tables& tables, size_t constant
 	for (size_t j = w; j < h; j *= 4) row_stage<true>(v, n, j, reverse ? n / (4 * j) : 0, tables.inverse_roots);
 	const int lg = std::countr_zero(n / w) + (constant_width == 4);
 	const Word s = reverse ? kP - kInverseScales[0][lg + 3] : kInverseScales[0][lg + 3];
-	const Factor scale(s), angle(blocked_ntt::detail::multiply_mod(s, t[1]));
+	const Factor scale(s), angle(multiply_mod(s, t[1]));
 	const auto adjust = [=](Vec x, size_t i) __attribute__((target("avx2"))) {
 		if (reverse || i >= w) return x;
 		Vec neg = low_difference(_mm256_setzero_si256(), x);
@@ -373,8 +373,8 @@ inline void shift_y(Words a, size_t width, const Tables& tables, size_t constant
 			v[i] = add(u, z), v[i + h] = diff(u, z);
 		}
 	} else {
-		const Word c = blocked_ntt::detail::multiply_mod(1 + t[1], t[2]);
-		const Factor mix(blocked_ntt::detail::multiply_mod(s, c));
+		const Word c = multiply_mod(1 + t[1], t[2]);
+		const Factor mix(multiply_mod(s, c));
 		for (size_t i = 0; i < h; ++i) {
 			const Vec x = v[i], y = v[i + h], z = v[i + 2 * h], d = v[i + 3 * h];
 			const Vec u = low(add(x, y)), v2 = low(add(z, d)), b = low_difference(x, y), e = low_difference(z, d);
@@ -676,7 +676,7 @@ template <bool reverse>
 template <bool reverse>
 inline void eight_rows(const Tables& t, const Word* src, Word* dst, size_t length, Word* saved, Word* scratch, bool packed, bool keep) {
 	const size_t a = reverse ? length : 2 * length, b = reverse ? 2 * length : length;
-	Word *f = reverse ? scratch : saved, *r = reverse ? scratch + 8 * length : scratch;
+	Word *f = reverse ? scratch : saved, *r = reverse ? saved : scratch;
 	if (!packed) transpose_rows<false>(src, f, a / 2);
 	x_forward<false, 8>(t, ConstWords(packed ? src : f, 4 * a), Words(f, 8 * a), nullptr);
 	for (size_t j = 0; j < length / 8; ++j) {
@@ -697,13 +697,13 @@ inline void build_middle(Levels& levels) {
 	for (int j = 2; j <= levels.lg - 6; ++j) {
 		const size_t length = m >> j;
 		const Words saved = levels.middle(j);
-		const bool compact = saved.size() == m, packed = !compact && j > 3 && length < 4096;
+		const bool compact = saved.size() == m, packed = !compact && j > 2 && length < 4096;
 		if (compact) std::copy_n(lo.data(), m, saved.data());
 		if (packed) {
 			for (size_t i = 0; i < m; i += 8 * length) transpose_rows<true>(lo.data() + i, hi.data() + i, length);
 		} else std::copy_n(lo.data(), m, hi.data());
 		shift_y<false>(hi, length, t);
-		if (!compact && j >= 3 && length <= 4096) {
+		if (!compact && length <= 4096) {
 			for (size_t i = 0; i < 2 * m; i += 8 * length)
 				eight_rows<false>(t, s.data() + i, lo.data() + i / 2, length, saved.data() + 2 * i, tmp.data(), packed && i < m, length > 64);
 			continue;
@@ -725,8 +725,8 @@ inline Words reverse_middle(const Levels& levels) {
 	for (int j = levels.lg - 6; j >= 2; --j) {
 		const size_t length = m >> j;
 		const Words saved = levels.middle(j);
-		const bool compact = saved.size() == m, packed = !compact && j > 3 && length < 4096;
-		if (!compact && j >= 3 && length <= 4096) {
+		const bool compact = saved.size() == m, packed = !compact && j > 2 && length < 4096;
+		if (!compact && length <= 4096) {
 			for (size_t i = 0; i < 2 * m; i += 8 * length)
 				eight_rows<true>(t, lo.data() + i / 2, s.data() + i, length, saved.data() + 2 * i, scratch.data(), length > 64, packed && i < m);
 		} else {
@@ -747,18 +747,16 @@ inline Words reverse_middle(const Levels& levels) {
 		} else for (size_t i = 0; i < m; i += 8) store(lo.data() + i, low(add(load(s.data() + i), low(load(hi.data() + i)))));
 	}
 	y_transform<true>(lo, m / 4, t.inverse_roots);
-	const Word factor = blocked_ntt::detail::multiply_mod(kInverseScales[0][levels.lg + 2], blocked_ntt::detail::power(kR, 4));
-	y_scale(lo, blocked_ntt::detail::multiply_mod(factor, levels.middle_scale()));
+	const Word factor = multiply_mod(kInverseScales[0][levels.lg + 2], blocked_ntt::detail::power(kR, 4));
+	y_scale(lo, multiply_mod(factor, levels.middle_scale()));
 	return lo;
 }
 
 inline void build_levels(const Transform& t, ConstWords g, Levels& levels, size_t stop) {
 	const size_t m = levels.m;
 	const Words v = levels.first_scratch().first(m), q0 = levels.initial();
-	q0[0] = 0;
-	std::fill(q0.begin() + std::min(g.size(), m), q0.begin() + m, 0);
-	std::copy(g.begin() + std::ptrdiff_t(std::min<size_t>(g.size(), 1)), g.begin() + std::ptrdiff_t(std::min(g.size(), m)),
-			  q0.begin() + 1);
+	std::copy(g.begin(), g.end(), q0.begin());
+	std::fill(q0.begin() + g.size(), q0.begin() + m, 0);
 	const Tables& tables = levels.tables;
 	forward_with(q0, m, tables, LevelBottom<true>{&tables, v.data()});
 	inverse_with(v, tables, InverseBottom{tables.inverse_roots, v.data()}, graeffe_scale(levels.lg), Half::kLower);
@@ -782,8 +780,11 @@ inline size_t compose_scratch(size_t n) {
 template <class Coefficient>
 void compose_imported(const Transform& t, std::span<const Coefficient> f, ConstWords g, Words h, detail::Levels& levels) {
 	static_assert(std::is_same_v<Coefficient, Word> || std::is_same_v<Coefficient, mint>);
-	const size_t n = h.size();
+	using namespace detail;
 	using blocked_poly::mint_scalar;
+	const size_t n = h.size();
+	while (!g.empty() && !g.back()) g = g.first(g.size() - 1);
+	while (!f.empty() && !mint_scalar(f.back())) f = f.first(f.size() - 1);
 	size_t v = 1;
 	while (v < g.size() && g[v] == 0) ++v;
 	if (f.size() <= 1 || v >= g.size()) {
@@ -792,13 +793,23 @@ void compose_imported(const Transform& t, std::span<const Coefficient> f, ConstW
 		return;
 	}
 	const size_t degree = (n - 1) / v;
+	if (g.size() == v + 1) {
+		const Word r = g[v];
+		std::fill(h.begin(), h.end(), 0);
+		Word p = 1;
+		for (size_t i = 0; i < std::min(f.size(), degree + 1); ++i) {
+			h[i * v] = multiply_mod(mint_scalar(f[i]), p);
+			p = multiply_mod(p, r);
+		}
+		return;
+	}
 	const size_t limit = degree >= f.size() || n < 512 ? 8 : n < 32768 ? 16 : 24;
 	if (size_t k = std::min(f.size() - 1, degree); k <= limit) {
 		const Words a = k == 1 ? h : levels.work().first(n);
 		const size_t last = n - (k - 1) * v, hi = std::min(last, g.size());
 		std::fill_n(a.data(), v, 0u);
 		const Word scale = mint_scalar(f[k]);
-		for (size_t i = v; i < hi; ++i) a[i] = blocked_ntt::detail::multiply_mod(g[i], scale);
+		for (size_t i = v; i < hi; ++i) a[i] = multiply_mod(g[i], scale);
 		std::fill(a.data() + hi, a.data() + last, 0u);
 		size_t built = 0;
 		while (--k) {
@@ -817,7 +828,7 @@ void compose_imported(const Transform& t, std::span<const Coefficient> f, ConstW
 		return;
 	}
 	const size_t stop = std::min<size_t>(16, std::bit_floor(v));
-	detail::build_levels(t, g, levels, stop);
+	build_levels(t, g, levels, stop);
 	const size_t m = levels.m;
 
 	const Words last = levels.work();
@@ -826,36 +837,36 @@ void compose_imported(const Transform& t, std::span<const Coefficient> f, ConstW
 		const size_t size = std::min(f.size(), p.size());
 		std::fill(p.begin(), p.end() - std::ptrdiff_t(size), 0);
 		Word* const to = p.data() + (p.size() - size);
-		const detail::Vec reverse = _mm256_setr_epi32(7, 6, 5, 4, 3, 2, 1, 0);
+		const Vec reverse = _mm256_setr_epi32(7, 6, 5, 4, 3, 2, 1, 0);
 		size_t j = 0;
 		for (; j + 8 <= size; j += 8) {
 			static_assert(sizeof(Coefficient) == sizeof(Word));
-			detail::Vec x;
+			Vec x;
 			std::memcpy(&x, f.data() + size - 8 - j, sizeof(x));
-			if constexpr (std::is_same_v<Coefficient, mint>) x = detail::reduce(x, detail::kP);
-			_mm256_storeu_si256(reinterpret_cast<detail::Vec*>(to + j), _mm256_permutevar8x32_epi32(x, reverse));
+			if constexpr (std::is_same_v<Coefficient, mint>) x = reduce(x, kP);
+			_mm256_storeu_si256(reinterpret_cast<Vec*>(to + j), _mm256_permutevar8x32_epi32(x, reverse));
 		}
 		for (; j < size; ++j) to[j] = mint_scalar(f[size - 1 - j]);
 	}
 	if (stop == 1) t.cyclic_product(p, 0, pq, last.first(m), Half::kUpper);
 
-	detail::reverse_tail(levels, p, pq, stop);
-	Words in = detail::reverse_middle(levels);
-	detail::first_level_transposed(t, levels, in, levels.last_scratch());
+	reverse_tail(levels, p, pq, stop);
+	Words in = reverse_middle(levels);
+	first_level_transposed(t, levels, in, levels.last_scratch());
 	in = levels.last_scratch();
 	const Words out = levels.first();
 
 	const Words p0 = in.subspan(2 * m, m), r = out.first(2 * m);
 	t.forward(p0.first(m / 2), 0, p0);
-	detail::inverse_with(r, levels.tables, detail::CompositionBottom{&levels.tables, p0.data(), levels.initial().data()},
-						 detail::kInverseScales[1][levels.lg + 1], Half::kLower);
+	inverse_with(r, levels.tables, CompositionBottom{&levels.tables, p0.data(), levels.initial().data()},
+						 kInverseScales[1][levels.lg + 1], Half::kLower);
 	size_t k = 0;
 	for (; k + 16 <= n; k += 16) {
-		detail::Vec a[2];
-		detail::spread(detail::load(in.data() + 3 * m + k / 2), a);
+		Vec a[2];
+		spread(load(in.data() + 3 * m + k / 2), a);
 		for (size_t t = 0; t < 2; ++t)
-			_mm256_storeu_si256(reinterpret_cast<detail::Vec*>(h.data() + k + 8 * t),
-								detail::difference(a[t], detail::load(r.data() + k + 8 * t)));
+			_mm256_storeu_si256(reinterpret_cast<Vec*>(h.data() + k + 8 * t),
+								difference(a[t], load(r.data() + k + 8 * t)));
 	}
 	for (; k < n; ++k) {
 		const Word a = k % 2 ? 0 : in[3 * m + k / 2];

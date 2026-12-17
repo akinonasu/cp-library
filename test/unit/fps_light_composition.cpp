@@ -1,6 +1,7 @@
 #include "fps/compose_light.hpp"
 #include "fps/compositional_inverse_light.hpp"
 #include "fps/power_projection_light.hpp"
+#include <algorithm>
 #include <random>
 #ifdef TEST_LIGHT_ACL
 #include <atcoder/modint>
@@ -27,13 +28,15 @@ template<class T>
 void check() {
 	using F = LightFormalPowerSeries<T>;
 	std::mt19937 random(397222);
-	for (int n : {0, 1, 2, 3, 4, 5, 7, 8, 15, 16, 17, 31, 32, 33, 65}) {
-		for (int trial = 0; trial < 8; ++trial) {
+	for (int n : {0, 1, 2, 3, 4, 5, 7, 8, 15, 16, 17, 31, 32, 33, 34, 64, 65}) {
+		for (int trial = 0; trial < 10; ++trial) {
 			int size = trial == 0 ? 0 : trial == 1 ? 1 : n + trial % 3;
 			F f(size), g(size), w(n);
 			for (auto *v : {&f, &g, &w}) for (auto &x : *v) x = random();
 			if (size) g[0] = 0;
 			if (trial == 2) for (int i = 1; i < size; i += 2) g[i] = 0;
+			if (trial == 8) std::fill(f.begin(), f.end(), T(0));
+			if (trial == 9) std::fill(g.begin(), g.end(), T(0));
 			assert(A::compose(f, g, n) == naive_compose(f, g, n));
 			assert(A::compose(f, g) == naive_compose(f, g, size));
 			if (n) {

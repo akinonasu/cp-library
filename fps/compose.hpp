@@ -51,7 +51,8 @@ FormalPowerSeries<T> compose(const FormalPowerSeries<T> &f, const FormalPowerSer
 			return result;
 		}
 	}
-	if (deg <= 32 || n <= 8) {
+	if (deg <= 32) return fps_detail::composition_fallback::compose(f, g, deg);
+	if (n <= 8) {
 		F result, inner = g.pre(m);
 		for (int i = n; i-- > 0;) {
 			result = F::multiply(result, inner).pre(deg);

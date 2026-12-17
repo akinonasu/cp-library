@@ -31,6 +31,21 @@ void require(bool ok) {
 	}
 }
 
+void check_direct() {
+	using namespace fps_detail::composition_poly;
+	Arena arena(Transform::words(Transform::kMinLog));
+	const Transform t(arena, Transform::kMinLog);
+	for (int n = 0; n <= 32; ++n) for (int m : {0, 1, 2, 3, 8, 17, 32, 35}) {
+		std::vector<Word> f(n + 3, kModulus - 1), g(m, kModulus - 1), h(n, ~0u);
+		if (m) g[0] = 0;
+		fps_detail::composition_poly::compose(t, f, g, h, {});
+		for (int i = 0; i < n; ++i) {
+			const int r = m > 1 ? i % m : i ? -1 : 0;
+			require(h[i] == (r == 0 ? kModulus - 1 : r == 1 ? 1u : 0u));
+		}
+	}
+}
+
 void check_dense_composition(int n) {
 	using namespace fps_detail::composition_poly;
 	ComposeWorkspace work(n);
@@ -46,6 +61,15 @@ void check_dense_composition(int n) {
 	g[1] = kModulus - 1;
 	work.run(ConstWords(f), 2);
 	for (int i = 0; i < n; ++i) require(g[i] == (i % 2 ? kModulus - (i + 1) : unsigned(i + 1)));
+	std::fill(g.begin(), g.end(), 0u);
+	g[3] = 7;
+	for (int i = 0; i < n; ++i) f[i] = i < n / 4 ? i + 1 : 0;
+	work.run(ConstWords(f), n);
+	mint power = 1;
+	for (int i = 0; i < n; ++i) {
+		require(g[i] == (i % 3 == 0 && i / 3 < n / 4 ? (power * (i / 3 + 1)).val() : 0u));
+		if (i % 3 == 0) power *= 7;
+	}
 }
 
 void check_order(int n, int v) {
@@ -87,6 +111,7 @@ int main() {
 		using fps_detail::composition_poly::compose_scratch;
 		for (int lg = 8; lg < 22; ++lg) require(compose_scratch(1 << lg) <= compose_scratch(2 << lg));
 		check_dot_product();
+		check_direct();
 		for (int n : {33, 256, 257, 512, 1023, 4097, 8000, 16384, 131072}) check_dense_composition(n);
 		for (int v : {1, 2, 3, 4, 5, 7, 8, 15, 16, 30, 31, 32, 56, 57, 170, 171, 256, 257, 512}) check_order(513, v);
 		for (int v : {1310, 1311}) check_order(32768, v);
