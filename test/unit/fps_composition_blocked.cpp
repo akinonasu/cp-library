@@ -8,9 +8,54 @@ void require(bool ok) {
 	if (!ok) std::abort();
 }
 
+#if CP_GCC_LINUX64
+[[gnu::target("avx2")]] void check_dot_product() {
+	using namespace fps_detail::composition_poly::detail;
+	constexpr auto high = std::uint64_t(1) << 63;
+	for (int terms : {14, 15, 16}) {
+		const auto maximum = std::uint64_t(terms) * kP * (kP - 1);
+		alignas(32) std::uint64_t even[] = {0, high - 1, high, maximum};
+		alignas(32) std::uint64_t odd[] = {maximum - 1, high + 1, 1, maximum / 2};
+		const Vec a = _mm256_load_si256(reinterpret_cast<const Vec*>(even));
+		const Vec b = _mm256_load_si256(reinterpret_cast<const Vec*>(odd));
+		alignas(32) unsigned values[8];
+		store(values, reduce(times(dot_product(a, b, terms), Factor(kR)), kP));
+		for (int i = 0; i < 4; ++i) {
+			require(values[2 * i] == even[i] % kP);
+			require(values[2 * i + 1] == odd[i] % kP);
+		}
+	}
+}
+
+void check_dense_composition(int n) {
+	using namespace fps_detail::composition_poly;
+	ComposeWorkspace work(n);
+	auto f = work.outer(), g = work.inner();
+	std::fill(f.begin(), f.end(), kModulus - 1);
+	std::fill(g.begin(), g.end(), kModulus - 1);
+	g[0] = 0;
+	work.run(ConstWords(f), n);
+	require(g[0] == kModulus - 1 && g[1] == 1);
+	for (int i = 2; i < n; ++i) require(g[i] == 0);
+	for (int i = 0; i < n; ++i) f[i] = i + 1;
+	g[0] = 0;
+	g[1] = kModulus - 1;
+	work.run(ConstWords(f), 2);
+	for (int i = 0; i < n; ++i) require(g[i] == (i % 2 ? kModulus - (i + 1) : unsigned(i + 1)));
+}
+#endif
+
 int main() {
+#if CP_GCC_LINUX64
+	if (fps_detail::NTT::vectorized()) {
+		using fps_detail::composition_poly::compose_scratch;
+		for (int lg = 8; lg < 22; ++lg) require(compose_scratch(1 << lg) <= compose_scratch(2 << lg));
+		check_dot_product();
+		for (int n : {33, 256, 257, 512, 1023, 4097, 8000, 131072}) check_dense_composition(n);
+	}
+#endif
 	std::mt19937 random(20261019);
-	for (int n : {33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 511, 512, 513, 1025, 4097, 16385}) {
+	for (int n : {33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 511, 512, 513, 1025, 2048, 4097, 8192, 16385}) {
 		require(power_projection(fps{}, n - 1) == fps(n));
 		for (int size : {3, 9, n - 1, n}) {
 			fps f(n), g(size), weights(n), identity(n);
@@ -42,8 +87,13 @@ int main() {
 				for (int i = 0; i < n; ++i) a[i] = f[i].val(), b[i] = i < size ? g[i].val() : 0;
 				std::fill(c.begin(), c.end(), 0xfdfdfdfdu);
 				std::fill(scratch.begin(), scratch.end(), 0xfdfdfdfdu);
-				fps_detail::composition_poly::compose(t, a, b, c, scratch);
+				fps_detail::composition_poly::compose(t, a, b, c, scratch.first(compose_scratch(n)));
 				for (int i = 0; i < n; ++i) require(c[i] == h[i].val());
+				ComposeWorkspace packed(n);
+				auto result = packed.inner();
+				std::copy_n(b.begin(), size, result.begin());
+				packed.run(ConstWords(a), size);
+				for (int i = 0; i < n; ++i) require(result[i] == c[i]);
 				auto unit = power_projection(g, n - 1);
 				std::fill(scratch.begin(), scratch.end(), 0xfdfdfdfdu);
 				fps_detail::composition_poly::power_projection(t, b, c, scratch.first(projection_scratch(n)));

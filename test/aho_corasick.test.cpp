@@ -1,7 +1,8 @@
 #define PROBLEM "https://judge.yosupo.jp/problem/aho_corasick"
 #include "string/aho_corasick.hpp"
-#include "components/fast_io.hpp"
-#include <string>
+#include "components/fast_io_output_values.hpp"
+#include <array>
+#include <string_view>
 #include <vector>
 
 int main() {
@@ -9,20 +10,20 @@ int main() {
 	FastOutput output;
 	int n;
 	input.read(n);
-	std::vector<std::string> patterns(n);
-	int length = 0;
-	for (auto &s : patterns) input.read(s), length += static_cast<int>(s.size());
-	AhoCorasick<> ac;
-	ac.reserve(length, n);
-	for (const auto &s : patterns) ac.add(s);
-	ac.build();
-	output.println(ac.node_count());
-	for (int v = 1; v < ac.node_count(); ++v) {
-		output.write(ac.parent(v)), output.write(' '), output.println(ac.suffix_link(v));
-	}
+	std::vector<char> storage;
+	storage.reserve(1000000);
+	std::vector<std::string_view> patterns;
+	patterns.reserve(n);
 	for (int i = 0; i < n; ++i) {
-		if (i) output.write(' ');
-		output.write(ac.terminal(i));
+		auto s = input.token();
+		auto offset = storage.size();
+		storage.insert(storage.end(), s.begin(), s.end());
+		patterns.emplace_back(storage.data() + offset, s.size());
 	}
-	output.write('\n');
+	const auto links = aho_corasick_links(patterns);
+	output.println(links.parent.size());
+	write_unsigned_records<2>(output, links.parent.size() - 1, [&](std::size_t i) {
+		return std::array{links.parent[i + 1], links.suffix_link[i + 1]};
+	});
+	write_unsigned_values<unsigned>(output, n, [&](std::size_t i) { return links.terminal[i]; });
 }

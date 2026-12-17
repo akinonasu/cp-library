@@ -10,10 +10,11 @@ _Pragma("GCC target(\"avx2\")")
 
 namespace fps_detail::composition_poly {
 namespace detail {
-inline size_t compose_length(size_t n) { return std::bit_ceil(std::max<size_t>(n, 256)); }
+inline size_t compose_length(size_t n) {
+	return std::bit_ceil(std::max<size_t>(n, 256));
+}
 
-inline void compose_direct(ConstWords f, ConstWords g,
-						   Words h) {
+inline void compose_direct(ConstWords f, ConstWords g, Words h) {
 	const size_t n = h.size();
 	std::fill(h.begin(), h.end(), 0);
 	for (size_t i = std::min(f.size(), n); i-- > 0;) {
@@ -36,32 +37,22 @@ struct CompositionBottom {
 	const Tables* tables;
 	const Word *f, *q;
 
-	template <int kParity>
-	[[gnu::always_inline]] static void sums(const Vec (&p)[4], const Vec (&wp)[4], const Vec (&c)[8], Vec (&sum)[4]) {
-#pragma GCC unroll 4
-		for (int k = 0; k < 4; ++k) {
-			const Vec first = product(p[0], c[2 * k + kParity]);
-			Vec s = kParity ? minus(offset(), first) : first;
+	[[gnu::always_inline]] static Vec coefficient(const Vec (&a)[4], const Vec (&b)[4], const Vec (&z)[8], int k, int parity) {
+		Vec s = product(a[0], z[2 * k + parity]);
 #pragma GCC unroll 3
-			for (int i = 1; i < 4; ++i) {
-				const Vec term = product(i <= k ? p[i] : wp[i], c[2 * ((k - i + 4) % 4) + kParity]);
-				s = kParity ? minus(s, term) : plus(s, term);
-			}
-			sum[k] = s;
-		}
+		for (int j = 1; j < 4; ++j) s = plus(s, product(j <= k ? a[j] : b[j], z[2 * ((k - j + 4) % 4) + parity]));
+		return s;
 	}
 
 	[[gnu::always_inline]] static void leaf(const Vec (&p)[4], const Vec (&wp)[4], const Vec (&c)[8], Vec (&out)[8]) {
-		Vec p2[4], wp2[4], c2[8], even[4], odd[4];
-		odd_lanes(p, p2), odd_lanes(wp, wp2), odd_lanes(c, c2);
-		sums<0>(p, wp, c, even);
-		sums<0>(p2, wp2, c2, odd);
+		Vec p2[4], wp2[4], c2[8];
+		odd_lanes(p, p2), odd_lanes(c, c2);
+		for (int i = 1; i < 4; ++i) wp2[i] = _mm256_srli_epi64(wp[i], 32);
+#pragma GCC unroll 2
+		for (int parity = 0; parity < 2; ++parity)
 #pragma GCC unroll 4
-		for (int k = 0; k < 4; ++k) out[2 * k] = reduce_sums(even[k], odd[k]);
-		sums<1>(p, wp, c, even);
-		sums<1>(p2, wp2, c2, odd);
-#pragma GCC unroll 4
-		for (int k = 0; k < 4; ++k) out[2 * k + 1] = reduce_sums(even[k], odd[k]);
+			for (int k = 0; k < 4; ++k)
+				out[2 * k + parity] = reduce_sums(coefficient(p, wp, c, k, parity), coefficient(p2, wp2, c2, k, parity));
 	}
 
 	[[gnu::flatten]] void products(size_t p, Vec (&r)[16]) const {
@@ -72,13 +63,14 @@ struct CompositionBottom {
 		const Factors s = entries(tables->roots, p);
 #pragma GCC unroll 4
 		for (int i = 0; i < 4; ++i) {
-			const Vec t = times(x[i + 4], s);
-			pa[i] = canonical(add(x[i], t)), pb[i] = canonical(diff(x[i], t));
-			spa[i] = reduce(times(pa[i], s), kP), spb[i] = negate(reduce(times(pb[i], s), kP));
+			const Vec t = times(x[i + 4], s), u = low(x[i]);
+			pa[i] = canonical(add(u, t)), pb[i] = canonical(diff(u, t));
 		}
-		load_leaves(q + 16 * p, c);
+		for (int i = 1; i < 4; ++i) spa[i] = reduce(times(pa[i], s), kP);
+		for (int i = 0; i < 8; ++i) c[i] = load(q + 16 * p + 16 * i);
 		leaf(pa, spa, c, ra);
-		load_leaves(q + 16 * p + 8, c);
+		for (int i = 0; i < 8; ++i) c[i] = load(q + 16 * p + 16 * i + 8);
+		for (int i = 1; i < 4; ++i) spb[i] = _mm256_sub_epi32(broadcast(kP), reduce(times(pb[i], s), kP));
 		leaf(pb, spb, c, rb);
 		transpose(ra), transpose(rb);
 #pragma GCC unroll 8
@@ -126,29 +118,51 @@ struct Levels {
 	Tables tables;
 	Words transforms;
 
-	Words level(int s) const { return transforms.subspan(size_t(s) * Arena::footprint(4 * m), 4 * m); }
+	static int first_compact(size_t m) { return m > (size_t(1) << 21) ? 4 : std::countr_zero(m) - 5; }
 
-	Words first_transform(size_t i) const { return level(1).subspan(i * Arena::footprint(m), m); }
-
-	Words column_transform(size_t k) const {
-		return level(lg - 3).subspan((k - 1) * Arena::footprint(m / 4), m / 4);
+	static size_t middle_offset(size_t m, int s) {
+		const int cut = std::min(s, first_compact(m));
+		return first_two(m) + size_t(cut - 2) * Arena::footprint(4 * m) + size_t(s - cut) * Arena::footprint(m);
 	}
 
-	static size_t scratch(size_t m) {
-		return Arena::footprint(Tables::words(m)) + Carve::words(size_t(std::countr_zero(m)) * Arena::footprint(4 * m));
+	Words initial() const { return transforms.first(2 * m); }
+	Words first() const { return transforms.subspan(Arena::footprint(2 * m), 2 * Arena::footprint(m)); }
+	Words first_transform(size_t i) const { return first().subspan(i * Arena::footprint(m), m); }
+	Words first_scratch() const { return transforms.subspan(first_two(m) + Arena::footprint(4 * m), 4 * m); }
+	Words last_scratch() const { return transforms.subspan(first_two(m), 4 * m); }
+	Words middle(int s) const {
+		const size_t offset = middle_offset(m, s);
+		return transforms.subspan(offset, s >= first_compact(m) ? m : 4 * m);
 	}
+	static size_t tail_words(size_t m, size_t length = 2) {
+		size_t total = 0;
+		for (size_t width = 32; width > length; width /= 2) total += 2 * m - 2 * m / width;
+		return total;
+	}
+	static size_t middle_end(size_t m) { return middle_offset(m, std::countr_zero(m) - 5); }
+	Words short_level(size_t length) const {
+		return transforms.subspan(middle_end(m) + tail_words(m, length), 2 * m - 2 * m / length);
+	}
+	Words work() const { return transforms.subspan(middle_end(m) + tail_words(m)); }
+	static size_t shared_words(size_t m) { return Carve::words(storage(m)); }
+
+	static size_t first_two(size_t m) { return Arena::footprint(2 * m) + 2 * Arena::footprint(m); }
+
+	static size_t storage(size_t m) { return middle_end(m) + tail_words(m) + 3 * Arena::footprint(m); }
+
+	static size_t scratch(size_t m) { return Arena::footprint(Tables::words(m)) + shared_words(m); }
 
 	Levels(size_t size, Words scratch, const Transform* shared = nullptr)
 		: m(size), lg(std::countr_zero(size)), tables(scratch.first(Tables::words(size)), size, shared) {
-		Carve carve(scratch.subspan(Arena::footprint(Tables::words(size))));
-		transforms = carve.take(size_t(lg) * Arena::footprint(4 * m));
+		Carve carve(shared && shared->lg_max() >= lg + 2 ? scratch : scratch.subspan(Arena::footprint(Tables::words(size))));
+		transforms = carve.take(storage(m));
 	}
 };
 
 inline void first_level(const Transform& t, ConstWords g, Levels& levels) {
 	const size_t m = levels.m, h = m / 2, quarter = m / 4;
 	const Tables& tables = levels.tables;
-	const ConstWords v = levels.level(3).first(h);
+	const ConstWords v = levels.first_scratch().first(h);
 	const Words t1 = levels.first_transform(0), t2 = levels.first_transform(1);
 	const size_t even = std::max<size_t>(std::min(h, (g.size() + 1) / 2), 1);
 	size_t j = 0;
@@ -160,33 +174,30 @@ inline void first_level(const Transform& t, ConstWords g, Levels& levels) {
 	for (; j < even; ++j) t1[j] = minus_twice(g[2 * j]);
 	t1[0] = 0;
 	std::fill(t1.begin() + std::ptrdiff_t(even), t1.begin() + std::ptrdiff_t(h), 0);
-	const Words q = levels.level(2);
+	const Words q = levels.work().first(m);
 	for (size_t i = 0; i < quarter; i += 8)
-		store(q.data() + h + i, twice_mod(even_lanes(load(t1.data() + 2 * i), load(t1.data() + 2 * i + 8))));
+		store(q.data() + quarter + i, twice_mod(even_lanes(load(t1.data() + 2 * i), load(t1.data() + 2 * i + 8))));
 	t.forward(t1.first(h), 0, t1);
 	t.forward(v, 0, t2);
 	Word* out[3];
-	for (size_t i = 0; i < 3; ++i) out[i] = levels.level(3).data() + Arena::footprint(m) + i * Arena::footprint(h);
+	for (size_t i = 0; i < 3; ++i) out[i] = levels.first_scratch().data() + Arena::footprint(m) + i * Arena::footprint(h);
 	const FirstLevelProducts<false> products{&tables, t1.data(), t2.data(), nullptr, {out[0], out[1], out[2]}};
 	for (size_t k = 0; k < m / 16; k += 8) products.pairs(k);
 	for (Word* x : out)
-		inverse_with(Words(x, h), tables, InverseBottom{tables.inverse_roots, x}, graeffe_scale(levels.lg - 1),
-					 Half::kLower);
-	q[0] = 1;
-	std::fill(q.begin() + 1, q.begin() + std::ptrdiff_t(quarter), 0);
+		inverse_with(Words(x, h), tables, InverseBottom{tables.inverse_roots, x}, graeffe_scale(levels.lg - 1), Half::kLower);
 	for (size_t i = 0; i < quarter; i += 8) {
 		const Vec v2 = twice_mod(even_lanes(load(v.data() + 2 * i), load(v.data() + 2 * i + 8)));
-		store(q.data() + 2 * h + i, reduce(add(v2, load(out[0] + i)), kP));
-		store(q.data() + 3 * h + i, twice_mod(load(out[2] + i)));
+		store(q.data() + i, load(out[1] + i));
+		store(q.data() + 2 * quarter + i, reduce(add(v2, load(out[0] + i)), kP));
+		store(q.data() + 3 * quarter + i, twice_mod(load(out[2] + i)));
 	}
-	std::copy_n(out[1], quarter, q.begin() + std::ptrdiff_t(4 * h));
+	++q[0];
 }
 
-inline void first_level_transposed(const Transform& t, const Levels& levels, ConstWords in,
-								   Words out) {
+inline void first_level_transposed(const Transform& t, const Levels& levels, ConstWords in, Words out) {
 	const size_t m = levels.m, h = m / 2, quarter = m / 4;
 	const Tables& tables = levels.tables;
-	const auto row = [&](size_t k) { return in.subspan(2 * m + k * h, quarter); };
+	const auto row = [&](size_t k) { return in.subspan(k * quarter, quarter); };
 	Words tp[3];
 	for (size_t k = 0; k < 3; ++k) {
 		tp[k] = out.subspan(k * Arena::footprint(h), h);
@@ -208,115 +219,445 @@ inline void first_level_transposed(const Transform& t, const Levels& levels, Con
 	}
 }
 
-inline void third_last_level(const Transform& t, const Levels& levels, const Words (&c)[4]) {
-	const size_t m = levels.m, quarter = m / 4, eighth = m / 8;
-	const ConstWords q = levels.level(levels.lg - 3);
-	const Words temporary = levels.level(levels.lg - 1);
-	Words coefficients[8], tc[8];
-	for (size_t k = 1; k < 8; ++k) {
-		coefficients[k] = temporary.subspan((k - 1) * Arena::footprint(eighth + 1), eighth + 1);
-		tc[k] = levels.column_transform(k);
+template <bool inverse>
+inline void row_stage(Vec* a, size_t n, size_t h, size_t start, const Word* table) {
+	if (h == 4) return blocked_ntt::kernels::stage4<inverse>(a, n / 16, table, start);
+	size_t i = 0;
+	if (!start) {
+		blocked_ntt::kernels::radix4<inverse, true>(a, h, table, table);
+		i = 4 * h;
+		++start;
 	}
-	for (size_t r = 0; r < eighth; r += 8) {
-		Vec x[8];
-#pragma GCC unroll 8
-		for (size_t i = 0; i < 8; ++i) x[i] = load(q.data() + 16 * (r + i));
-		transpose(x);
-#pragma GCC unroll 7
-		for (size_t k = 1; k < 8; ++k) store(coefficients[k].data() + r, k % 2 ? negate(x[k]) : x[k]);
+	for (size_t k = start; i < n; i += 4 * h, ++k)
+		blocked_ntt::kernels::radix4<inverse, false>(a + i, h, table + slot(k), table + slot(2 * k));
+}
+
+template <bool inverse>
+inline void y_transform(Words a, size_t width, const Word* table) {
+	const size_t n = a.size() / 8, w = width / 8;
+	auto* v = reinterpret_cast<Vec*>(a.data());
+	const bool split = std::countr_zero(n / w) % 2;
+	const size_t rows = split ? n / 2 : n;
+	if constexpr (inverse) {
+		for (size_t h = w; h < rows; h *= 4) row_stage<true>(v, n, h, 0, table);
 	}
-	for (size_t k = 1; k < 8; ++k) {
-		const Word x = q[16 * eighth + k];
-		coefficients[k][eighth] = k % 2 && x ? kP - x : x;
-	}
-	for (size_t k = 1; k < 8; ++k) t.forward(coefficients[k], 0, tc[k]);
-	Words twice[3], square[4];
-	const Words sums = temporary.subspan(7 * Arena::footprint(eighth + 1));
-	for (size_t i = 0; i < 3; ++i) twice[i] = sums.subspan(i * Arena::footprint(quarter), quarter);
-	for (size_t k = 1; k < 4; ++k) square[k] = sums.subspan((k + 2) * Arena::footprint(quarter), quarter);
-	multiply_constant(tc[5], 2, twice[0]), multiply_constant(tc[3], kP - 2, twice[1]), multiply_constant(tc[4], kP - 2, twice[2]);
-	const Transform::Pair first[1] = {{tc[1], tc[1]}}, second[2] = {{tc[2], tc[2]}, {tc[1], twice[1]}},
-						  third[3] = {{tc[3], tc[3]}, {tc[1], twice[0]}, {tc[2], twice[2]}};
-	t.inverse_product_sum(first, square[1]);
-	t.inverse_product_sum(second, square[2]);
-	t.inverse_product_sum(third, square[3]);
-	const Word weight[4] = {0, kP - 2, 2, kP - 2};
-	for (size_t k = 1; k < 4; ++k) {
-		const ConstWords linear = coefficients[2 * k];
-		const Factor w(weight[k]);
-		for (size_t i = 0; i < quarter; i += 8) {
-			const Vec x = load(square[k].data() + i);
-			store(c[k].data() + i, i < eighth ? canonical(add(x, reduce(times(load(linear.data() + i), w), kP))) : x);
+	if (split) {
+		for (size_t i = 0; i < rows; ++i) {
+			const Vec x = v[i], y = v[i + rows];
+			v[i] = low(add(x, y)), v[i + rows] = low_difference(x, y);
 		}
-		const std::uint64_t last = c[k][eighth] + std::uint64_t(weight[k]) * linear[eighth];
-		c[k][eighth] = Word(last % kP);
-		c[k][quarter] = c[k][0];
-		c[k][0] = 0;
-		std::fill(c[k].begin() + std::ptrdiff_t(quarter + 1), c[k].end(), 0);
+	}
+	if constexpr (!inverse) {
+		for (size_t h = rows / 4; h >= w; h /= 4) row_stage<false>(v, n, h, 0, table);
 	}
 }
 
-inline void third_last_level_transposed(const Transform& t, const Levels& levels, const ConstWords (&p)[4],
-										Words work, Words out) {
-	const size_t m = levels.m, quarter = m / 4, eighth = m / 8;
-	Words tp[4], r[8];
-	for (size_t j = 0; j < 4; ++j) {
-		tp[j] = work.subspan(j * Arena::footprint(quarter), quarter);
-		t.forward(p[j], 0, tp[j]);
+template <bool graeffe>
+inline void x_forward(const Tables& t, ConstWords src, Words out, Word* next) {
+	const size_t n = out.size() / 8;
+	auto* v = reinterpret_cast<Vec*>(out.data());
+	const auto* from = reinterpret_cast<const Vec*>(src.data());
+	const bool split = std::countr_zero(n) % 2;
+	if (split) {
+		const size_t h = n / 8;
+		const Group g(t.roots, 1);
+		const Factor& z = g.x;
+		for (size_t i = 0; i < h; ++i) {
+			const Vec a = low(from[i]), b = low(from[h + i]), c = low(from[2 * h + i]), d = low(from[3 * h + i]);
+			const Vec ac = low(add(a, c)), diff_ac = low_difference(a, c);
+			const Vec bd = low(add(b, d)), diff_bd = times(diff(b, d), z);
+			v[i] = add(ac, bd), v[i + h] = diff(ac, bd);
+			v[i + 2 * h] = add(diff_ac, diff_bd), v[i + 3 * h] = diff(diff_ac, diff_bd);
+			const Vec zc = times(c, z), zd = times(d, z);
+			const Vec ae = low(add(a, zc)), diff_ae = low_difference(a, zc);
+			const Vec bf = times(add(b, zd), g.y), diff_bf = times(diff(b, zd), g.z);
+			v[i + 4 * h] = add(ae, bf), v[i + 5 * h] = diff(ae, bf);
+			v[i + 6 * h] = add(diff_ae, diff_bf), v[i + 7 * h] = diff(diff_ae, diff_bf);
+		}
+		if (h == 1) return;
+	} else {
+		const size_t h = n / 4;
+		const Factor z = entry(t.roots, 1);
+		for (size_t i = 0; i < h; ++i) {
+			const Vec x = low(from[i]), y = from[h + i], yb = low(y), zb = times(y, z);
+			v[i] = add(x, yb), v[i + h] = diff(x, yb);
+			v[i + 2 * h] = add(x, zb), v[i + 3 * h] = diff(x, zb);
+		}
 	}
-	for (size_t c = 1; c < 8; ++c) {
-		r[c] = work.subspan((c + 3) * Arena::footprint(quarter), quarter);
-		Transform::Pair pairs[4];
-		size_t count = 0;
-		for (size_t j = 0; j < 4 && 2 * j < c; ++j) pairs[count++] = {tp[j], levels.column_transform(c - 2 * j)};
-		if (count < 4) t.inverse_product_sum(std::span(pairs, count), r[c], Half::kUpper);
-		else inverse_product_sum<4>(levels.tables, pairs, r[c], Half::kUpper);
+	const size_t left = split ? n / 8 : n / 4;
+	for (size_t h = left / 4; h >= 4; h /= 4) row_stage<false>(v, n, h, 0, t.roots);
+	if constexpr (graeffe) {
+		if (!next) {
+			ForwardBottom{t.roots}(out.data(), n / 4, 0);
+			for (size_t i = 0; i < out.size(); i += 128)
+				for (size_t j = 0; j < 16; j += 8) {
+					Vec c[8];
+					Word* const a = out.data() + i + j;
+					load_leaves(a, c);
+					save_leaves(a, c);
+				}
+			return;
+		}
+		const LevelBottom<true> level{&t, next};
+		for (size_t i = 0; i < n; i += 128) level(out.data() + 8 * i, std::min(n - i, size_t(128)) / 4, i / 4);
+	} else row_stage<false>(v, n, 1, 0, t.roots);
+}
+
+template <bool graeffe>
+inline void x_inverse(const Tables& t, Words a, Words dst, Word scale, const CompositionBottom& op) {
+	const size_t n = a.size() / 8;
+	auto* v = reinterpret_cast<Vec*>(a.data());
+	auto* out = reinterpret_cast<Vec*>(dst.data());
+	const Factor factor(scale);
+
+	if constexpr (graeffe) row_stage<true>(v, n, 1, 0, t.inverse_roots);
+	else op(a.data(), n / 4, 0);
+	for (size_t h = 4; h * 4 < n; h *= 4) row_stage<true>(v, n, h, 0, t.inverse_roots);
+	if (std::countr_zero(n) % 2) {
+		for (size_t i = 0; i < n / 2; ++i) out[i] = times(add(v[i], v[i + n / 2]), factor);
+	} else {
+		const size_t h = n / 4;
+		const Factor z = entry(t.inverse_roots, 1);
+		for (size_t i = 0; i < h; ++i) {
+			const Vec x0 = v[i], x1 = v[i + h], x2 = v[i + 2 * h], x3 = v[i + 3 * h];
+			const Vec u = low(add(x0, x1)), v2 = low(add(x2, x3));
+			out[i] = times(add(u, v2), factor);
+			out[i + h] = times(add(low_difference(x0, x1), times(diff(x2, x3), z)), factor);
+		}
 	}
-	for (size_t i = eighth; i < quarter; i += 8) {
-		Vec x[8];
-		x[0] = load(p[0].data() + i);
-#pragma GCC unroll 7
-		for (size_t c = 1; c < 8; ++c) x[c] = c % 2 ? load(r[c].data() + i) : canonical(add(load(r[c].data() + i), load(p[c / 2].data() + i)));
-		transpose(x);
-#pragma GCC unroll 8
-		for (size_t j = 0; j < 8; ++j) store(out.data() + 2 * m + 16 * (i - eighth + j), x[j]);
+}
+
+inline void y_scale(Words a, Word x) {
+	const Factor f(x);
+	for (size_t i = 0; i < a.size(); i += 8) store(a.data() + i, reduce(times(load(a.data() + i), f), kP));
+}
+
+template <bool reverse>
+inline void shift_y(Words a, size_t width, const Tables& tables, size_t constant_width = 8) {
+	const size_t n = a.size() / 8, w = width / 8;
+	auto* v = reinterpret_cast<Vec*>(a.data());
+	const bool split = std::countr_zero(n / w) % 2;
+	const size_t h = n / (split ? 2 : 4);
+	const auto* t = reverse ? tables.inverse_roots : tables.roots;
+	for (size_t j = w; j < h; j *= 4) row_stage<true>(v, n, j, reverse ? n / (4 * j) : 0, tables.inverse_roots);
+	const Factor angle = entry(t, 1);
+	if (split) {
+		for (size_t i = 0; i < h; ++i) {
+			const Vec x = v[i], y = v[i + h];
+			Vec u = low(add(x, y));
+			if (!reverse && i < w) {
+				const Vec neg = low_difference(_mm256_setzero_si256(), u);
+				u = constant_width == 4 ? _mm256_blend_epi32(u, neg, 0x0f) : neg;
+			}
+			const Vec z = times(diff(x, y), angle);
+			v[i] = add(u, z), v[i + h] = diff(u, z);
+		}
+	} else {
+		const Word c = blocked_ntt::detail::multiply_mod(1 + t[1], t[2]);
+		const Factor mix(c);
+		for (size_t i = 0; i < h; ++i) {
+			const Vec x = v[i], y = v[i + h], z = v[i + 2 * h], d = v[i + 3 * h];
+			const Vec u = low(add(x, y)), v2 = low(add(z, d)), b = low_difference(x, y), e = low_difference(z, d);
+			Vec sum = low(add(u, v2));
+			if (!reverse && i < w) {
+				const Vec neg = low_difference(_mm256_setzero_si256(), sum);
+				sum = constant_width == 4 ? _mm256_blend_epi32(sum, neg, 0x0f) : neg;
+			}
+			const Vec t0 = times(diff(u, v2), angle), j = low(add(sum, t0)), k = low_difference(sum, t0);
+			const Vec l = times(reverse ? add(b, e) : diff(b, e), mix), r = times(reverse ? diff(e, b) : add(b, e), mix);
+			v[i] = add(j, l), v[i + h] = diff(j, l);
+			v[i + 2 * h] = add(k, r), v[i + 3 * h] = diff(k, r);
+		}
 	}
+	if constexpr (!reverse) {
+		const Word fix = Word(2 * (n / w));
+		for (size_t i = 0; i < n; i += h) a[8 * i] = (a[8 * i] + fix) % kP;
+	}
+	for (size_t j = h / 4; j >= w; j /= 4) row_stage<false>(v, n, j, reverse ? 0 : n / (4 * j), tables.roots);
+}
+
+template <int width, bool inverse>
+inline void small_stage(Words a, size_t start, const Word* table) {
+	auto* v = reinterpret_cast<Vec*>(a.data());
+	for (size_t i = 0; i < a.size() / 8; ++i) {
+		const Word* e = table + slot(start + i * (4 / width));
+		Vec x, y, w, q;
+		if constexpr (width == 4) {
+			x = _mm256_permute2x128_si256(v[i], v[i], 0);
+			y = _mm256_permute2x128_si256(v[i], v[i], 0x11);
+			w = broadcast(e[0]), q = broadcast(e[8]);
+		} else {
+			x = _mm256_permute4x64_epi64(v[i], 0xa0);
+			y = _mm256_permute4x64_epi64(v[i], 0xf5);
+			w = _mm256_set_m128i(_mm_set1_epi32(e[1]), _mm_set1_epi32(e[0]));
+			q = _mm256_set_m128i(_mm_set1_epi32(e[9]), _mm_set1_epi32(e[8]));
+		}
+		constexpr int mask = width == 4 ? 0xf0 : 0xcc;
+		if constexpr (inverse) v[i] = _mm256_blend_epi32(low(add(x, y)), mint_detail::Ops::fixed_mul8(diff(x, y), w, q), mask);
+		else {
+			x = low(x);
+			const Vec z = mint_detail::Ops::fixed_mul8(y, w, q);
+			v[i] = _mm256_blend_epi32(add(x, z), diff(x, z), mask);
+		}
+	}
+}
+
+template <int length, bool reverse>
+inline void short_shift(Words a, const Tables& t) {
+	if constexpr (length == 4) small_stage<4, true>(a, reverse ? a.size() / 8 : 0, t.inverse_roots);
+	shift_y<reverse>(a, length < 8 ? 8 : length, t, length);
+	if constexpr (length == 4) small_stage<4, false>(a, reverse ? 0 : a.size() / 8, t.roots);
+}
+
+[[gnu::always_inline]] inline void unpack_four(const Word* a, Vec (&x)[4]) {
+	Vec r[4];
+	for (int i = 0; i < 4; ++i) r[i] = _mm256_permutevar8x32_epi32(load(a + 8 * i), _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7));
+	const Vec a0 = _mm256_unpacklo_epi64(r[0], r[1]), a1 = _mm256_unpacklo_epi64(r[2], r[3]);
+	const Vec a2 = _mm256_unpackhi_epi64(r[0], r[1]), a3 = _mm256_unpackhi_epi64(r[2], r[3]);
+	x[0] = _mm256_permute2x128_si256(a0, a1, 0x20), x[1] = _mm256_permute2x128_si256(a2, a3, 0x20);
+	x[2] = _mm256_permute2x128_si256(a0, a1, 0x31), x[3] = _mm256_permute2x128_si256(a2, a3, 0x31);
+}
+
+[[gnu::always_inline]] inline void pack_four(Word* a, const Vec (&x)[4]) {
+	const Vec a0 = _mm256_unpacklo_epi32(x[0], x[1]), a1 = _mm256_unpacklo_epi32(x[2], x[3]);
+	const Vec a2 = _mm256_unpackhi_epi32(x[0], x[1]), a3 = _mm256_unpackhi_epi32(x[2], x[3]);
+	const Vec b0 = _mm256_unpacklo_epi64(a0, a1), b1 = _mm256_unpackhi_epi64(a0, a1);
+	const Vec b2 = _mm256_unpacklo_epi64(a2, a3), b3 = _mm256_unpackhi_epi64(a2, a3);
+	store(a, _mm256_permute2x128_si256(b0, b1, 0x20)), store(a + 8, _mm256_permute2x128_si256(b2, b3, 0x20));
+	store(a + 16, _mm256_permute2x128_si256(b0, b1, 0x31)), store(a + 24, _mm256_permute2x128_si256(b2, b3, 0x31));
+}
+
+template <size_t size>
+[[gnu::always_inline]] inline void gather(const Word* p, Vec (&v)[size]) {
+	if constexpr (size == 4) return unpack_four(p, v);
+	else {
+#pragma GCC unroll 4
+		for (size_t j = 0; j < size; j += 8) {
+			Vec r[8];
+			for (int k = 0; k < 8; ++k) r[k] = load(p + size * k + j);
+			transpose(r);
+			for (int k = 0; k < 8; ++k) v[k + j] = r[k];
+		}
+	}
+}
+
+template <size_t size>
+[[gnu::always_inline]] inline void scatter(Word* p, Vec (&v)[size]) {
+	if constexpr (size == 4) return pack_four(p, v);
+	else {
+#pragma GCC unroll 4
+		for (size_t j = 0; j < size; j += 8) {
+			Vec r[8];
+			for (int k = 0; k < 8; ++k) r[k] = v[k + j];
+			transpose(r);
+			for (int k = 0; k < 8; ++k) store(p + size * k + j, r[k]);
+		}
+	}
+}
+
+[[gnu::always_inline]] inline Vec bound_sum(Vec value) {
+	const Vec mask = _mm256_cmpgt_epi64(_mm256_setzero_si256(), value);
+	return minus(value, _mm256_and_si256(mask, _mm256_set1_epi64x(2LL * kP << 32)));
+}
+
+[[gnu::always_inline]] inline Vec dot_product(Vec even, Vec odd, int terms) {
+	constexpr int limit = int((UINT64_MAX - (std::uint64_t(kP) << 32)) / (std::uint64_t(kP) * kP));
+	if (terms > limit) even = bound_sum(even), odd = bound_sum(odd);
+	return reduce_sums(even, odd);
+}
+
+inline Vec halve(Vec x) {
+	const Vec mask = _mm256_srai_epi32(_mm256_slli_epi32(x, 31), 31);
+	return _mm256_srli_epi32(add(x, _mm256_and_si256(mask, broadcast(kP))), 1);
+}
+
+template <int length>
+inline void short_build(const Levels& levels, Words s) {
+	static_assert(length >= 4 && length <= 32 && std::has_single_bit(unsigned(length)));
+	const size_t m = levels.m;
+	const int lg = levels.lg - std::countr_zero(unsigned(length));
+	const Tables& t = levels.tables;
+	const Words lo = s.first(m), hi = s.subspan(m), save = levels.short_level(length);
+	std::copy_n(lo.data(), m, hi.data());
+	short_shift<length, false>(hi, t);
+	y_scale(hi, kInverseScales[0][lg + 3]);
+	const Factor scale(length == 32 ? 2 * kR : kR);
+	for (size_t i = 0; i < 2 * m; i += 8 * length) {
+		Vec a[length], b[length / 2];
+		gather(s.data() + i, a);
+		Vec negated[length];
+		for (int k = 1; k < length; ++k) {
+			a[k] = reduce(a[k], kP);
+			negated[k] = k % 2 ? _mm256_sub_epi32(broadcast(kP), a[k]) : a[k];
+			store(save.data() + (i - i / length) + 8 * (k - 1), negated[k]);
+		}
+		b[0] = broadcast(1);
+#pragma GCC unroll 15
+		for (int k = 1; k < length / 2; ++k) {
+			Vec e = _mm256_setzero_si256(), o = e;
+#pragma GCC unroll 15
+			for (int l = 1; l <= k; ++l) {
+				const Vec x = negated[l];
+				Vec y = a[2 * k - l];
+				if constexpr (length == 32) {
+					if (l == k) y = halve(y);
+				} else if (l != k) y = add(y, y);
+				e = plus(e, product(x, y));
+				o = plus(o, product(_mm256_srli_epi64(x, 32), _mm256_srli_epi64(y, 32)));
+			}
+			const Vec sum = dot_product(e, o, length == 32 ? k : 2 * k - 1);
+			b[k] = canonical(add(times(sum, scale), twice_mod(a[2 * k])));
+		}
+		if constexpr (length >= 8) scatter(s.data() + i / 2, b);
+		else {
+			const Vec c = negate(b[1]);
+			store(s.data() + i / 2, _mm256_permutevar8x32_epi32(c, _mm256_setr_epi32(0, 0, 1, 1, 2, 2, 3, 3)));
+			store(s.data() + i / 2 + 8, _mm256_permutevar8x32_epi32(c, _mm256_setr_epi32(4, 4, 5, 5, 6, 6, 7, 7)));
+		}
+	}
+}
+
+inline void build_tail(const Transform& t, const Levels& levels) {
+	const size_t m = levels.m;
+	const Words s = levels.work().first(2 * m);
+	short_build<32>(levels, s);
+	short_build<16>(levels, s);
+	short_build<8>(levels, s);
+	short_build<4>(levels, s);
+	const Words data = s.first(m);
+	const auto* roots = levels.tables.inverse_roots;
+	small_stage<2, true>(data, 0, roots);
+	small_stage<4, true>(data, 0, roots);
+	y_transform<true>(data, 8, roots);
+	const Factor inv(kInverseScales[0][levels.lg + 2]);
+	for (size_t i = 0; i < m; i += 16)
+		store(s.data() + i / 2, reduce(times(even_lanes(load(data.data() + i), load(data.data() + i + 8)), inv), kP));
+	s[m / 2] = s[0], s[0] = 0;
+	std::fill(s.begin() + m / 2 + 1, s.begin() + m, 0);
+	t.forward(s.first(m));
+}
+
+template <int length>
+inline void short_reverse(const Levels& levels, ConstWords src, Words out) {
+	static_assert(length >= 4 && length <= 32 && std::has_single_bit(unsigned(length)));
+	const size_t m = levels.m;
+	const int lg = levels.lg - std::countr_zero(unsigned(length));
+	const Words q = levels.short_level(length);
+	const Factor factors[2] = {Factor(kR / 2), Factor(kP - kInverseScales[1][lg + 4])};
+	for (size_t i = 0; i < 2 * m; i += 8 * length) {
+		const Factor& c = factors[i >= m];
+		Vec a[length], p[length / 2], b[length];
+		a[0] = broadcast(1);
+		for (int k = 1; k < length; ++k) a[k] = load(q.data() + (i - i / length) + 8 * (k - 1));
+		if constexpr (length >= 8) gather(src.data() + i / 2, p);
+		else {
+			const Vec x = load(src.data() + i / 2), y = load(src.data() + i / 2 + 8);
+			p[0] = even_lanes(x, y);
+			p[1] = even_lanes(_mm256_srli_epi64(x, 32), _mm256_srli_epi64(y, 32));
+		}
+		for (auto& x : p) x = canonical(x);
+#pragma GCC unroll 32
+		for (int k = 0; k < length; ++k) {
+			Vec e = _mm256_setzero_si256(), o = e;
+			for (int l = 0; l <= k / 2; ++l) {
+				const Vec x = p[l], y = a[k - 2 * l];
+				e = plus(e, product(x, y)), o = plus(o, product(_mm256_srli_epi64(x, 32), _mm256_srli_epi64(y, 32)));
+			}
+			b[k] = times(dot_product(e, o, k / 2 + 1), c);
+		}
+		scatter(out.data() + i, b);
+	}
+	short_shift<length, true>(out.subspan(m), levels.tables);
+	for (size_t i = 0; i < m; i += 8) store(out.data() + i, low(add(load(out.data() + i), low(load(out.data() + m + i)))));
+}
+
+inline void reverse_tail(const Levels& levels, ConstWords p, ConstWords pq) {
+	const size_t m = levels.m;
+	const Words s = levels.work().first(2 * m), work = levels.work().subspan(m, 2 * m);
+	auto lo = s.first(m);
+	for (size_t i = m / 2; i < m; i += 8) {
+		const Vec x = load(p.data() + i), y = load(pq.data() + i);
+		const Vec a = _mm256_unpacklo_epi32(x, y), b = _mm256_unpackhi_epi32(x, y);
+		store(lo.data() + 2 * i - m, _mm256_permute2x128_si256(a, b, 0x20));
+		store(lo.data() + 2 * i - m + 8, _mm256_permute2x128_si256(a, b, 0x31));
+	}
+	const auto* roots = levels.tables.roots;
+	y_transform<false>(lo, 8, roots);
+	small_stage<4, false>(lo, 0, roots);
+	small_stage<2, false>(lo, 0, roots);
+	short_reverse<4>(levels, lo, work);
+	short_reverse<8>(levels, work.first(m), s);
+	short_reverse<16>(levels, s.first(m), work);
+	short_reverse<32>(levels, work.first(m), s);
+}
+
+inline void build_middle(Levels& levels) {
+	const size_t m = levels.m;
+	const Tables& t = levels.tables;
+	const Words s = levels.work().first(2 * m), tmp = levels.short_level(32);
+	const Words lo = s.first(m), hi = s.subspan(m);
+	y_transform<false>(lo, m / 4, t.roots);
+	for (size_t i = 0; i < m; i += 8) store(lo.data() + i, low(load(lo.data() + i)));
+	for (int j = 2; j <= levels.lg - 6; ++j) {
+		const size_t length = m >> j;
+		const Words saved = levels.middle(j);
+		const bool compact = saved.size() == m;
+		if (compact) std::copy_n(lo.data(), m, saved.data());
+		std::copy_n(lo.data(), m, hi.data());
+		shift_y<false>(hi, length, t);
+		const Word c = graeffe_scale(levels.lg - j), inv = kInverseScales[0][j + 3];
+		const Word d = blocked_ntt::detail::multiply_mod(c, blocked_ntt::detail::multiply_mod(inv, inv));
+		for (size_t i = 0; i < 2 * m; i += length) {
+			const Words q = compact ? tmp.subspan(m / 4, 2 * length) : saved.subspan(2 * i, 2 * length);
+			x_forward<true>(t, s.subspan(i, length), q, tmp.data());
+			x_inverse<true>(t, tmp.first(length), lo.subspan(i / 2, length / 2), i < m ? c : d, {});
+		}
+	}
+}
+
+inline Words reverse_middle(const Levels& levels) {
+	const size_t m = levels.m;
+	const Tables& t = levels.tables;
+	const Words scratch = levels.short_level(32), p = scratch.first(m / 4), tmp = scratch.subspan(m / 4, m / 2);
+	const Words lo = levels.work().first(m), s = levels.work().subspan(m, 2 * m), hi = s.subspan(m);
+	for (int j = levels.lg - 6; j >= 2; --j) {
+		const size_t length = m >> j;
+		const Words saved = levels.middle(j);
+		const bool compact = saved.size() == m;
+		const Word c = kInverseScales[1][levels.lg - j + 2], inv = kInverseScales[0][j + 3];
+		const Word d = kP - blocked_ntt::detail::multiply_mod(c, blocked_ntt::detail::multiply_mod(inv, inv));
+		for (size_t i = 0; i < 2 * m; i += length) {
+			const Words q = compact ? scratch.subspan(m, 2 * length) : saved.subspan(2 * i, 2 * length);
+			if (compact) {
+				if (i == m) shift_y<false>(saved, length, t);
+				x_forward<true>(t, saved.subspan(i < m ? i : i - m, length), q, nullptr);
+			}
+			const CompositionBottom op{&t, p.data(), q.data()};
+			x_forward<false>(t, lo.subspan(i / 2, length / 2), p.first(length), nullptr);
+			x_inverse<false>(t, tmp.first(2 * length), s.subspan(i, length), i < m ? c : d, op);
+		}
+		shift_y<true>(hi, length, t);
+		for (size_t i = 0; i < m; i += 8) store(lo.data() + i, low(add(load(s.data() + i), low(load(hi.data() + i)))));
+	}
+	y_transform<true>(lo, m / 4, t.inverse_roots);
+	y_scale(lo, kInverseScales[0][5]);
+	return lo;
 }
 
 inline void build_levels(const Transform& t, ConstWords g, Levels& levels) {
 	const size_t m = levels.m;
-	const Words v = levels.level(3).first(m), q0 = levels.level(0).first(2 * m);
-	std::fill(q0.begin(), q0.end(), 0);
+	const Words v = levels.first_scratch().first(m), q0 = levels.initial();
+	q0[0] = 0;
+	std::fill(q0.begin() + std::min(g.size(), m), q0.begin() + m, 0);
 	std::copy(g.begin() + std::ptrdiff_t(std::min<size_t>(g.size(), 1)), g.begin() + std::ptrdiff_t(std::min(g.size(), m)),
 			  q0.begin() + 1);
 	const Tables& tables = levels.tables;
-	forward_with(q0, m, tables, LevelBottom{&tables, v.data()});
-	inverse_with(v, tables, InverseBottom{tables.inverse_roots, v.data()}, graeffe_scale(levels.lg), Half::kBoth);
+	forward_with(q0, m, tables, LevelBottom<true>{&tables, v.data()});
+	inverse_with(v, tables, InverseBottom{tables.inverse_roots, v.data()}, graeffe_scale(levels.lg), Half::kLower);
 	first_level(t, g, levels);
-	for (int s = 2; s + 3 < levels.lg; ++s) {
-		const size_t stride = 2 * (m >> s), pad = size_t(levels.lg - s - 3);
-		const Words next = levels.level(s + 1).first(2 * m);
-		forward_pruned(levels.level(s), ((size_t(1) << s) + 1) * stride, pad, tables, LevelBottom{&tables, next.data()});
-		inverse_pruned(next, pad - 1, tables, InverseBottom{tables.inverse_roots, next.data()}, graeffe_scale(levels.lg + 1));
-		next_level(levels.level(s + 1), stride / 2, size_t(2) << s);
-	}
-	Words c[4];
-	for (size_t k = 1; k < 4; ++k) c[k] = levels.level(levels.lg - 2).subspan((k - 1) * Arena::footprint(m / 2), m / 2);
-	third_last_level(t, levels, c);
-	const Words q = levels.level(levels.lg - 1).first(m);
-	std::fill(q.begin(), q.end(), 0);
-	for (size_t i = 0; i < m / 4; i += 8) store(q.data() + i, negate(twice_mod(load(c[2].data() + i))));
-	q[m / 4] = minus_twice(c[2][m / 4]);
-	const Words square = levels.level(levels.lg - 1).subspan(Arena::footprint(m), m / 2);
-	for (size_t k = 1; k < 4; ++k) t.forward(c[k]);
-	t.inverse_product(c[1], c[1], square);
-	for (size_t i = 0; i < m / 2; i += 8) store(q.data() + i, reduce(add(load(q.data() + i), load(square.data() + i)), kP));
-	const Word top = q[m / 2] + q[0];
-	q[m / 2] = top >= kP ? top - kP : top;
-	q[0] = 0;
-	t.forward(q);
+	build_middle(levels);
+	build_tail(t, levels);
 }
-
 
 }
 
@@ -330,12 +671,15 @@ inline size_t compose_scratch(size_t n) {
 	return detail::Levels::scratch(detail::compose_length(n));
 }
 
-inline Word outer_word(Word x) { return x; }
-inline Word outer_word(const mint& x) { return std::min(x.v, x.v - mint::mod()); }
+inline Word outer_word(Word x) {
+	return x;
+}
+inline Word outer_word(const mint& x) {
+	return std::min(x.v, x.v - mint::mod());
+}
 
 template <class Coefficient>
-void compose_imported(const Transform& t, std::span<const Coefficient> f, ConstWords g,
-					Words h, Words scratch, const Transform* shared = nullptr) {
+void compose_imported(const Transform& t, std::span<const Coefficient> f, ConstWords g, Words h, detail::Levels& levels) {
 	static_assert(std::is_same_v<Coefficient, Word> || std::is_same_v<Coefficient, mint>);
 	const size_t n = h.size();
 	if (f.empty() || g.size() <= 1) {
@@ -343,19 +687,10 @@ void compose_imported(const Transform& t, std::span<const Coefficient> f, ConstW
 		if (n && !f.empty()) h[0] = outer_word(f[0]);
 		return;
 	}
-	if (n <= detail::kComposeBase) {
-		if constexpr (std::is_same_v<Coefficient, Word>) return detail::compose_direct(f, g, h);
-		Word a[detail::kComposeBase];
-		const size_t size = std::min(f.size(), n);
-		for (size_t i = 0; i < size; ++i) a[i] = outer_word(f[i]);
-		return detail::compose_direct(ConstWords(a, size), g, h);
-	}
-	detail::Levels levels(detail::compose_length(n), scratch, shared);
 	detail::build_levels(t, g, levels);
 	const size_t m = levels.m;
-	const int lg = levels.lg;
 
-	const Words last = levels.level(lg - 1);
+	const Words last = levels.work();
 	const Words p = last.subspan(Arena::footprint(m), m), pq = last.subspan(2 * Arena::footprint(m), m);
 	{
 		const size_t size = std::min(f.size(), m);
@@ -374,49 +709,23 @@ void compose_imported(const Transform& t, std::span<const Coefficient> f, ConstW
 	}
 	t.cyclic_product(p, 0, pq, last.first(m), Half::kUpper);
 
-	{
-		const size_t h = m / 2, quarter = m / 4;
-		const Words p0 = p.subspan(h), p1 = pq.subspan(h), t0 = last.first(h), t1 = last.subspan(Arena::footprint(h), h);
-		const Words c = levels.level(lg - 2);
-		const auto column = [&](size_t k) { return c.subspan((k - 1) * Arena::footprint(h), h); };
-		const Words r1 = p.first(h), r2 = pq.first(h), r3 = last.subspan(3 * Arena::footprint(m), h);
-		t.forward(p0, 0, t0);
-		t.forward(p1, 0, t1);
-		t.inverse_product(t0, column(1), r1, Half::kUpper);
-		t.inverse_product(t0, column(2), r2, Half::kUpper);
-		const Transform::Pair pairs[2] = {{t1, column(1)}, {t0, column(3)}};
-		t.inverse_product_sum(pairs, r3, Half::kUpper);
-		for (size_t i = quarter; i < h; i += 8)
-			detail::store(r2.data() + i, detail::reduce(detail::add(detail::load(p1.data() + i), detail::load(r2.data() + i)), kModulus));
-		const ConstWords columns[4] = {p0.subspan(quarter), r1.subspan(quarter), r2.subspan(quarter),
-														   r3.subspan(quarter)};
-		detail::third_last_level_transposed(t, levels, columns, levels.level(lg - 2), levels.level(lg - 3));
-	}
-
-	Words in = levels.level(lg - 3);
-	const Word scale = detail::kInverseScales[1][lg + 2];
-	for (int s = lg - 4; s >= 2; --s) {
-		const Words x = in.subspan(2 * m), out = levels.level(s == lg - 4 ? lg - 2 : s + 1);
-		const size_t pad = size_t(lg - s - 3);
-		detail::forward_pruned(x, 2 * m, pad - 1, levels.tables, detail::ForwardBottom{levels.tables.roots});
-		detail::inverse_pruned(out, pad, levels.tables, detail::CompositionBottom{&levels.tables, x.data(), levels.level(s).data()},
-							   scale, Half::kUpper);
-		in = out;
-	}
-	detail::first_level_transposed(t, levels, in, levels.level(2));
-	in = levels.level(2);
-	const Words out = levels.level(1);
+	detail::reverse_tail(levels, p, pq);
+	Words in = detail::reverse_middle(levels);
+	detail::first_level_transposed(t, levels, in, levels.last_scratch());
+	in = levels.last_scratch();
+	const Words out = levels.first();
 
 	const Words p0 = in.subspan(2 * m, m), r = out.first(2 * m);
 	t.forward(p0.first(m / 2), 0, p0);
-	detail::inverse_with(r, levels.tables, detail::CompositionBottom{&levels.tables, p0.data(), levels.level(0).data()},
+	detail::inverse_with(r, levels.tables, detail::CompositionBottom{&levels.tables, p0.data(), levels.initial().data()},
 						 detail::kInverseScales[1][levels.lg + 1], Half::kLower);
 	size_t k = 0;
 	for (; k + 16 <= n; k += 16) {
 		detail::Vec a[2];
 		detail::spread(detail::load(in.data() + 3 * m + k / 2), a);
 		for (size_t t = 0; t < 2; ++t)
-			_mm256_storeu_si256(reinterpret_cast<detail::Vec*>(h.data() + k + 8 * t), detail::difference(a[t], detail::load(r.data() + k + 8 * t)));
+			_mm256_storeu_si256(reinterpret_cast<detail::Vec*>(h.data() + k + 8 * t),
+								detail::difference(a[t], detail::load(r.data() + k + 8 * t)));
 	}
 	for (; k < n; ++k) {
 		const Word a = k % 2 ? 0 : in[3 * m + k / 2];
@@ -424,23 +733,50 @@ void compose_imported(const Transform& t, std::span<const Coefficient> f, ConstW
 	}
 }
 
-inline void compose(const Transform& t, ConstWords f, ConstWords g,
-		Words h, Words scratch) {
-	compose_imported(t, f, g, h, scratch);
+inline void compose(const Transform& t, ConstWords f, ConstWords g, Words h, Words scratch) {
+	if (h.size() <= detail::kComposeBase) return detail::compose_direct(f, g, h);
+	detail::Levels levels(detail::compose_length(h.size()), scratch);
+	compose_imported(t, f.first(std::min(f.size(), h.size())), g.first(std::min(g.size(), h.size())), h, levels);
 }
 
-inline void native_compose(const mint *f, size_t nf, const mint *g, size_t ng,
-						   std::vector<mint> &out, size_t n) {
+class ComposeWorkspace {
+	Arena arena_;
+	Transform transform_;
+	detail::Levels levels_;
+	size_t n_;
+
+	static size_t words(size_t m) {
+		const size_t count = Transform::words(std::countr_zero(m) + 2) + Arena::footprint(detail::Levels::shared_words(m));
+#if defined(MADV_HUGEPAGE)
+		constexpr size_t page = (1 << 21) / sizeof(Word);
+		if (count > page / 2 && count < page) return page;
+#endif
+		return count;
+	}
+
+	ComposeWorkspace(size_t n, size_t m)
+		: arena_(words(m)), transform_(arena_, std::countr_zero(m) + 2),
+		  levels_(m, arena_.take(detail::Levels::shared_words(m)), &transform_), n_(n) {}
+
+public:
+	explicit ComposeWorkspace(size_t n) : ComposeWorkspace(n, detail::compose_length(n)) {}
+
+	Words outer() const { return levels_.work().subspan(2 * Arena::footprint(levels_.m), n_); }
+	Words inner() const { return levels_.last_scratch().first(n_); }
+
+	template <class Coefficient>
+	void run(std::span<const Coefficient> f, size_t ng) {
+		compose_imported(transform_, f, inner().first(ng), inner(), levels_);
+	}
+};
+
+inline void native_compose(const mint* f, size_t nf, const mint* g, size_t ng, std::vector<mint>& out, size_t n) {
 	nf = std::min(nf, n);
 	ng = std::min(ng, n);
-	const int lg = compose_log(n) + (n > detail::kComposeBase);
-	Arena arena(Transform::words(lg) + Arena::footprint(nf) + Arena::footprint(ng) +
-				Arena::footprint(n) + Arena::footprint(compose_scratch(n)));
-	const Transform t(arena, lg);
-	auto a = arena.take(nf), b = arena.take(ng), c = arena.take(n);
-	for (size_t i = 0; i < nf; ++i) a[i] = std::min(f[i].v, f[i].v - mint::mod());
-	for (size_t i = 0; i < ng; ++i) b[i] = coefficient_value(g[i]);
-	compose_imported(t, ConstWords(a), b, c, arena.take(compose_scratch(n)), &t);
+	ComposeWorkspace work(n);
+	auto c = work.inner();
+	for (size_t i = 0; i < ng; ++i) c[i] = coefficient_value(g[i]);
+	work.run(std::span<const mint>(f, nf), ng);
 	append_fps_words<true>(out, c.data(), c.size());
 }
 

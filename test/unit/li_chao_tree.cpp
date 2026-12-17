@@ -1,4 +1,5 @@
 #include "data_structure/li_chao_tree.hpp"
+#include "components/line_envelope.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
@@ -159,7 +160,35 @@ void arithmetic_test() {
 	}
 }
 
+void envelope_test() {
+	using Line = pair<int32_t, int64_t>;
+	auto check = [](const vector<Line> &lines, vector<int64_t> xs) {
+		sort(xs.begin(), xs.end());
+		auto values = li_chao_detail::initial_minima(lines, xs);
+		assert(values.size() == xs.size());
+		for (size_t i = 0; i < xs.size(); ++i) {
+			int64_t best = INT64_MAX;
+			for (auto [a, b] : lines) best = min(best, a * xs[i] + b);
+			assert(values[i] == best);
+		}
+	};
+	check({{INT32_MAX, INT64_MIN + INT32_MAX}, {INT32_MIN, INT64_MIN + (1LL << 31)}, {0, INT64_MAX}}, {-1, 0, 1});
+	check({{1, 0}, {1, -2}, {0, -2}, {-1, -2}}, {-1, 0, 0, 1});
+	mt19937 rng(2910);
+	for (int i = 0; i < 400; ++i) {
+		vector<Line> lines(1 + rng() % 400);
+		for (auto &[a, b] : lines) {
+			a = int(rng() % 701) - 350;
+			b = i % 2 ? int(rng() % 10001) - 5000 : a * a;
+		}
+		vector<int64_t> xs(rng() % 100);
+		for (auto &x : xs) x = int(rng() % 601) - 300;
+		check(lines, xs);
+	}
+}
+
 int main() {
+	envelope_test();
 	random_test<int, false>();
 	random_test<int, true>();
 	random_test<int64_t, false>();

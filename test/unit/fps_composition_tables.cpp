@@ -6,7 +6,7 @@ int main() {
 	if (!fps_detail::NTT::vectorized()) return 0;
 	using namespace fps_detail::composition_poly;
 	const auto require = [](bool ok) { if (!ok) std::abort(); };
-	for (std::size_t m : {256u, 512u, 1024u, 4096u, 2097152u}) {
+	for (std::size_t m : {256u, 512u, 1024u, 4096u, 2097152u, 4194304u}) {
 		const int lg = std::countr_zero(m) + 2;
 		const auto words = detail::Tables::words(m);
 		Arena arena(Transform::words(lg) + Transform::words(lg - 1) + 3 * Arena::footprint(words));

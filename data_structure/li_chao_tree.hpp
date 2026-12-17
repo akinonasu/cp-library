@@ -51,29 +51,63 @@ class LiChaoTree {
 			int edge = right ? l + width - 1 : l;
 			if (!better(f.template eval<V>(xs[edge]), g.template eval<V>(xs[edge]))) return;
 			k = k * 2 + right;
-			if (right) l = m;
+			l = right ? m : l;
 			width = half;
 		}
 	}
 	template <class V>
-	void insert_segment(int k, int l, int r, int ql, int qr, Line f) {
-		if (ql <= l && r <= qr) {
-			insert<V>(k, l, r - l, f);
-			return;
-		}
+	bool dominated(int k, int l, int r, Line f) {
 		if (state[k] & 1) {
 			const Line &g = lines[k];
-			if (f.a == g.a) {
-				if (!better(f.b, g.b)) return;
+			if (f.a == g.a) return !better(f.b, g.b);
+			const T x = xs[better(f.a, g.a) ? r - 1 : l];
+			return !better(f.template eval<V>(x), g.template eval<V>(x));
+		}
+		state[k] = 2;
+		return false;
+	}
+	template <class V, bool Right>
+	void insert_side(int k, int l, int width, int bound, Line f) {
+		while (bound != (Right ? l + width : l)) {
+			if (dominated<V>(k, Right ? l : bound, Right ? bound : l + width, f)) return;
+			width >>= 1;
+			k *= 2;
+			const int m = l + width;
+			if constexpr (Right) {
+				if (bound > m) {
+					insert<V>(k, l, width, f);
+					++k;
+					l = m;
+				}
 			} else {
-				int edge = better(f.a, g.a) ? std::min(r, qr) - 1 : std::max(l, ql);
-				if (!better(f.template eval<V>(xs[edge]), g.template eval<V>(xs[edge]))) return;
+				if (bound < m) insert<V>(k + 1, m, width, f);
+				else {
+					++k;
+					l = m;
+				}
 			}
 		}
-		state[k] |= 2;
-		int m = (l + r) >> 1;
-		if (ql < m) insert_segment<V>(k * 2, l, m, ql, qr, f);
-		if (m < qr) insert_segment<V>(k * 2 + 1, m, r, ql, qr, f);
+		insert<V>(k, l, width, f);
+	}
+	template <class V>
+	void insert_segment(int ql, int qr, Line f) {
+		int k = 1, l = 0, width = base;
+		while (ql != l && qr != l + width) {
+			if (dominated<V>(k, ql, qr, f)) return;
+			width >>= 1;
+			k *= 2;
+			const int m = l + width;
+			if (ql >= m) {
+				++k;
+				l = m;
+			} else if (qr > m) {
+				insert_side<V, false>(k, l, width, ql, f);
+				insert_side<V, true>(k + 1, m, width, qr, f);
+				return;
+			}
+		}
+		if (ql == l) insert_side<V, true>(k, l, width, qr, f);
+		else insert_side<V, false>(k, l, width, ql, f);
 	}
 
 	void check(Line f, int l, int r) {
@@ -106,15 +140,14 @@ class LiChaoTree {
 		assert(0 <= i && i < n);
 		V result = maximize ? std::numeric_limits<V>::lowest() : std::numeric_limits<V>::max();
 		bool found = false;
-		for (int k = 1, bit = base >> 1;; bit >>= 1) {
+		for (int d = std::countr_zero(unsigned(base)); d >= 0; --d) {
+			const int k = (base + i) >> d;
 			if (!state[k]) break;
 			if (state[k] & 1) {
 				V value = lines[k].template eval<V>(xs[i]);
 				if ((std::is_floating_point_v<V> && !found) || better(value, result)) result = value;
 				found = true;
 			}
-			if (!bit) break;
-			k = k * 2 + bool(i & bit);
 		}
 		if (found) return result;
 		return std::nullopt;
@@ -165,7 +198,7 @@ class LiChaoTree {
 		if (l < r) {
 			Line f{a, b};
 			check(f, l, r);
-			dispatch([&]<class V>() { insert_segment<V>(1, 0, base, l, r == n ? base : r, f); });
+			dispatch([&]<class V>() { insert_segment<V>(l, r == n ? base : r, f); });
 		}
 	}
 	void add_segment(T l, T r, T a, T b) {

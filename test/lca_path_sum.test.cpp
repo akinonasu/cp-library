@@ -13,7 +13,7 @@ int main() {
 	read_unsigned_records<1>(input, n, [&](unsigned value) { values[vertex++] = value; });
 	LCA tree(n);
 	read_unsigned_records<2>(input, n - 1, [&](unsigned u, unsigned v) { tree.add_edge(u, v); });
-	tree.build();
+	tree.build(n > 1 ? tree.edges.front().first : 0);
 	std::vector<long long> difference(n);
 	for (int v = 0; v < n; ++v) {
 		auto [l, r] = tree.subtree(v);
