@@ -2966,24 +2966,64 @@ struct ResidueParser {
 		}
 		return a;
 	}();
+#if defined(__AVX512VBMI2__)
+	static bool mixed(const char *p, const char *limit, std::size_t count) {
+		int short_fields = 0;
+		constexpr int sample = 16;
+		const auto gap = std::min<std::size_t>((limit - p - 64) / (sample - 1), count / sample * 4);
+		for (int i = 0; i < sample; ++i) {
+			const auto x = _mm512_cmplt_epi8_mask(_mm512_loadu_si512(p + gap * i), _mm512_set1_epi8('0'));
+			short_fields += std::popcount((x >> 10) & ~(x | (x >> 1)));
+		}
+		return short_fields >= 4;
+	}
+	[[gnu::always_inline]] static __m512i varied_six(__m512i bytes, std::uint64_t spaces, std::uint64_t &mismatch) {
+		static constexpr auto layout = [] {
+			struct alignas(64) Layout { signed char index[64], last[64], prev[64], shift[64]; };
+			Layout t{};
+			for (int i = 0; i < 64; ++i) {
+				const int j = i < 48 ? i / 8 : i % 6;
+				t.index[i] = i;
+				t.last[i] = j;
+				t.prev[i] = j - 1;
+				t.shift[i] = i < 48 ? i % 8 - 8 : i < 54 ? -9 : -2;
+			}
+			return t;
+		}();
+		const auto ends = _mm512_mask_compress_epi8(_mm512_set1_epi8(-1), spaces, _mm512_load_si512(layout.index));
+		const auto last = _mm512_permutexvar_epi8(_mm512_load_si512(layout.last), ends);
+		const auto prev = _mm512_permutexvar_epi8(_mm512_load_si512(layout.prev), ends);
+		const auto order = _mm512_add_epi8(last, _mm512_load_si512(layout.shift));
+		mismatch |= _mm512_cmpgt_epu8_mask(_mm512_sub_epi8(order, prev), _mm512_set1_epi8(8)) & (63ULL << 54);
+		return _mm512_maskz_permutexvar_epi8(_mm512_cmpgt_epi8_mask(order, prev), order, _mm512_sub_epi8(bytes, _mm512_set1_epi8('0')));
+	}
+#endif
+	template <bool Flexible>
 	[[gnu::always_inline]] static __m256i six(const char *&p, std::uint64_t &mismatch) {
 		const auto bytes = _mm512_loadu_si512(p);
 		const auto spaces = _mm512_cmplt_epi8_mask(bytes, _mm512_set1_epi8('0'));
 		const auto end = _pdep_u64(32, spaces);
 		const auto mask = (end ^ (end - 1)) & spaces;
 		const auto &entry = table_six[slot_six(mask)];
-		mismatch |= entry.key ^ mask;
 		p += std::countr_zero(end) + 1;
-		const auto z = _mm512_permutexvar_epi8(_mm512_load_si512(&entry), _mm512_subs_epu8(bytes, _mm512_set1_epi8('0')));
+		__m512i z;
+#if defined(__AVX512VBMI2__)
+		if (Flexible || entry.key != mask) [[unlikely]] z = varied_six(bytes, spaces, mismatch);
+		else
+#else
+		mismatch |= entry.key ^ mask;
+#endif
+			z = _mm512_permutexvar_epi8(_mm512_load_si512(&entry), _mm512_subs_epu8(bytes, _mm512_set1_epi8('0')));
 		const auto pairs = _mm512_maddubs_epi16(z, _mm512_set1_epi16(0x010a));
 		const auto groups = _mm512_madd_epi16(pairs, _mm512_set1_epi32(0x00010064));
 		const auto low = _mm256_madd_epi16(_mm512_cvtepi32_epi16(groups), _mm256_set1_epi32(0x00012710));
 		const auto high = _mm256_cvtepu8_epi32(_mm512_extracti32x4_epi32(z, 3));
 		return _mm256_add_epi32(low, _mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)));
 	}
+	template <bool Flexible>
 	[[gnu::always_inline]] static bool decode(const char *&s, const char *&t, unsigned *x, unsigned *y) {
 		std::uint64_t mismatch = 0;
-		const auto u = six(s, mismatch), v = six(t, mismatch);
+		const auto u = six<Flexible>(s, mismatch), v = six<Flexible>(t, mismatch);
 		if (mismatch) return false;
 		_mm256_mask_storeu_epi32(x, 63, u);
 		_mm256_mask_storeu_epi32(y, 63, v);
@@ -3000,6 +3040,7 @@ struct ResidueParser {
 		p += std::countr_zero(high) + 9;
 		return halves(a, b, table.controls[i]);
 	}
+	template <bool Flexible>
 	[[gnu::always_inline]] static bool decode(const char *&s, const char *&t, unsigned *x, unsigned *y) {
 		std::uint64_t mismatch = 0;
 		const auto v = join(four(s, mismatch), four(t, mismatch));
@@ -3009,9 +3050,14 @@ struct ResidueParser {
 		return true;
 	}
 #endif
+	static constexpr std::size_t min_count = batch == 6 ? 256 : 1024;
+	static bool enough(std::size_t count, std::ptrdiff_t bytes) {
+		return count >= min_count && bytes >= (batch == 6 ? 384 : 1088);
+	}
+	template <bool Flexible>
 	[[gnu::always_inline]] static bool pair(const char *&a, const char *&b, unsigned *x, unsigned *y, unsigned &fails) {
 		const char *s = a, *t = b;
-		if (!decode(s, t, x, y)) [[unlikely]] {
+		if (!decode<Flexible>(s, t, x, y)) [[unlikely]] {
 			if (!fails) return false;
 			--fails;
 			bool bad = false;
@@ -3025,11 +3071,13 @@ struct ResidueParser {
 		b = t;
 		return true;
 	}
+	template <bool Flexible>
 	[[gnu::noinline]] static void varied(const char *&p, const char *limit, unsigned *&out, std::size_t &count) {
 		constexpr std::size_t stream = 32768;
 		alignas(32) unsigned scratch[3][stream / 2 + 32];
-		while (count >= 1024 && limit - p >= 1088) {
-			const auto len = std::min({stream, (count - 64) / 2, std::size_t(limit - p - 128) / 4});
+		while (enough(count, limit - p)) {
+			const auto cap = Flexible || batch == 4 ? (count - 64) / 2 : 2 * (count - 64);
+			const auto len = std::min({stream, cap, std::size_t(limit - p - 128) / 4});
 			const char *cur[4] = {p}, *end[4];
 			unsigned *dst[4] = {out, scratch[0], scratch[1], scratch[2]};
 			for (int i = 0; i < 4; ++i) {
@@ -3043,8 +3091,8 @@ struct ResidueParser {
 				for (int i = 1; i < 4; ++i) left = std::min(left, end[i] - cur[i]);
 				if (left < 11 * batch) break;
 				for (auto steps = left / (11 * batch); steps; --steps, done += batch) {
-					if (!pair(cur[0], cur[1], dst[0] + done, dst[1] + done, fails)) return;
-					if (!pair(cur[2], cur[3], dst[2] + done, dst[3] + done, fails)) return;
+					if (!pair<Flexible>(cur[0], cur[1], dst[0] + done, dst[1] + done, fails)) return;
+					if (!pair<Flexible>(cur[2], cur[3], dst[2] + done, dst[3] + done, fails)) return;
 				}
 			}
 			bool bad = false;
@@ -3065,7 +3113,13 @@ struct ResidueParser {
 		while (p != limit && static_cast<unsigned char>(*p) <= ' ') ++p;
 		while (count >= 8 && limit - p >= 80 && nine(p, out)) p += 80, out += 8, count -= 8;
 		while (count >= 16 && limit - p >= 32 && one(p, out)) p += 32, out += 16, count -= 16;
-		if (count >= 1024) varied(p, limit, out, count);
+		if (enough(count, limit - p)) {
+#if defined(__AVX512VBMI__) && defined(__AVX512VL__) && defined(__AVX512BW__) && defined(__BMI2__) && defined(__AVX512VBMI2__)
+			if (mixed(p, limit, count)) varied<true>(p, limit, out, count);
+			else
+#endif
+				varied<false>(p, limit, out, count);
+		}
 		return count;
 	}
 };
@@ -3121,7 +3175,7 @@ public:
 		if (!input.fallback) {
 			const auto left = ResidueParser::read(input.p, input.end, values.data(), values.size());
 			values = values.last(left);
-			if (left < 1024) {
+			if (left < ResidueParser::min_count) {
 				for (auto &v : values) input.read(v);
 				return;
 			}

@@ -76,4 +76,18 @@ int main() {
 		for (unsigned i = 0; i < values.size(); ++i) values[i] = i % 47 ? length + i : UINT32_MAX;
 		check(values, 5197);
 	}
+
+	values.resize(70000);
+	for (unsigned i = 0; i < values.size(); ++i) {
+		unsigned scale = 1;
+		for (unsigned j = 0; j < (i * 7 + i / 9) % 9; ++j) scale *= 10;
+		values[i] = scale + i * 28791u % (9 * scale);
+	}
+	for (int split : {255, 256, 257, 32767, 65537}) check(values, split);
+	values[937] = UINT32_MAX;
+	values[32007] = 1000000006;
+	check(values, 65537, true);
+	for (unsigned i = 0; i < values.size(); ++i) values[i] = i < 2800 ? 998244352 - i : i % 10;
+	values[25] = 12345678;
+	check(values, 3072);
 }
