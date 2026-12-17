@@ -104,7 +104,7 @@ int main() {
 	check<998244353>();
 	check<1000000007>();
 	check<2147483647>();
-	for (int width = 528; width <= 535; ++width) for (int n = 48; n <= 51; ++n) {
+	for (int width = 528; width <= 543; ++width) for (int n = 48; n <= 51; ++n) {
 		wide_panel<998244353>(width, n);
 		wide_panel<1073741789>(width, n);
 	}

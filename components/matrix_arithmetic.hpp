@@ -179,18 +179,6 @@ int32_t center(uint32_t x) {
 	return x <= (mod - 1) / 2 ? int32_t(x) : int32_t(x) - int32_t(mod);
 }
 
-template <uint32_t mod, class T>
-void pack_columns(int32_t *out, const vector<T> &a, int n, int m, int block) {
-	for (int j = 0; j < m; j += block) {
-		int width = min(block, m - j);
-		for (int i = 0; i < n; ++i) for (int q = 0; q < width; ++q) {
-			const auto &x = a[size_t(i) * m + j + q];
-			if constexpr (std::is_same_v<T, uint32_t>) *out++ = center<mod>(x);
-			else *out++ = center<mod>(x.val());
-		}
-	}
-}
-
 #endif
 
 template <class T>
@@ -210,7 +198,12 @@ vector<T> multiply(const vector<T> &a, const vector<T> &b, int n, int inner, int
 				if constexpr (mont) x[i] = center<T::mod()>(a[i].v % T::mod());
 				else x[i] = center<T::mod()>(a[i].val());
 			}
-			pack_columns<T::mod()>(y.get(), b, inner, m, block);
+			auto *out = y.get();
+			for (int j = 0; j < m; j += block) {
+				int width = min(block, m - j);
+				for (int i = 0; i < inner; ++i) for (int t = 0; t < width; ++t)
+					*out++ = center<T::mod()>(b[size_t(i) * m + j + t].val());
+			}
 #if CP_LIBRARY_AVX512
 			if (block == 16) product_packed_avx512<T::mod()>(x.get(), y.get(), z.get(), n, inner, m);
 			else

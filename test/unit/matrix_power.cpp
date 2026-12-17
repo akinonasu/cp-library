@@ -101,11 +101,12 @@ void modular() {
 	}
 }
 
+template<int... Sizes>
 void mixed_blocks() {
-	constexpr int n = 33;
+	constexpr int n = (Sizes + ...);
 	Matrix<mint> a(n);
 	int pos = 0;
-	for (int size : {12, 9, 6, 4, 2}) {
+	for (int size : {Sizes...}) {
 		for (int i = 0; i < size; ++i) {
 			a(pos + i, pos + i) = 7;
 			if (i) a(pos + i, pos + i - 1) = 1;
@@ -163,7 +164,8 @@ int main() {
 	static_assert(!matrix_detail::prime_modulus(15));
 	static_assert(!matrix_detail::prime_modulus(2147395600));
 	modular<mint>();
-	mixed_blocks();
+	mixed_blocks<12, 9, 6, 4, 2>();
+	mixed_blocks<33, 17, 9, 6, 2>();
 	modular<RecurrenceModint<2>>();
 	modular<RecurrenceModint<3>>();
 	modular<RecurrenceModint<1000000007>>();
