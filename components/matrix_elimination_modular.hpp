@@ -28,23 +28,9 @@ struct ModularElimination {
 
 	using Rows = const V *const *;
 	static constexpr V mod = Ops::mod;
-	static constexpr V neg_inv = [] { V v = mod; for (int i = 0; i < 4; ++i) v *= 2 - mod * v; return -v; }();
+	static constexpr V inv32 = [] { V v = mod; for (int i = 0; i < 4; ++i) v *= 2 - mod * v; return v; }();
 	static constexpr int batch = mod <= (1u << 30) ? 16 : 4;
 #if CP_GNU_X86
-	template <class Q> [[gnu::always_inline]] static void product(Q &r, const Q &a, const Q &b) {
-#if CP_GCC_X86
-		asm("vpmuludq {%2,%1,%0|%0,%1,%2}" : "=v"(r) : "v"(a), "vm"(b));
-#else
-		r = (a & UINT32_MAX) * (b & UINT32_MAX);
-#endif
-	}
-	template <class D> [[gnu::always_inline]] static void reduce(D &r, V m) {
-#if CP_GCC_X86
-		asm("vpminud {%2,%1,%0|%0,%1,%2}" : "=v"(r) : "v"(r), "vm"(r - m));
-#else
-		r = r < r - m ? r : r - m;
-#endif
-	}
 	template <int width>
 	[[gnu::always_inline]] static inline void panel(V *dst, Rows src, const V *coeff, int count, int first, int length) {
 		typedef V D __attribute__((vector_size(width * 4)));
@@ -57,32 +43,32 @@ struct ModularElimination {
 			for (int k = 0; k < count; ++k) {
 				Q a, x, y, b = Q(D{} + enc[k]);
 				__builtin_memcpy(&a, src[k] + first + j, sizeof(a));
-				product(x, a, b);
-				product(y, a >> 32, b);
+				Ops::wide_mul(x, a, b);
+				Ops::wide_mul(y, a >> 32, b);
 				e += x;
 				o += y;
 			}
 			D r = D((e >> 32) | (o & 0xffffffff00000000ULL)), d;
 			auto split = [&](Q &v) __attribute__((always_inline)) {
 				Q t;
-				product(t, v, Q(D{} - neg_inv));
-				product(v, t, Q(D{} + mod));
+				Ops::wide_mul(t, v, Q(D{} + inv32));
+				Ops::wide_mul(v, t, Q(D{} + mod));
 			};
 			split(e);
 			split(o);
 			D v = D{} + mod - D((e >> 32) | (o & 0xffffffff00000000ULL));
 			__builtin_memcpy(&d, dst + j, sizeof(d));
 			if constexpr (mod <= (1u << 30)) {
-				reduce(r, 2 * mod);
+				Ops::reduce(r, 2 * mod);
 				r += d + v;
-				reduce(r, 2 * mod);
+				Ops::reduce(r, 2 * mod);
 			} else {
-				reduce(r, mod);
+				Ops::reduce(r, mod);
 				r += v;
-				reduce(r, mod);
+				Ops::reduce(r, mod);
 				r += d;
 			}
-			reduce(r, mod);
+			Ops::reduce(r, mod);
 			__builtin_memcpy(dst + j, &r, sizeof(r));
 		}
 		if (j < length) (width == 16 && j + 8 <= length ? update256 : scalar)(dst + j, src, coeff, count, first + j, length - j);
@@ -128,9 +114,9 @@ struct ModularElimination {
 	}
 	[[gnu::target("avx2")]] static X mont(X x) {
 		X t;
-		product(t, x, X{} + neg_inv);
-		product(t, t, X{} + mod);
-		return x + t;
+		Ops::wide_mul(t, x, X{} + inv32);
+		Ops::wide_mul(t, t, X{} + mod);
+		return x - t;
 	}
 	[[gnu::target("avx2")]] static U centered(const V *a) {
 		U x = *reinterpret_cast<const U *>(a);
@@ -183,9 +169,9 @@ struct ModularElimination {
 						U *to = reinterpret_cast<U *>(a + size_t(i + u) * stride + first + l + j * lanes);
 						alignas(lanes * 4) U x;
 						asm("vshufps {$221,%2,%1,%0|%0,%1,%2,221}" : "=v"(x) : "v"(mont(s[u][0])), "v"(mont(s[u][1])));
-						x += *to + mod;
-						reduce(x, 2 * mod);
-						reduce(x, mod);
+						x += *to + 2 * mod;
+						Ops::reduce(x, 2 * mod);
+						Ops::reduce(x, mod);
 						*to = x;
 					}
 				}

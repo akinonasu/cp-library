@@ -419,51 +419,61 @@ struct ModularField {
 		return r < mod ? r : r - mod;
 	}
 #if CP_GNU_X86
-	[[gnu::target("avx2")]] static __m256i product8(__m256i a, __m256i x, __m256i q) {
-		__m256i p = _mm256_set1_epi32(mod);
-		__m256i even = _mm256_srli_epi64(_mm256_mul_epu32(a, q), 32);
-		__m256i odd = _mm256_mul_epu32(_mm256_srli_epi64(a, 32), q);
-		__m256i high = _mm256_blend_epi32(even, odd, 0xaa);
-		__m256i r = _mm256_sub_epi32(_mm256_mullo_epi32(a, x), _mm256_mullo_epi32(high, p));
-		return _mm256_min_epu32(r, _mm256_sub_epi32(r, p));
+	template <class Q> [[gnu::always_inline]] static void wide_mul(Q &r, const Q &a, const Q &b) {
+#if CP_GCC_X86
+		asm("vpmuludq {%2,%1,%0|%0,%1,%2}" : "=v"(r) : "v"(a), "vm"(b));
+#else
+		r = (a & UINT32_MAX) * (b & UINT32_MAX);
+#endif
 	}
-#if CP_LIBRARY_AVX512
-	[[gnu::target("avx512f")]] static __m512i product16(__m512i a, __m512i x, __m512i q) {
-		const auto p = _mm512_set1_epi32(mod);
-		auto even = _mm512_srli_epi64(_mm512_mul_epu32(a, q), 32);
-		auto odd = _mm512_mul_epu32(_mm512_srli_epi64(a, 32), q);
-		auto high = _mm512_mask_blend_epi32(0xaaaa, even, odd);
-		auto r = _mm512_sub_epi32(_mm512_mullo_epi32(a, x), _mm512_mullo_epi32(high, p));
-		return _mm512_min_epu32(r, _mm512_sub_epi32(r, p));
+	template <class D> [[gnu::always_inline]] static void reduce(D &r, V m) {
+#if CP_GCC_X86
+		asm("vpminud {%2,%1,%0|%0,%1,%2}" : "=v"(r) : "v"(r), "vm"(r - m));
+#else
+		r = r < r - m ? r : r - m;
+#endif
 	}
-	template <bool add_to>
-	[[gnu::target("avx512f")]] static int apply16(V *a, const V *b, int n, V x, V q) {
-		const auto vx = _mm512_set1_epi32(x), vq = _mm512_set1_epi32(q), p = _mm512_set1_epi32(mod);
+	template <class X>
+	[[gnu::always_inline]] static void product_vector(X &a, V x, V q) {
+		typedef V D __attribute__((vector_size(sizeof(X))));
+		typedef std::uint64_t Q __attribute__((vector_size(sizeof(X))));
+		Q even, odd, v = Q(D{} + q);
+		wide_mul(even, Q(a), v);
+		wide_mul(odd, Q(a) >> 32, v);
+		D high = (D(Q{} + UINT32_MAX) ? D(even >> 32) : D(odd));
+		D r = D(a) * x - high * mod;
+		reduce(r, mod);
+		a = X(r);
+	}
+	template <class X, bool add_to>
+	[[gnu::always_inline]] static int apply_vectors(V *a, const V *b, int n, V x, V q) {
+		constexpr int width = sizeof(X) / sizeof(V);
+		typedef V D __attribute__((vector_size(sizeof(X))));
 		int i = 0;
-		for (; i + 16 <= n; i += 16) {
-			auto r = product16(_mm512_loadu_si512(b + i), vx, vq);
+		for (; i + width <= n; i += width) {
+			X y;
+			__builtin_memcpy(&y, b + i, sizeof(y));
+			product_vector(y, x, q);
 			if constexpr (add_to) {
-				r = _mm512_add_epi32(r, _mm512_loadu_si512(a + i));
-				r = _mm512_min_epu32(r, _mm512_sub_epi32(r, p));
+				D t;
+				__builtin_memcpy(&t, a + i, sizeof(t));
+				t += D(y);
+				reduce(t, mod);
+				y = X(t);
 			}
-			_mm512_storeu_si512(a + i, r);
+			__builtin_memcpy(a + i, &y, sizeof(y));
 		}
 		return i;
+	}
+#if CP_LIBRARY_AVX512
+	template <bool add_to>
+	[[gnu::target("avx512f")]] static int apply16(V *a, const V *b, int n, V x, V q) {
+		return apply_vectors<__m512i, add_to>(a, b, n, x, q);
 	}
 #endif
 	template <bool add_to>
 	[[gnu::target("avx2")]] static int apply8(V *a, const V *b, int n, V x, V q) {
-		__m256i vx = _mm256_set1_epi32(x), vq = _mm256_set1_epi32(q), p = _mm256_set1_epi32(mod);
-		int i = 0;
-		for (; i + 8 <= n; i += 8) {
-			__m256i r = product8(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(b + i)), vx, vq);
-			if constexpr (add_to) {
-				r = _mm256_add_epi32(r, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(a + i)));
-				r = _mm256_min_epu32(r, _mm256_sub_epi32(r, p));
-			}
-			_mm256_storeu_si256(reinterpret_cast<__m256i *>(a + i), r);
-		}
-		return i;
+		return apply_vectors<__m256i, add_to>(a, b, n, x, q);
 	}
 #endif
 	template <bool add_to>
@@ -504,8 +514,8 @@ namespace matrix_detail {
 using std::optional, std::nullopt;
 using field_detail::SmallModint, field_detail::small_modint, field_detail::avx2, field_detail::ModularField;
 
-inline auto residues(const auto &a) {
-	vector<uint32_t> b(a.size());
+inline auto residues(const auto &a, size_t extra = 0) {
+	vector<uint32_t> b(a.size() + extra);
 	for (size_t i = 0; i < a.size(); ++i) b[i] = a[i].val();
 	return b;
 }
@@ -716,23 +726,9 @@ struct ModularElimination {
 
 	using Rows = const V *const *;
 	static constexpr V mod = Ops::mod;
-	static constexpr V neg_inv = [] { V v = mod; for (int i = 0; i < 4; ++i) v *= 2 - mod * v; return -v; }();
+	static constexpr V inv32 = [] { V v = mod; for (int i = 0; i < 4; ++i) v *= 2 - mod * v; return v; }();
 	static constexpr int batch = mod <= (1u << 30) ? 16 : 4;
 #if CP_GNU_X86
-	template <class Q> [[gnu::always_inline]] static void product(Q &r, const Q &a, const Q &b) {
-#if CP_GCC_X86
-		asm("vpmuludq {%2,%1,%0|%0,%1,%2}" : "=v"(r) : "v"(a), "vm"(b));
-#else
-		r = (a & UINT32_MAX) * (b & UINT32_MAX);
-#endif
-	}
-	template <class D> [[gnu::always_inline]] static void reduce(D &r, V m) {
-#if CP_GCC_X86
-		asm("vpminud {%2,%1,%0|%0,%1,%2}" : "=v"(r) : "v"(r), "vm"(r - m));
-#else
-		r = r < r - m ? r : r - m;
-#endif
-	}
 	template <int width>
 	[[gnu::always_inline]] static inline void panel(V *dst, Rows src, const V *coeff, int count, int first, int length) {
 		typedef V D __attribute__((vector_size(width * 4)));
@@ -745,32 +741,32 @@ struct ModularElimination {
 			for (int k = 0; k < count; ++k) {
 				Q a, x, y, b = Q(D{} + enc[k]);
 				__builtin_memcpy(&a, src[k] + first + j, sizeof(a));
-				product(x, a, b);
-				product(y, a >> 32, b);
+				Ops::wide_mul(x, a, b);
+				Ops::wide_mul(y, a >> 32, b);
 				e += x;
 				o += y;
 			}
 			D r = D((e >> 32) | (o & 0xffffffff00000000ULL)), d;
 			auto split = [&](Q &v) __attribute__((always_inline)) {
 				Q t;
-				product(t, v, Q(D{} - neg_inv));
-				product(v, t, Q(D{} + mod));
+				Ops::wide_mul(t, v, Q(D{} + inv32));
+				Ops::wide_mul(v, t, Q(D{} + mod));
 			};
 			split(e);
 			split(o);
 			D v = D{} + mod - D((e >> 32) | (o & 0xffffffff00000000ULL));
 			__builtin_memcpy(&d, dst + j, sizeof(d));
 			if constexpr (mod <= (1u << 30)) {
-				reduce(r, 2 * mod);
+				Ops::reduce(r, 2 * mod);
 				r += d + v;
-				reduce(r, 2 * mod);
+				Ops::reduce(r, 2 * mod);
 			} else {
-				reduce(r, mod);
+				Ops::reduce(r, mod);
 				r += v;
-				reduce(r, mod);
+				Ops::reduce(r, mod);
 				r += d;
 			}
-			reduce(r, mod);
+			Ops::reduce(r, mod);
 			__builtin_memcpy(dst + j, &r, sizeof(r));
 		}
 		if (j < length) (width == 16 && j + 8 <= length ? update256 : scalar)(dst + j, src, coeff, count, first + j, length - j);
@@ -816,9 +812,9 @@ struct ModularElimination {
 	}
 	[[gnu::target("avx2")]] static X mont(X x) {
 		X t;
-		product(t, x, X{} + neg_inv);
-		product(t, t, X{} + mod);
-		return x + t;
+		Ops::wide_mul(t, x, X{} + inv32);
+		Ops::wide_mul(t, t, X{} + mod);
+		return x - t;
 	}
 	[[gnu::target("avx2")]] static U centered(const V *a) {
 		U x = *reinterpret_cast<const U *>(a);
@@ -871,9 +867,9 @@ struct ModularElimination {
 						U *to = reinterpret_cast<U *>(a + size_t(i + u) * stride + first + l + j * lanes);
 						alignas(lanes * 4) U x;
 						asm("vshufps {$221,%2,%1,%0|%0,%1,%2,221}" : "=v"(x) : "v"(mont(s[u][0])), "v"(mont(s[u][1])));
-						x += *to + mod;
-						reduce(x, 2 * mod);
-						reduce(x, mod);
+						x += *to + 2 * mod;
+						Ops::reduce(x, 2 * mod);
+						Ops::reduce(x, mod);
 						*to = x;
 					}
 				}

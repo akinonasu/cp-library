@@ -246,7 +246,7 @@ void pack(X *v, int n, int m, int depth, int i0, int j0, const T *a, int rows, i
 		if (i0 + i < rows && j0 + j + 8 <= cols) std::memcpy(&x, a + size_t(i0 + i) * cols + j0 + j, 32);
 		else if (i0 + i < rows && j0 + j < cols) std::memcpy(&x, a + size_t(i0 + i) * cols + j0 + j, (cols - j0 - j) * 4);
 		if constexpr (left && std::is_same_v<T, unsigned>) {
-			x = field_detail::ModularField<mint>::product8(x, splat(R), splat((std::uint64_t(R) << 32) / P));
+			field_detail::ModularField<mint>::product_vector(x, R, (std::uint64_t(R) << 32) / P);
 		}
 		if constexpr (std::is_same_v<T, mint>) x = _mm256_min_epu32(x, sub(x, splat(P)));
 		return sub(x, _mm256_cmpgt_epi32(x, splat(H)) & splat(P));

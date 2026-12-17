@@ -25,6 +25,7 @@ static void check(int n, int k, int m, int mode) {
 			if (mode == 11) v = &t == &b ? (5584u << 16) - 1 : (i / k == 63 ? p / 2 + 1 : 1);
 			if (mode == 12) v = (5193u << 16) - 1;
 			if (mode == 13) v = 5193u << 16;
+			if (mode == 14) v = &t == &a ? (i % k < 32 ? p / 2 - 1 : 0) : (i / m < 32 ? p / 2 + 1 : 0);
 			t.data()[i] = mint::word(v + (rng() & 1) * p);
 			raw[i] = t.data()[i].val();
 		}
@@ -73,6 +74,7 @@ int main() {
 		{192, 192, 384}, {249, 373, 198}, {257, 257, 257}})
 		check(n, k, m, 0);
 	for (int mode = 1; mode <= 11; ++mode) check(128, 128, 128, mode);
+	check(128, 128, 128, 14);
 	for (int m : {144, 160, 176}) check(128, 128, m, 6);
 	for (int mode : {0, 1, 4, 5, 12, 13}) check(144, 148, 160, mode);
 	check(144, 149, 160, 2);

@@ -42,9 +42,32 @@ void wide_panel(int width, int n) {
 }
 
 template <std::uint32_t P>
+void check_scaling() {
+	using Ops = matrix_detail::ModularField<Mod<P>>;
+	std::mt19937 rng(42);
+	for (int n : {0, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 129}) {
+		std::vector<std::uint32_t> a(n + 2), b(n + 2);
+		for (auto &x : a) x = rng() % P;
+		for (int i = 0; i < n + 2; ++i) b[i] = i % 2 ? P - 1 : rng() % P;
+		for (std::uint32_t c : {0u, 1u, P / 2, P - 1, std::uint32_t(rng() % P)}) {
+			auto sum = a, scaled = b;
+			Ops::axpy(sum.data() + 1, b.data() + 1, n, c);
+			Ops::scale(scaled.data() + 1, n, c);
+			for (int i = 0; i < n + 2; ++i) {
+				auto v = std::uint64_t(b[i]) * c;
+				bool inside = 1 <= i && i <= n;
+				assert(sum[i] == (inside ? (a[i] + v) % P : a[i]));
+				assert(scaled[i] == (inside ? v % P : b[i]));
+			}
+		}
+	}
+}
+
+template <std::uint32_t P>
 void check() {
 	using Ops = matrix_detail::ModularField<Mod<P>>;
 	using Engine = matrix_detail::ModularElimination<Ops>;
+	check_scaling<P>();
 	std::mt19937 rng(42);
 	for (int count = 1; count <= Engine::batch; ++count) for (int length : {0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 64, 127, 129}) {
 		std::vector<std::uint32_t> dst(length + 2, 17), expected(dst);

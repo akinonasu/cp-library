@@ -23,8 +23,8 @@ namespace matrix_detail {
 using std::optional, std::nullopt;
 using field_detail::SmallModint, field_detail::small_modint, field_detail::avx2, field_detail::ModularField;
 
-inline auto residues(const auto &a) {
-	vector<uint32_t> b(a.size());
+inline auto residues(const auto &a, size_t extra = 0) {
+	vector<uint32_t> b(a.size() + extra);
 	for (size_t i = 0; i < a.size(); ++i) b[i] = a[i].val();
 	return b;
 }

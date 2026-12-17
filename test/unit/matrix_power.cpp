@@ -64,7 +64,7 @@ void modular() {
 	std::mt19937_64 random(9982);
 	using Power = matrix_detail::FrobeniusPower<T>;
 	using Ops = typename Power::Ops;
-	for (int d : {1, 2, Power::count - 1, Power::count, Power::count + 1, 2 * Power::count, 2 * Power::count + 3, 67})
+	for (int d : {1, 2, Power::count - 1, Power::count, Power::count + 1, 2 * Power::count, 2 * Power::count + 3, 63, 65, 67})
 		check_polynomial_square<T>(d);
 	for (int d : {1, 2, 4, 9, 15, 16, 17, 31, 32, 33, 64, 65}) {
 		std::vector<std::uint32_t> r(d), p(d);
@@ -193,6 +193,7 @@ int main() {
 	modular<mint>();
 	mixed_blocks<12, 9, 6, 4, 2>();
 	mixed_blocks<33, 17, 9, 6, 2>();
+	mixed_blocks<17, 17, 17, 8, 8, 1, 1>();
 	mixed_blocks<17, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>();
 	modular<RecurrenceModint<2>>();
 	modular<RecurrenceModint<3>>();

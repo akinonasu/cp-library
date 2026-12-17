@@ -1182,51 +1182,61 @@ struct ModularField {
 		return r < mod ? r : r - mod;
 	}
 #if CP_GNU_X86
-	[[gnu::target("avx2")]] static __m256i product8(__m256i a, __m256i x, __m256i q) {
-		__m256i p = _mm256_set1_epi32(mod);
-		__m256i even = _mm256_srli_epi64(_mm256_mul_epu32(a, q), 32);
-		__m256i odd = _mm256_mul_epu32(_mm256_srli_epi64(a, 32), q);
-		__m256i high = _mm256_blend_epi32(even, odd, 0xaa);
-		__m256i r = _mm256_sub_epi32(_mm256_mullo_epi32(a, x), _mm256_mullo_epi32(high, p));
-		return _mm256_min_epu32(r, _mm256_sub_epi32(r, p));
+	template <class Q> [[gnu::always_inline]] static void wide_mul(Q &r, const Q &a, const Q &b) {
+#if CP_GCC_X86
+		asm("vpmuludq {%2,%1,%0|%0,%1,%2}" : "=v"(r) : "v"(a), "vm"(b));
+#else
+		r = (a & UINT32_MAX) * (b & UINT32_MAX);
+#endif
 	}
-#if CP_LIBRARY_AVX512
-	[[gnu::target("avx512f")]] static __m512i product16(__m512i a, __m512i x, __m512i q) {
-		const auto p = _mm512_set1_epi32(mod);
-		auto even = _mm512_srli_epi64(_mm512_mul_epu32(a, q), 32);
-		auto odd = _mm512_mul_epu32(_mm512_srli_epi64(a, 32), q);
-		auto high = _mm512_mask_blend_epi32(0xaaaa, even, odd);
-		auto r = _mm512_sub_epi32(_mm512_mullo_epi32(a, x), _mm512_mullo_epi32(high, p));
-		return _mm512_min_epu32(r, _mm512_sub_epi32(r, p));
+	template <class D> [[gnu::always_inline]] static void reduce(D &r, V m) {
+#if CP_GCC_X86
+		asm("vpminud {%2,%1,%0|%0,%1,%2}" : "=v"(r) : "v"(r), "vm"(r - m));
+#else
+		r = r < r - m ? r : r - m;
+#endif
 	}
-	template <bool add_to>
-	[[gnu::target("avx512f")]] static int apply16(V *a, const V *b, int n, V x, V q) {
-		const auto vx = _mm512_set1_epi32(x), vq = _mm512_set1_epi32(q), p = _mm512_set1_epi32(mod);
+	template <class X>
+	[[gnu::always_inline]] static void product_vector(X &a, V x, V q) {
+		typedef V D __attribute__((vector_size(sizeof(X))));
+		typedef std::uint64_t Q __attribute__((vector_size(sizeof(X))));
+		Q even, odd, v = Q(D{} + q);
+		wide_mul(even, Q(a), v);
+		wide_mul(odd, Q(a) >> 32, v);
+		D high = (D(Q{} + UINT32_MAX) ? D(even >> 32) : D(odd));
+		D r = D(a) * x - high * mod;
+		reduce(r, mod);
+		a = X(r);
+	}
+	template <class X, bool add_to>
+	[[gnu::always_inline]] static int apply_vectors(V *a, const V *b, int n, V x, V q) {
+		constexpr int width = sizeof(X) / sizeof(V);
+		typedef V D __attribute__((vector_size(sizeof(X))));
 		int i = 0;
-		for (; i + 16 <= n; i += 16) {
-			auto r = product16(_mm512_loadu_si512(b + i), vx, vq);
+		for (; i + width <= n; i += width) {
+			X y;
+			__builtin_memcpy(&y, b + i, sizeof(y));
+			product_vector(y, x, q);
 			if constexpr (add_to) {
-				r = _mm512_add_epi32(r, _mm512_loadu_si512(a + i));
-				r = _mm512_min_epu32(r, _mm512_sub_epi32(r, p));
+				D t;
+				__builtin_memcpy(&t, a + i, sizeof(t));
+				t += D(y);
+				reduce(t, mod);
+				y = X(t);
 			}
-			_mm512_storeu_si512(a + i, r);
+			__builtin_memcpy(a + i, &y, sizeof(y));
 		}
 		return i;
+	}
+#if CP_LIBRARY_AVX512
+	template <bool add_to>
+	[[gnu::target("avx512f")]] static int apply16(V *a, const V *b, int n, V x, V q) {
+		return apply_vectors<__m512i, add_to>(a, b, n, x, q);
 	}
 #endif
 	template <bool add_to>
 	[[gnu::target("avx2")]] static int apply8(V *a, const V *b, int n, V x, V q) {
-		__m256i vx = _mm256_set1_epi32(x), vq = _mm256_set1_epi32(q), p = _mm256_set1_epi32(mod);
-		int i = 0;
-		for (; i + 8 <= n; i += 8) {
-			__m256i r = product8(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(b + i)), vx, vq);
-			if constexpr (add_to) {
-				r = _mm256_add_epi32(r, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(a + i)));
-				r = _mm256_min_epu32(r, _mm256_sub_epi32(r, p));
-			}
-			_mm256_storeu_si256(reinterpret_cast<__m256i *>(a + i), r);
-		}
-		return i;
+		return apply_vectors<__m256i, add_to>(a, b, n, x, q);
 	}
 #endif
 	template <bool add_to>
@@ -1264,8 +1274,8 @@ namespace matrix_detail {
 using std::optional, std::nullopt;
 using field_detail::SmallModint, field_detail::small_modint, field_detail::avx2, field_detail::ModularField;
 
-inline auto residues(const auto &a) {
-	vector<uint32_t> b(a.size());
+inline auto residues(const auto &a, size_t extra = 0) {
+	vector<uint32_t> b(a.size() + extra);
 	for (size_t i = 0; i < a.size(); ++i) b[i] = a[i].val();
 	return b;
 }
@@ -1476,23 +1486,9 @@ struct ModularElimination {
 
 	using Rows = const V *const *;
 	static constexpr V mod = Ops::mod;
-	static constexpr V neg_inv = [] { V v = mod; for (int i = 0; i < 4; ++i) v *= 2 - mod * v; return -v; }();
+	static constexpr V inv32 = [] { V v = mod; for (int i = 0; i < 4; ++i) v *= 2 - mod * v; return v; }();
 	static constexpr int batch = mod <= (1u << 30) ? 16 : 4;
 #if CP_GNU_X86
-	template <class Q> [[gnu::always_inline]] static void product(Q &r, const Q &a, const Q &b) {
-#if CP_GCC_X86
-		asm("vpmuludq {%2,%1,%0|%0,%1,%2}" : "=v"(r) : "v"(a), "vm"(b));
-#else
-		r = (a & UINT32_MAX) * (b & UINT32_MAX);
-#endif
-	}
-	template <class D> [[gnu::always_inline]] static void reduce(D &r, V m) {
-#if CP_GCC_X86
-		asm("vpminud {%2,%1,%0|%0,%1,%2}" : "=v"(r) : "v"(r), "vm"(r - m));
-#else
-		r = r < r - m ? r : r - m;
-#endif
-	}
 	template <int width>
 	[[gnu::always_inline]] static inline void panel(V *dst, Rows src, const V *coeff, int count, int first, int length) {
 		typedef V D __attribute__((vector_size(width * 4)));
@@ -1505,32 +1501,32 @@ struct ModularElimination {
 			for (int k = 0; k < count; ++k) {
 				Q a, x, y, b = Q(D{} + enc[k]);
 				__builtin_memcpy(&a, src[k] + first + j, sizeof(a));
-				product(x, a, b);
-				product(y, a >> 32, b);
+				Ops::wide_mul(x, a, b);
+				Ops::wide_mul(y, a >> 32, b);
 				e += x;
 				o += y;
 			}
 			D r = D((e >> 32) | (o & 0xffffffff00000000ULL)), d;
 			auto split = [&](Q &v) __attribute__((always_inline)) {
 				Q t;
-				product(t, v, Q(D{} - neg_inv));
-				product(v, t, Q(D{} + mod));
+				Ops::wide_mul(t, v, Q(D{} + inv32));
+				Ops::wide_mul(v, t, Q(D{} + mod));
 			};
 			split(e);
 			split(o);
 			D v = D{} + mod - D((e >> 32) | (o & 0xffffffff00000000ULL));
 			__builtin_memcpy(&d, dst + j, sizeof(d));
 			if constexpr (mod <= (1u << 30)) {
-				reduce(r, 2 * mod);
+				Ops::reduce(r, 2 * mod);
 				r += d + v;
-				reduce(r, 2 * mod);
+				Ops::reduce(r, 2 * mod);
 			} else {
-				reduce(r, mod);
+				Ops::reduce(r, mod);
 				r += v;
-				reduce(r, mod);
+				Ops::reduce(r, mod);
 				r += d;
 			}
-			reduce(r, mod);
+			Ops::reduce(r, mod);
 			__builtin_memcpy(dst + j, &r, sizeof(r));
 		}
 		if (j < length) (width == 16 && j + 8 <= length ? update256 : scalar)(dst + j, src, coeff, count, first + j, length - j);
@@ -1576,9 +1572,9 @@ struct ModularElimination {
 	}
 	[[gnu::target("avx2")]] static X mont(X x) {
 		X t;
-		product(t, x, X{} + neg_inv);
-		product(t, t, X{} + mod);
-		return x + t;
+		Ops::wide_mul(t, x, X{} + inv32);
+		Ops::wide_mul(t, t, X{} + mod);
+		return x - t;
 	}
 	[[gnu::target("avx2")]] static U centered(const V *a) {
 		U x = *reinterpret_cast<const U *>(a);
@@ -1631,9 +1627,9 @@ struct ModularElimination {
 						U *to = reinterpret_cast<U *>(a + size_t(i + u) * stride + first + l + j * lanes);
 						alignas(lanes * 4) U x;
 						asm("vshufps {$221,%2,%1,%0|%0,%1,%2,221}" : "=v"(x) : "v"(mont(s[u][0])), "v"(mont(s[u][1])));
-						x += *to + mod;
-						reduce(x, 2 * mod);
-						reduce(x, mod);
+						x += *to + 2 * mod;
+						Ops::reduce(x, 2 * mod);
+						Ops::reduce(x, mod);
 						*to = x;
 					}
 				}
@@ -2195,14 +2191,15 @@ struct FrobeniusPower {
 	static constexpr int count = Engine::batch;
 	using Sources = const V *[count];
 	using Coeff = V[count];
-	int n, stride = (n + 15) & ~15;
+	static int padded(int n) { return (n + 15) & ~15; }
+	int n, stride = padded(n);
 	Rows basis, reduced;
 	vector<int> pivots;
-	Row matrix, upper, inverses;
+	Row matrix, inverses;
 	uint64_t random = 0x243f6a8885a308d3ULL;
 	explicit FrobeniusPower(std::span<const T> a, int size)
-		: n(size), matrix(residues(a)), upper((size_t(n) + 1) * (size_t(n) + 2) / 2), inverses(size) {}
-	V *upper_row(size_t i) { return upper.data() + i * (i + 1) / 2; }
+		: n(size), matrix(residues(a, size_t(n) * (stride - n))), inverses(size) {}
+	V *upper_row(size_t i) { return basis[i].data() + stride; }
 	static optional<vector<T>> functional(std::span<const T> a, int n, uint64_t k) {
 		using Edge = std::pair<int, V>;
 		vector<Edge> f(n);
@@ -2229,7 +2226,9 @@ struct FrobeniusPower {
 		return result;
 	}
 	Row chain(int skip, int first, bool unit) {
-		Row x(stride);
+		int prefix = 0;
+		while (prefix < skip && pivots[prefix] == prefix) ++prefix;
+		Row x(stride + skip + 1);
 		for (int p : pivots) x[p] = 1;
 		V any = 0;
 		int pos = 0;
@@ -2245,18 +2244,16 @@ struct FrobeniusPower {
 			any |= (x[i] = random % Ops::mod);
 		}
 		if (!any) x[pos] = 1;
-		std::fill_n(upper_row(skip), skip, 0);
 		for (;;) {
 			const int m = int(basis.size());
-			Row y = x;
-			V *factors = upper_row(m);
+			Row y(x.begin(), x.begin() + stride);
+			V *factors = x.data() + stride;
 			Sources source;
 			Coeff coeff;
 			for (int j = std::exchange(skip, 0); j < m; j += count) {
-				int used = min(count, m - j), begin = n;
+				int used = min(count, m - j), begin = min(prefix, j + used);
 				for (int u = 0; u < used; ++u) {
 					int p = pivots[j + u];
-					begin = min(begin, p);
 					uint64_t value = y[p];
 					for (int k = 0; k < u; ++k) value += uint64_t(source[k][p]) * coeff[k];
 					V factor = factors[j + u] = value % Ops::mod;
@@ -2265,7 +2262,7 @@ struct FrobeniusPower {
 				}
 				Engine::update(y.data() + begin, source, coeff, used, begin, stride - begin);
 			}
-			int p = 0;
+			int p = prefix;
 			while (p < n && !y[p]) ++p;
 			if (p == n) {
 				for (int i = m - 1; i >= first; --i) {
@@ -2276,18 +2273,20 @@ struct FrobeniusPower {
 				factors[m] = 1;
 				return Row(factors, factors + m + 1);
 			}
+			std::fill_n(y.data(), prefix, 0);
 			factors[m] = y[p];
 			inverses[m] = Ops::inv(y[p]);
 			Ops::scale(y.data() + p, n - p, inverses[m]);
+			if (prefix == m && p == m) ++prefix;
 			pivots.push_back(p);
 			reduced.push_back(std::move(y));
 			basis.push_back(std::move(x));
-			x.assign(stride, 0);
+			x.assign(stride + m + 2, 0);
 			if (std::exchange(unit, false)) std::copy_n(matrix.data() + size_t(pos) * n, n, x.data());
 			else for (int i = 0; i < n; i += count) {
 				int len = min(count, n - i);
 				for (int j = 0; j < len; ++j) source[j] = matrix.data() + size_t(i + j) * n;
-				Engine::update(x.data(), source, basis.back().data() + i, len, 0, n);
+				Engine::update(x.data(), source, basis.back().data() + i, len, 0, stride);
 			}
 		}
 	}
@@ -2299,14 +2298,14 @@ struct FrobeniusPower {
 			for (; k; k >>= 1, x = Ops::mul(x, x)) if (k & 1) v = Ops::mul(v, x);
 			return {v};
 		}
-		int bits = std::bit_width(k / d);
-		Row p((k >> bits) + 1), q, b(d + 2 * count - 2), remainders(size_t(d) * min(count, d));
+		int bits = std::bit_width(k / d), width = padded(d);
+		Row p((k >> bits) + 1), q, b(d + 2 * count - 2 + 15), remainders(size_t(width) * min(count, d));
 		p.back() = 1;
 		V *w = b.data() + count - 1;
 		Sources terms, rows;
 		for (int j = 0; j < min(d, count); ++j) {
 			terms[j] = w - j;
-			V *to = remainders.data() + size_t(j) * d;
+			V *to = remainders.data() + size_t(j) * width;
 			rows[j] = to;
 			if (j) {
 				std::copy_n(rows[j - 1], d - 1, to + 1);
@@ -2315,20 +2314,21 @@ struct FrobeniusPower {
 		}
 		while (bits) {
 			int m = int(p.size()), shift = (k >> --bits) & 1;
-			q.assign(2 * m - 1 + shift, 0);
+			int length = 2 * m - 1 + shift;
+			q.assign(length + 15, 0);
 			for (int i = count; i < m; ++i) w[i] = Ops::add(p[i], p[i]);
 			for (int i = 0; i < m; i += count) {
 				int used = min(count, m - i);
 				std::copy_n(p.data() + i, used, w + i);
-				Engine::update(q.data() + shift + 2 * i, terms, p.data() + i, used, i, m - i + used - 1);
+				Engine::update(q.data() + shift + 2 * i, terms, p.data() + i, used, i, padded(m - i + used - 1));
 				std::fill_n(w + i, used, 0);
 			}
-			for (int i = int(q.size()); i > d;) {
+			for (int i = length; i > d;) {
 				int used = min(count, i - d);
 				i -= used;
-				Engine::update(q.data() + i - d, rows, q.data() + i, used, 0, d);
+				Engine::update(q.data() + i - d, rows, q.data() + i, used, 0, width);
 			}
-			q.resize(min(r.size(), q.size()));
+			q.resize(min(d, length));
 			p.swap(q);
 		}
 		p.resize(d);
@@ -2362,8 +2362,7 @@ struct FrobeniusPower {
 							Ops::axpy(rec.data() + j - d, rec.data() + start, d, Ops::neg(c));
 							for (int k = 0; k < d; ++k) {
 								int i = j - d + k;
-								Ops::axpy(basis[start + k].data(), basis[i].data(), n, c);
-								Ops::axpy(upper_row(start + k), upper_row(i), i + 1, c);
+								Ops::axpy(basis[start + k].data(), basis[i].data(), stride + i + 1, c);
 							}
 						}
 						for (int j = at; j < min(end, at + d); ++j) if (rec[j]) valid = false;
@@ -2407,17 +2406,23 @@ struct FrobeniusPower {
 		return result;
 	}
 	template<auto evaluate = power>
-	optional<vector<T>> run(uint64_t exponent) {
+	optional<vector<T>> run(uint64_t exponent, bool consume = false) {
 		auto relations = decompose();
 		if (!relations) return nullopt;
-		Row columns(size_t(n) * stride), block(size_t(n) * count);
+		Row columns, block(size_t(n) * count);
+		if (consume) columns.swap(matrix);
+		columns.assign(size_t(n) * stride, 0);
 		auto at = [&](size_t j) { return columns.data() + j * stride; };
 		V *f[count], c[count];
 		Sources src;
 		int start = 0;
+		const Row *last = nullptr;
+		Row p, lead, next;
 		for (const auto &r : *relations) {
 			int d = int(r.size());
-			Row p = evaluate(r, exponent), lead(d), next(d);
+			if (!last || *last != r) p = evaluate(r, exponent);
+			last = &r;
+			lead.resize(d), next.assign(d, 0);
 			for (int i = 0; i < d; ++i)
 				lead[i] = Ops::add(p[d - i - 1], Ops::dot(lead.data(), r.data() + d - i, i));
 			for (int i = 0; i < d;) {
@@ -2450,7 +2455,8 @@ struct FrobeniusPower {
 			for (int i = 0; i < len; ++i) f[i] += l;
 			Engine::update_many(at(l), n - t, stride, src, f, 0, len);
 		}
-		vector<T> result(matrix.size());
+		basis.clear(), reduced.clear();
+		vector<T> result(size_t(n) * n);
 		for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i)
 			result[size_t(pivots[j]) * n + i] = T::raw(at(j)[i]);
 		return result;
@@ -2504,8 +2510,8 @@ struct FastMatrixArithmetic : GaussianMatrixArithmetic<T> {
 			if (!sum) if (auto p = F::functional(a, n, k)) return p;
 			if constexpr (prime_modulus(T::mod())) if (k >= (sum ? (n < 64 ? 1024 : 64) : 256)) {
 				F f(a, n);
-				if (sum) return f.template run<F::power_sum>(k);
-				return f.run(k);
+				if (sum) return f.template run<F::power_sum>(k, true);
+				return f.run(k, true);
 			}
 		}
 		return nullopt;

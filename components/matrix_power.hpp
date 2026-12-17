@@ -29,14 +29,15 @@ struct FrobeniusPower {
 	static constexpr int count = Engine::batch;
 	using Sources = const V *[count];
 	using Coeff = V[count];
-	int n, stride = (n + 15) & ~15;
+	static int padded(int n) { return (n + 15) & ~15; }
+	int n, stride = padded(n);
 	Rows basis, reduced;
 	vector<int> pivots;
-	Row matrix, upper, inverses;
+	Row matrix, inverses;
 	uint64_t random = 0x243f6a8885a308d3ULL;
 	explicit FrobeniusPower(std::span<const T> a, int size)
-		: n(size), matrix(residues(a)), upper((size_t(n) + 1) * (size_t(n) + 2) / 2), inverses(size) {}
-	V *upper_row(size_t i) { return upper.data() + i * (i + 1) / 2; }
+		: n(size), matrix(residues(a, size_t(n) * (stride - n))), inverses(size) {}
+	V *upper_row(size_t i) { return basis[i].data() + stride; }
 	static optional<vector<T>> functional(std::span<const T> a, int n, uint64_t k) {
 		using Edge = std::pair<int, V>;
 		vector<Edge> f(n);
@@ -63,7 +64,9 @@ struct FrobeniusPower {
 		return result;
 	}
 	Row chain(int skip, int first, bool unit) {
-		Row x(stride);
+		int prefix = 0;
+		while (prefix < skip && pivots[prefix] == prefix) ++prefix;
+		Row x(stride + skip + 1);
 		for (int p : pivots) x[p] = 1;
 		V any = 0;
 		int pos = 0;
@@ -79,18 +82,16 @@ struct FrobeniusPower {
 			any |= (x[i] = random % Ops::mod);
 		}
 		if (!any) x[pos] = 1;
-		std::fill_n(upper_row(skip), skip, 0);
 		for (;;) {
 			const int m = int(basis.size());
-			Row y = x;
-			V *factors = upper_row(m);
+			Row y(x.begin(), x.begin() + stride);
+			V *factors = x.data() + stride;
 			Sources source;
 			Coeff coeff;
 			for (int j = std::exchange(skip, 0); j < m; j += count) {
-				int used = min(count, m - j), begin = n;
+				int used = min(count, m - j), begin = min(prefix, j + used);
 				for (int u = 0; u < used; ++u) {
 					int p = pivots[j + u];
-					begin = min(begin, p);
 					uint64_t value = y[p];
 					for (int k = 0; k < u; ++k) value += uint64_t(source[k][p]) * coeff[k];
 					V factor = factors[j + u] = value % Ops::mod;
@@ -99,7 +100,7 @@ struct FrobeniusPower {
 				}
 				Engine::update(y.data() + begin, source, coeff, used, begin, stride - begin);
 			}
-			int p = 0;
+			int p = prefix;
 			while (p < n && !y[p]) ++p;
 			if (p == n) {
 				for (int i = m - 1; i >= first; --i) {
@@ -110,18 +111,20 @@ struct FrobeniusPower {
 				factors[m] = 1;
 				return Row(factors, factors + m + 1);
 			}
+			std::fill_n(y.data(), prefix, 0);
 			factors[m] = y[p];
 			inverses[m] = Ops::inv(y[p]);
 			Ops::scale(y.data() + p, n - p, inverses[m]);
+			if (prefix == m && p == m) ++prefix;
 			pivots.push_back(p);
 			reduced.push_back(std::move(y));
 			basis.push_back(std::move(x));
-			x.assign(stride, 0);
+			x.assign(stride + m + 2, 0);
 			if (std::exchange(unit, false)) std::copy_n(matrix.data() + size_t(pos) * n, n, x.data());
 			else for (int i = 0; i < n; i += count) {
 				int len = min(count, n - i);
 				for (int j = 0; j < len; ++j) source[j] = matrix.data() + size_t(i + j) * n;
-				Engine::update(x.data(), source, basis.back().data() + i, len, 0, n);
+				Engine::update(x.data(), source, basis.back().data() + i, len, 0, stride);
 			}
 		}
 	}
@@ -133,14 +136,14 @@ struct FrobeniusPower {
 			for (; k; k >>= 1, x = Ops::mul(x, x)) if (k & 1) v = Ops::mul(v, x);
 			return {v};
 		}
-		int bits = std::bit_width(k / d);
-		Row p((k >> bits) + 1), q, b(d + 2 * count - 2), remainders(size_t(d) * min(count, d));
+		int bits = std::bit_width(k / d), width = padded(d);
+		Row p((k >> bits) + 1), q, b(d + 2 * count - 2 + 15), remainders(size_t(width) * min(count, d));
 		p.back() = 1;
 		V *w = b.data() + count - 1;
 		Sources terms, rows;
 		for (int j = 0; j < min(d, count); ++j) {
 			terms[j] = w - j;
-			V *to = remainders.data() + size_t(j) * d;
+			V *to = remainders.data() + size_t(j) * width;
 			rows[j] = to;
 			if (j) {
 				std::copy_n(rows[j - 1], d - 1, to + 1);
@@ -149,20 +152,21 @@ struct FrobeniusPower {
 		}
 		while (bits) {
 			int m = int(p.size()), shift = (k >> --bits) & 1;
-			q.assign(2 * m - 1 + shift, 0);
+			int length = 2 * m - 1 + shift;
+			q.assign(length + 15, 0);
 			for (int i = count; i < m; ++i) w[i] = Ops::add(p[i], p[i]);
 			for (int i = 0; i < m; i += count) {
 				int used = min(count, m - i);
 				std::copy_n(p.data() + i, used, w + i);
-				Engine::update(q.data() + shift + 2 * i, terms, p.data() + i, used, i, m - i + used - 1);
+				Engine::update(q.data() + shift + 2 * i, terms, p.data() + i, used, i, padded(m - i + used - 1));
 				std::fill_n(w + i, used, 0);
 			}
-			for (int i = int(q.size()); i > d;) {
+			for (int i = length; i > d;) {
 				int used = min(count, i - d);
 				i -= used;
-				Engine::update(q.data() + i - d, rows, q.data() + i, used, 0, d);
+				Engine::update(q.data() + i - d, rows, q.data() + i, used, 0, width);
 			}
-			q.resize(min(r.size(), q.size()));
+			q.resize(min(d, length));
 			p.swap(q);
 		}
 		p.resize(d);
@@ -196,8 +200,7 @@ struct FrobeniusPower {
 							Ops::axpy(rec.data() + j - d, rec.data() + start, d, Ops::neg(c));
 							for (int k = 0; k < d; ++k) {
 								int i = j - d + k;
-								Ops::axpy(basis[start + k].data(), basis[i].data(), n, c);
-								Ops::axpy(upper_row(start + k), upper_row(i), i + 1, c);
+								Ops::axpy(basis[start + k].data(), basis[i].data(), stride + i + 1, c);
 							}
 						}
 						for (int j = at; j < min(end, at + d); ++j) if (rec[j]) valid = false;
@@ -241,17 +244,23 @@ struct FrobeniusPower {
 		return result;
 	}
 	template<auto evaluate = power>
-	optional<vector<T>> run(uint64_t exponent) {
+	optional<vector<T>> run(uint64_t exponent, bool consume = false) {
 		auto relations = decompose();
 		if (!relations) return nullopt;
-		Row columns(size_t(n) * stride), block(size_t(n) * count);
+		Row columns, block(size_t(n) * count);
+		if (consume) columns.swap(matrix);
+		columns.assign(size_t(n) * stride, 0);
 		auto at = [&](size_t j) { return columns.data() + j * stride; };
 		V *f[count], c[count];
 		Sources src;
 		int start = 0;
+		const Row *last = nullptr;
+		Row p, lead, next;
 		for (const auto &r : *relations) {
 			int d = int(r.size());
-			Row p = evaluate(r, exponent), lead(d), next(d);
+			if (!last || *last != r) p = evaluate(r, exponent);
+			last = &r;
+			lead.resize(d), next.assign(d, 0);
 			for (int i = 0; i < d; ++i)
 				lead[i] = Ops::add(p[d - i - 1], Ops::dot(lead.data(), r.data() + d - i, i));
 			for (int i = 0; i < d;) {
@@ -284,7 +293,8 @@ struct FrobeniusPower {
 			for (int i = 0; i < len; ++i) f[i] += l;
 			Engine::update_many(at(l), n - t, stride, src, f, 0, len);
 		}
-		vector<T> result(matrix.size());
+		basis.clear(), reduced.clear();
+		vector<T> result(size_t(n) * n);
 		for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i)
 			result[size_t(pivots[j]) * n + i] = T::raw(at(j)[i]);
 		return result;

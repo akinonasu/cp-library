@@ -43,8 +43,8 @@ struct FastMatrixArithmetic : GaussianMatrixArithmetic<T> {
 			if (!sum) if (auto p = F::functional(a, n, k)) return p;
 			if constexpr (prime_modulus(T::mod())) if (k >= (sum ? (n < 64 ? 1024 : 64) : 256)) {
 				F f(a, n);
-				if (sum) return f.template run<F::power_sum>(k);
-				return f.run(k);
+				if (sum) return f.template run<F::power_sum>(k, true);
+				return f.run(k, true);
 			}
 		}
 		return nullopt;
