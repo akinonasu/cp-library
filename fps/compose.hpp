@@ -14,68 +14,47 @@
 #ifndef CP_FPS_COMPOSE_API
 #define CP_FPS_COMPOSE_API 1
 template<class T>
-FormalPowerSeries<T> compose(const FormalPowerSeries<T> &outer, const FormalPowerSeries<T> &inner, int deg = -1) {
+FormalPowerSeries<T> compose(const FormalPowerSeries<T> &f, const FormalPowerSeries<T> &g, int deg = -1) {
 	using F = FormalPowerSeries<T>;
 	using O = fps_detail::Operations<T>;
-	if (deg < 0) deg = static_cast<int>(outer.size());
-	assert(deg >= 0 && (inner.empty() || inner[0] == T(0)));
-	if (deg == 0) return {};
+	if (deg < 0) deg = int(f.size());
+	assert(deg >= 0 && (g.empty() || g[0] == T(0)));
+	if (!deg) return {};
 	if constexpr (!std::is_same_v<T, mint>)
-		return O::export_work(compose<mint>(O::import_work(outer), O::import_work(inner), deg));
-#if CP_GCC_LINUX64
-	if constexpr (std::is_same_v<T, mint>) {
-		if (deg >= 64 && deg <= (1 << 22) && outer.size() > 8 && inner.size() > 2 &&
-			outer[std::min(outer.size(), std::size_t(deg)) - 1] != T(0) &&
-			inner[1] != T(0) && inner[2] != T(0) && fps_detail::NTT::vectorized()) {
-			F result;
-			fps_detail::composition_poly::native_compose(outer.data(), outer.size(), inner.data(), inner.size(), result, deg);
-			return result;
-		}
-	}
-#endif
-	F f = outer.pre(deg), g = inner.pre(deg);
-	O::trim(f);
-	O::trim(g);
-	if (f.size() <= 1 || g.size() <= 1) {
+		return O::export_work(compose<mint>(O::import_work(f), O::import_work(g), deg));
+	int m = std::min<int>(g.size(), deg), first = 1;
+	while (m > 1 && g[m - 1] == T(0)) --m;
+	while (first < m && g[first] == T(0)) ++first;
+	int n = std::min<int>(f.size(), (deg - 1) / first + 1);
+	while (n > 1 && f[n - 1] == T(0)) --n;
+	if (n <= 1 || m <= 1) {
 		F result(deg);
-		if (!f.empty()) result[0] = f[0];
+		if (n) result[0] = f[0];
 		return result;
 	}
-	int first = 1;
-	while (g[first] == T(0)) ++first;
-	if (static_cast<int>(f.size()) > (deg - 1) / first + 1) {
-		f.resize((deg - 1) / first + 1);
-		O::trim(f);
-		if (f.size() <= 1) {
-			F result(deg);
-			if (!f.empty()) result[0] = f[0];
-			return result;
-		}
-	}
-	if (first + 1 == static_cast<int>(g.size())) {
+	if (m == first + 1) {
 		F result(deg);
 		T power = 1;
-		for (int i = 0; i < static_cast<int>(f.size()) && (long long)i * first < deg; ++i)
-			result[i * first] = f[i] * power, power *= g[first];
+		for (int i = 0; i < n; ++i) result[i * first] = f[i] * power, power *= g[first];
 		return result;
 	}
 	if (first > 1) {
 		int stride = first;
-		for (int i = first + 1; i < static_cast<int>(g.size()) && stride > 1; ++i)
+		for (int i = first + 1; i < m && stride > 1; ++i)
 			if (g[i] != T(0)) stride = std::gcd(stride, i);
 		if (stride > 1) {
-			F compressed((g.size() - 1) / stride + 1);
-			for (int i = 1; i < static_cast<int>(compressed.size()); ++i) compressed[i] = g[i * stride];
-			compressed = compose(f, compressed, (deg - 1) / stride + 1);
+			F inner((m - 1) / stride + 1);
+			for (int i = 1; i < int(inner.size()); ++i) inner[i] = g[i * stride];
+			auto h = compose(f, inner, (deg - 1) / stride + 1);
 			F result(deg);
-			for (int i = 0; i < static_cast<int>(compressed.size()); ++i) result[i * stride] = compressed[i];
+			for (int i = 0; i < int(h.size()); ++i) result[i * stride] = h[i];
 			return result;
 		}
 	}
-	if (deg <= 32 || f.size() <= 8) {
-		F result;
-		for (int i = (static_cast<int>(f.size())) - 1; i >= 0; --i) {
-			result = F::multiply(result, g).pre(deg);
+	if (deg <= 32 || n <= 8) {
+		F result, inner = g.pre(m);
+		for (int i = n; i-- > 0;) {
+			result = F::multiply(result, inner).pre(deg);
 			result += f[i];
 		}
 		result.resize(deg);
@@ -85,12 +64,12 @@ FormalPowerSeries<T> compose(const FormalPowerSeries<T> &outer, const FormalPowe
 	if constexpr (std::is_same_v<T, mint>) {
 		if (fps_detail::NTT::vectorized() && deg <= (1 << 22)) {
 			F result;
-			fps_detail::composition_poly::native_compose(f.data(), f.size(), g.data(), g.size(), result, deg);
+			fps_detail::composition_poly::native_compose(f.data(), n, g.data(), m, result, deg);
 			return result;
 		}
 	}
 #endif
-	return fps_detail::composition_fallback::compose(f, g, deg);
+	return fps_detail::composition_fallback::compose(f.pre(n), g.pre(m), deg);
 }
 
 #endif
