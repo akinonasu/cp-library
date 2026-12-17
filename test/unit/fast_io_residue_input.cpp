@@ -63,4 +63,17 @@ int main() {
 	values[32768] = UINT32_MAX;
 	for (int split : {1023, 1024, 1025, 65537}) check(values, split);
 	check(values, 65537, true);
+
+	values.clear();
+	for (unsigned i = 0; i < 729; ++i) {
+		for (unsigned j = 0, code = i; j < 6; ++j, code /= 3)
+			values.push_back(base[code % 3] + 6 * i + j);
+		for (unsigned j = 0; j < 120; ++j) values.push_back(998244352 - 120 * i - j);
+	}
+	check(values, 6 * 729);
+	for (unsigned length : base) {
+		values.resize(10007);
+		for (unsigned i = 0; i < values.size(); ++i) values[i] = i % 47 ? length + i : UINT32_MAX;
+		check(values, 5197);
+	}
 }

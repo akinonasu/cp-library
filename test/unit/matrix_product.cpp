@@ -23,6 +23,8 @@ static void check(int n, int k, int m, int mode) {
 			if (mode == 9) v = (&t == &a ? i / k == 63 : i % m == 63) ? p / 2 : 1;
 			if (mode == 10) v = &t == &a ? (5584u << 16) - 1 : (i % m == 63 ? p / 2 + 1 : 1);
 			if (mode == 11) v = &t == &b ? (5584u << 16) - 1 : (i / k == 63 ? p / 2 + 1 : 1);
+			if (mode == 12) v = (5193u << 16) - 1;
+			if (mode == 13) v = 5193u << 16;
 			t.data()[i] = mint::word(v + (rng() & 1) * p);
 			raw[i] = t.data()[i].val();
 		}
@@ -43,7 +45,7 @@ static void check(int n, int k, int m, int mode) {
 			packed.left(a.data());
 			packed.right(b.data());
 			packed.multiply([&](int i, std::span<const unsigned> row) {
-				for (int j = 0; j < m; ++j) assert(mint::word(row[j]) == c(i, j));
+				for (int j = 0; j < m; ++j) assert(row[j] < 2 * p && mint::word(row[j]) == c(i, j));
 			});
 		}
 		matrix_detail::winograd::Product<unsigned> plan(n, k, m);
@@ -72,6 +74,8 @@ int main() {
 		check(n, k, m, 0);
 	for (int mode = 1; mode <= 11; ++mode) check(128, 128, 128, mode);
 	for (int m : {144, 160, 176}) check(128, 128, m, 6);
+	for (int mode : {0, 1, 4, 5, 12, 13}) check(144, 148, 160, mode);
+	check(144, 149, 160, 2);
 	check(256, 256, 256, 2);
 	for (int mode = 1; mode <= 3; ++mode) check(192, 192, 384, mode);
 	for (int mode : {1, 4, 5}) check(192, 384, 192, mode);

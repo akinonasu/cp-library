@@ -53,11 +53,11 @@ inline X sub(X a, X b) {
 }
 inline X plus(X a, X b) {
 	X s = add(a, b);
-	return _mm256_min_epu32(s, sub(s, splat(P)));
+	return _mm256_min_epu32(s, sub(s, splat(2 * P)));
 }
 inline X minus(X a, X b) {
 	X s = sub(a, b);
-	return _mm256_min_epu32(s, add(s, splat(P)));
+	return _mm256_min_epu32(s, add(s, splat(2 * P)));
 }
 inline X norm(X x) {
 	X outside = _mm256_cmpgt_epi32(_mm256_abs_epi32(x), splat(H));
@@ -78,8 +78,7 @@ inline X high_words(X a, X b) {
 inline X finish(X a, X b) {
 	X x = high_words(montgomery_difference(a), montgomery_difference(b));
 	x = add(x, _mm256_srai_epi32(high_words(a, b), 31) & splat(P));
-	x = _mm256_min_epu32(x, add(x, splat(2 * P)));
-	return _mm256_min_epu32(x, sub(x, splat(P)));
+	return _mm256_min_epu32(x, add(x, splat(2 * P)));
 }
 inline X negative_totals(const X *b, int k, int step) {
 	X s{};
@@ -135,6 +134,9 @@ template <int K>
 	}
 }
 
+constexpr int high_bound = (H + 65535) >> 16;
+constexpr int bounded_terms = UINT32_MAX / high_bound / high_bound;
+
 inline X bounded_totals(const X *a, int k, int step, X &peak) {
 	X acc{}, sum{};
 #pragma GCC unroll 4
@@ -150,11 +152,11 @@ inline X bounded_totals(const X *a, int k, int step, X &peak) {
 template <int K>
 [[gnu::noinline]] void bounded_leaf(const X *a, const X *b, X *c, int n, int k, int m) {
 	if constexpr (K) n = k = m = K;
-	assert(n <= 96 && k <= 64 && m <= 96);
+	assert(n <= 96 && k <= bounded_terms && m <= 96);
 	alignas(32) long long row[K ? 16 : 24][4];
 	X col[K ? 8 : 12][2], peak{};
-	constexpr int hi = (H + 65535) >> 16, limit = 2 * P - 64 * (2 * hi + 1) - 1;
-	static_assert(64ULL * hi * hi <= UINT32_MAX && limit > 0);
+	constexpr int limit = 2 * P - (K ? K : bounded_terms) * (2 * high_bound + 1) - 1;
+	static_assert(K <= bounded_terms && bounded_terms <= 96 && limit > 0);
 	for (int z = 0; z < n / 4; ++z) _mm256_store_si256(reinterpret_cast<X *>(row[z]), bounded_totals(a + z * (k / 2), k, 1, peak));
 	for (int z = 0; z < m / 4; ++z) {
 		col[z / 2][z % 2] = bounded_totals(b + (z / 2) * k + z % 2, k, 2, peak);
@@ -195,7 +197,7 @@ inline void run(X *__restrict a, X *__restrict b, X *__restrict c, int n, int k,
 	if constexpr (reuse) assert(n == k && k == m);
 	if (!depth) {
 		if (k == 64 && m == 64 && n == 64) return bounded_leaf<64>(a, b, c, n, k, m);
-		if (k > 32 && k <= 64) return bounded_leaf<0>(a, b, c, n, k, m);
+		if (k > 32 && k <= bounded_terms) return bounded_leaf<0>(a, b, c, n, k, m);
 		return leaf<0>(a, b, c, n, k, m);
 	}
 	n /= 2, m /= 2, k /= 2;
@@ -315,8 +317,12 @@ public:
 		for (int i = 0; i < h; ++i) {
 			for (int j = 0; j < d; ++j) {
 				const auto *from = tiles[size_t(i / nr) * d + j];
-				for (int q = 0; q < nc; q += 8)
-					std::memcpy(row + j * nc + q, from + ((i % nr) / 4) * nc * 4 + q * 4 + (i % 4) * 8, 32);
+				for (int q = 0; q < nc; q += 8) {
+					X x;
+					std::memcpy(&x, from + ((i % nr) / 4) * nc * 4 + q * 4 + (i % 4) * 8, 32);
+					if constexpr (std::is_same_v<T, unsigned>) x = _mm256_min_epu32(x, sub(x, splat(P)));
+					std::memcpy(row + j * nc + q, &x, 32);
+				}
 			}
 			emit(i, std::span<const unsigned>(row, w));
 		}

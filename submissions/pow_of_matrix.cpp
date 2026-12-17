@@ -742,6 +742,56 @@ struct ResidueParser {
 		_mm256_storeu_si256(reinterpret_cast<__m256i *>(out + 8), _mm256_cvtepu16_epi32(_mm256_extracti128_si256(digits, 1)));
 		return true;
 	}
+#if defined(__AVX512VBMI__) && defined(__AVX512VL__) && defined(__AVX512BW__) && defined(__BMI2__)
+	static constexpr int batch = 6;
+	static constexpr auto slot_six = [](std::uint64_t mask) { return mask * 11727473301560882149ULL >> 56; };
+	struct alignas(64) Entry {
+		unsigned char order[56];
+		std::uint64_t key;
+	};
+	static inline constexpr auto table_six = [] {
+		std::array<Entry, 256> a{};
+		for (auto &entry : a) entry.key = ~std::uint64_t(0);
+		for (int i = 0; i < 729; ++i) {
+			Entry row{};
+			int at = 0;
+			for (int j = 0, z = i; j < 6; ++j, z /= 3) {
+				const int n = 7 + z % 3;
+				for (int k = 0; k < 8; ++k) row.order[8 * j + k] = n + k < 8 ? at + n : at + n + k - 8;
+				row.order[48 + j] = n == 9 ? at : at + n;
+				at += n;
+				row.key |= 1ULL << at++;
+			}
+			auto &entry = a[slot_six(row.key)];
+			if (entry.key == ~std::uint64_t(0) || entry.key < row.key) entry = row;
+		}
+		return a;
+	}();
+	[[gnu::always_inline]] static __m256i six(const char *&p, std::uint64_t &mismatch) {
+		const auto bytes = _mm512_loadu_si512(p);
+		const auto spaces = _mm512_cmplt_epi8_mask(bytes, _mm512_set1_epi8('0'));
+		const auto end = _pdep_u64(32, spaces);
+		const auto mask = (end ^ (end - 1)) & spaces;
+		const auto &entry = table_six[slot_six(mask)];
+		mismatch |= entry.key ^ mask;
+		p += std::countr_zero(end) + 1;
+		const auto z = _mm512_permutexvar_epi8(_mm512_load_si512(&entry), _mm512_subs_epu8(bytes, _mm512_set1_epi8('0')));
+		const auto pairs = _mm512_maddubs_epi16(z, _mm512_set1_epi16(0x010a));
+		const auto groups = _mm512_madd_epi16(pairs, _mm512_set1_epi32(0x00010064));
+		const auto low = _mm256_madd_epi16(_mm512_cvtepi32_epi16(groups), _mm256_set1_epi32(0x00012710));
+		const auto high = _mm256_cvtepu8_epi32(_mm512_extracti32x4_epi32(z, 3));
+		return _mm256_add_epi32(low, _mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)));
+	}
+	[[gnu::always_inline]] static bool decode(const char *&s, const char *&t, unsigned *x, unsigned *y) {
+		std::uint64_t mismatch = 0;
+		const auto u = six(s, mismatch), v = six(t, mismatch);
+		if (mismatch) return false;
+		_mm256_mask_storeu_epi32(x, 63, u);
+		_mm256_mask_storeu_epi32(y, 63, v);
+		return true;
+	}
+#else
+	static constexpr int batch = 4;
 	[[gnu::always_inline]] static __m256 four(const char *&p, std::uint64_t &mismatch) {
 		const auto a = load(p), b = load(p + 8);
 		const unsigned low = separators(a) & 0x7fffffffu, high = separators(b) & 0xff800000u;
@@ -751,22 +801,27 @@ struct ResidueParser {
 		p += std::countr_zero(high) + 9;
 		return halves(a, b, table.controls[i]);
 	}
-	[[gnu::always_inline]] static bool pair(const char *&a, const char *&b, unsigned *x, unsigned *y, unsigned &fails) {
+	[[gnu::always_inline]] static bool decode(const char *&s, const char *&t, unsigned *x, unsigned *y) {
 		std::uint64_t mismatch = 0;
-		const char *s = a, *t = b;
 		const auto v = join(four(s, mismatch), four(t, mismatch));
-		if (mismatch) [[unlikely]] {
+		if (mismatch) return false;
+		_mm_storeu_si128(reinterpret_cast<__m128i *>(x), _mm256_castsi256_si128(v));
+		_mm_storeu_si128(reinterpret_cast<__m128i *>(y), _mm256_extracti128_si256(v, 1));
+		return true;
+	}
+#endif
+	[[gnu::always_inline]] static bool pair(const char *&a, const char *&b, unsigned *x, unsigned *y, unsigned &fails) {
+		const char *s = a, *t = b;
+		if (!decode(s, t, x, y)) [[unlikely]] {
 			if (!fails) return false;
 			--fails;
 			bool bad = false;
-			for (int k = 0; k < 4; ++k) {
+			for (int k = 0; k < batch; ++k) {
 				x[k] = BulkInput::one(a, bad);
 				y[k] = BulkInput::one(b, bad);
 			}
 			return !bad;
 		}
-		_mm_storeu_si128(reinterpret_cast<__m128i *>(x), _mm256_castsi256_si128(v));
-		_mm_storeu_si128(reinterpret_cast<__m128i *>(y), _mm256_extracti128_si256(v, 1));
 		a = s;
 		b = t;
 		return true;
@@ -787,8 +842,8 @@ struct ResidueParser {
 			for (;;) {
 				auto left = end[0] - cur[0];
 				for (int i = 1; i < 4; ++i) left = std::min(left, end[i] - cur[i]);
-				if (left < 44) break;
-				for (auto steps = left / 44; steps; --steps, done += 4) {
+				if (left < 11 * batch) break;
+				for (auto steps = left / (11 * batch); steps; --steps, done += batch) {
 					if (!pair(cur[0], cur[1], dst[0] + done, dst[1] + done, fails)) return;
 					if (!pair(cur[2], cur[3], dst[2] + done, dst[3] + done, fails)) return;
 				}
