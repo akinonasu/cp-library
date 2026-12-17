@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <bit>
 #include <cassert>
+#include <numeric>
 #include <random>
 #include <utility>
 #include <vector>
@@ -73,6 +74,42 @@ int main() {
 		check(n, complete, n);
 		check(n, bipartite, 2);
 		check(n, cycle, 2 + (n & 1));
+	}
+	Edges path, star;
+	for (int v = 1; v < 64; ++v) {
+		path.emplace_back(v - 1, v);
+		star.emplace_back(v, 0);
+	}
+	check(64, path, 2);
+	check(64, star, 2);
+	Edges blocks;
+	for (int v = 0; v < 10; ++v) {
+		for (int u = 0; u < v; ++u) blocks.emplace_back(u, v);
+		int first = 10 + 5 * v;
+		blocks.emplace_back(v, first);
+		for (int j = first; j < first + 4; ++j) blocks.emplace_back(j, j + 1);
+		blocks.emplace_back(first + 4, v);
+	}
+	check(64, blocks, 10);
+	std::vector<int> label(64);
+	std::iota(label.begin(), label.end(), 0);
+	for (int i = 0; i < 200; ++i) {
+		std::shuffle(label.begin(), label.end(), random);
+		Edges edges;
+		int expected = 1;
+		for (int first = 1; first < 64;) {
+			int base = random() % first, k = std::min<int>(1 + random() % 7, 64 - first);
+			Edges local;
+			for (int v = 1; v <= k; ++v) for (int u = 0; u < v; ++u) if (random() & 1) {
+				local.emplace_back(u, v);
+				int a = label[u ? first + u - 1 : base], b = label[first + v - 1];
+				edges.emplace_back(a, b);
+				if (random() % 3 == 0) edges.emplace_back(b, a);
+			}
+			expected = std::max(expected, reference(k + 1, local));
+			first += k;
+		}
+		check(64, edges, expected);
 	}
 	Edges mycielski{ {0, 1} };
 	for (int n = 2, colors = 3; colors <= 5; n = 2 * n + 1, ++colors) {

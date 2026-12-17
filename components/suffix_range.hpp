@@ -1,7 +1,10 @@
 #ifndef SUFFIX_RANGE_HPP
 #define SUFFIX_RANGE_HPP
 
+#include "../data_structure/dsu.hpp"
 #include "../string/suffix_tree.hpp"
+#include <bit>
+#include <numeric>
 
 template <class Symbol>
 class BasicSuffixRangeIndex {
@@ -26,6 +29,7 @@ class BasicSuffixRangeIndex {
 
   public:
 	struct Range { int left = 0, right = 0, length = 0; };
+	struct SubstringQuery { Range range; int l, r; };
 	BasicSuffixRangeIndex() : BasicSuffixRangeIndex(View{}) {}
 	explicit BasicSuffixRangeIndex(View text) : tree_(text) {
 		int n = tree_.size();
@@ -66,13 +70,71 @@ class BasicSuffixRangeIndex {
 		int l = bound(b.left, a.left), r = bound(b.right, l);
 		return l == r ? missing : Range{l, r, a.length + b.length};
 	}
-	Range substring(Range range, int l, int r) const {
+  private:
+	Range seed(Range range, int l, int r) const {
 		assert(0 <= l && l <= r && r <= range.length && range.left < range.right);
 		if (l == r) return empty_range();
+		if (l == 0 && r == range.length) return range;
 		int i = rank_[suffix_array()[range.left] + l], length = r - l;
-		int a = last_below(1, 0, capacity_, 0, i, length) + 1;
-		int b = first_below(1, 0, capacity_, i, size(), length);
+		const int *lcp = minimum_.data() + capacity_;
+		bool unique = lcp[i - 1] < length && (i == size() || lcp[i] < length);
+		return {i, unique ? i + 1 : 0, length};
+	}
+	Range expand(int i, int length) const {
+		const int *lcp = minimum_.data() + capacity_;
+		int a = lcp[i - 1] < length ? i : last_below(1, 0, capacity_, 0, i, length) + 1;
+		int b = i == size() || lcp[i] < length ? i : first_below(1, 0, capacity_, i, size(), length);
 		return {a, b == -1 ? size() + 1 : b + 1, length};
+	}
+
+  public:
+	Range substring(Range range, int l, int r) const {
+		auto s = seed(range, l, r);
+		return s.right ? s : expand(s.left, s.length);
+	}
+	std::vector<Range> substring_many(std::span<const SubstringQuery> queries) const {
+		assert(queries.size() <= std::size_t(std::numeric_limits<int>::max()));
+		std::vector<Range> result;
+		result.reserve(queries.size());
+		const int n = size();
+		int pending = 0, shortest = n, longest = 0;
+		for (auto [range, l, r] : queries) {
+			auto s = seed(range, l, r);
+			if (!s.right) {
+				++pending;
+				shortest = std::min(shortest, s.length);
+				longest = std::max(longest, s.length);
+			}
+			result.push_back(s);
+		}
+		if (!pending) return result;
+		if (pending <= n / int(std::bit_width(unsigned(n)))) {
+			for (auto &s : result) if (!s.right) s = expand(s.left, s.length);
+			return result;
+		}
+		std::vector<int> head(longest + 1, -1), edge(longest + 1, -1), next(n), left(n + 1);
+		for (int i = 0; i < int(result.size()); ++i) {
+			auto &s = result[i];
+			if (!s.right) s.right = std::exchange(head[s.length], i);
+		}
+		const auto &lcp = tree_.lcp_array();
+		for (int i = 1; i < n; ++i)
+			if (lcp[i] >= shortest) next[i] = std::exchange(edge[std::min(lcp[i], longest)], i);
+		dsu groups(n + 1);
+		std::iota(left.begin(), left.end(), 0);
+		for (int k = longest; k >= shortest; --k) {
+			for (int i = edge[k]; i != -1; i = next[i]) {
+				int a = groups.leader(i);
+				left[groups.merge(a, i + 1)] = left[a];
+			}
+			for (int j = head[k]; j != -1;) {
+				auto &s = result[j];
+				j = s.right;
+				int a = groups.leader(s.left);
+				s = {left[a], left[a] + groups.size(a), k};
+			}
+		}
+		return result;
 	}
 	std::pair<Range, int> longest_prefix(View pattern) const {
 		typename BasicSuffixTree<Symbol>::Locus locus{0, 0};

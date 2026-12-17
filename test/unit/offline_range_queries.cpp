@@ -92,6 +92,24 @@ int main() {
 		other.add_query(0, 0);
 		assert(other.solve() == std::vector<int>{0});
 	}
+	{
+		constexpr int n = 4096;
+		std::vector<int> a(n);
+		std::mt19937 rng(235246);
+		for (int &x : a) x = int(rng() % 613);
+		OfflineRangeCountDistinct queries(a);
+		std::vector<int> answers;
+		for (int l : {n, 211, 63, 64, 65, 1024, 207, 3012, 4095, 301, 201, 117, 500, 256, 299, 333, 0}) {
+			for (int r : {n, l, l + int(rng() % (n - l + 1)), l + (n - l) / 2, n}) {
+				assert(queries.add_query(l, r) == int(answers.size()));
+				answers.push_back(int(std::set<int>(a.begin() + l, a.begin() + r).size()));
+			}
+			assert(queries.solve() == answers);
+		}
+		queries.build(a);
+		queries.add_query(100, 107);
+		assert(queries.solve() == std::vector<int>{int(std::set<int>(a.begin() + 100, a.begin() + 107).size())});
+	}
 	for (int n : {0, 1, 15, 16, 17, 255, 256, 257, 4095, 4096, 65536, 65537}) {
 		IncrementalPrefixCount counts(n);
 		std::vector<int> expected(n);
@@ -156,6 +174,16 @@ int main() {
 	frequency.set(1, Key(1));
 	frequency.add_query(0, 3, Key(1));
 	assert((frequency.solve() == std::vector<int>{2, 3}));
+	{
+		std::vector<Key> a(3000, Key(1));
+		for (int i = 390; i < 1600; i += 13) a[i] = Key(2);
+		OfflineRangeCountDistinct<Key, Hash> q(a);
+		q.add_query(225, 225);
+		q.add_query(225, 2300);
+		q.add_query(1800, 2300);
+		q.add_query(390, 391);
+		assert((q.solve() == std::vector<int>{0, 2, 1, 1}));
+	}
 	OfflineRangeCountDistinct<Key, Hash> distinct({Key(1), Key(3), Key(1)});
 	distinct.add_query(0, 3);
 	distinct.add_query(1, 3);

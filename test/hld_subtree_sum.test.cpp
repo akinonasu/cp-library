@@ -23,23 +23,33 @@ int main() {
 
 	std::vector<long long> ordered(n);
 	for (int v = 0; v < n; ++v) ordered[v] = a[tree.order[v]];
-	FenwickTree<long long> seg(ordered);
-	constexpr std::size_t batch = 1 << 16;
+	FenwickTree<long long, true, true> seg(ordered);
+	constexpr std::size_t batch = 1 << 13, ahead = 12;
 	std::uint32_t queries[batch + 2];
+	struct Operation { unsigned type, l, x; };
+	Operation ops[batch / 2];
 	while (q) {
 		const auto count = std::min(batch, 2 * std::size_t(q));
 		read_unsigned(input, {queries, count});
-		for (std::size_t i = 0; i < count; --q) {
-			const bool update = queries[i] == 0;
-			const auto end = i + 2 + update;
+		std::size_t used = 0;
+		for (std::size_t i = 0; i < count;) {
+			unsigned type = queries[i];
+			auto end = i + 2 + !type;
 			if (end > count) read_unsigned(input, {queries + count, end - count});
-			const int v = queries[i + 1];
-			if (update) seg.add(tree.in[v], queries[i + 2]);
-			else {
-				auto [l, r] = tree.subtree(v);
-				output.println(seg.sum(l, r));
-			}
+			unsigned v = queries[i + 1];
+			ops[used++] = {type, unsigned(tree.in[v]), type ? unsigned(tree.out[v]) : queries[i + 2]};
 			i = end;
 		}
+		for (std::size_t i = 0; i < used; ++i) {
+			if (i + ahead < used) {
+				auto [type, l, x] = ops[i + ahead];
+				seg.prefetch(l);
+				seg.prefetch(l ^ ((l ^ x) & (0u - type)));
+			}
+			auto [type, l, x] = ops[i];
+			if (!type) seg.add(l, x);
+			else output.println(seg.sum(l, x));
+		}
+		q -= int(used);
 	}
 }

@@ -145,7 +145,27 @@ void large_case() {
 	}
 }
 
+void divisor_sum_case() {
+	using T = MultiplicativeSumModint<469762049>;
+	constexpr std::uint64_t root = 100000, n = root * root + root;
+	MultiplicativePrefixSum<T> sieve(n);
+	auto primes = sieve.prime_sum_linear(T(1), T(1));
+	auto sum = sieve.sum(primes, [](std::uint64_t p, unsigned e, std::uint64_t) {
+		T value(1);
+		while (e--) value = value * T(p) + T(1);
+		return value;
+	});
+	auto triangle = [](std::uint64_t m) {
+		return m % 2 ? T(m) * T(m / 2 + 1) : T(m / 2) * T(m + 1);
+	};
+	T expected(0);
+	for (std::uint64_t i = 1; i <= root; ++i)
+		expected += T(i) * T(n / i) + triangle(n / i) - triangle(root);
+	assert(sum == expected);
+}
+
 int main() {
+	divisor_sum_case();
 	cases<std::int64_t>();
 	cases<mint>();
 	cases<MultiplicativeSumModint<469762049>>();

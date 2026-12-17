@@ -126,7 +126,11 @@ struct Levels {
 	Tables tables;
 	Words transforms;
 
-	Words level(int s) const { return transforms.subspan(size_t(s) * Arena::footprint(4 * m), 4 * m); }
+	Words level(int s) const {
+		if (s == 0) return transforms.first(2 * m);
+		if (s == 1) return transforms.subspan(Arena::footprint(2 * m), 2 * Arena::footprint(m));
+		return transforms.subspan(first_two(m) + size_t(s - 2) * Arena::footprint(4 * m), 4 * m);
+	}
 
 	Words first_transform(size_t i) const { return level(1).subspan(i * Arena::footprint(m), m); }
 
@@ -134,14 +138,20 @@ struct Levels {
 		return level(lg - 3).subspan((k - 1) * Arena::footprint(m / 4), m / 4);
 	}
 
+	static size_t first_two(size_t m) { return Arena::footprint(2 * m) + 2 * Arena::footprint(m); }
+
+	static size_t storage(size_t m) {
+		return first_two(m) + size_t(std::countr_zero(m) - 2) * Arena::footprint(4 * m);
+	}
+
 	static size_t scratch(size_t m) {
-		return Arena::footprint(Tables::words(m)) + Carve::words(size_t(std::countr_zero(m)) * Arena::footprint(4 * m));
+		return Arena::footprint(Tables::words(m)) + Carve::words(storage(m));
 	}
 
 	Levels(size_t size, Words scratch, const Transform* shared = nullptr)
 		: m(size), lg(std::countr_zero(size)), tables(scratch.first(Tables::words(size)), size, shared) {
 		Carve carve(scratch.subspan(Arena::footprint(Tables::words(size))));
-		transforms = carve.take(size_t(lg) * Arena::footprint(4 * m));
+		transforms = carve.take(storage(m));
 	}
 };
 
@@ -286,7 +296,8 @@ inline void third_last_level_transposed(const Transform& t, const Levels& levels
 inline void build_levels(const Transform& t, ConstWords g, Levels& levels) {
 	const size_t m = levels.m;
 	const Words v = levels.level(3).first(m), q0 = levels.level(0).first(2 * m);
-	std::fill(q0.begin(), q0.end(), 0);
+	q0[0] = 0;
+	std::fill(q0.begin() + std::min(g.size(), m), q0.begin() + m, 0);
 	std::copy(g.begin() + std::ptrdiff_t(std::min<size_t>(g.size(), 1)), g.begin() + std::ptrdiff_t(std::min(g.size(), m)),
 			  q0.begin() + 1);
 	const Tables& tables = levels.tables;
@@ -429,18 +440,30 @@ inline void compose(const Transform& t, ConstWords f, ConstWords g,
 	compose_imported(t, f, g, h, scratch);
 }
 
+inline size_t workspace_words(size_t n) {
+	const size_t words = Transform::words(compose_log(n) + 1) + Arena::footprint(n) + Arena::footprint(compose_scratch(n));
+#if defined(MADV_HUGEPAGE)
+	constexpr size_t page = (1 << 21) / sizeof(Word);
+	if (words > page / 2 && words < page) return page;
+#endif
+	return words;
+}
+
+template<class Coefficient>
+inline void compose_inplace(Arena& arena, std::span<const Coefficient> f, Words g, size_t ng) {
+	assert(g.size() > detail::kComposeBase);
+	const Transform t(arena, compose_log(g.size()) + 1);
+	compose_imported(t, f, g.first(ng), g, arena.take(compose_scratch(g.size())), &t);
+}
+
 inline void native_compose(const mint *f, size_t nf, const mint *g, size_t ng,
 						   std::vector<mint> &out, size_t n) {
 	nf = std::min(nf, n);
 	ng = std::min(ng, n);
-	const int lg = compose_log(n) + (n > detail::kComposeBase);
-	Arena arena(Transform::words(lg) + Arena::footprint(nf) + Arena::footprint(ng) +
-				Arena::footprint(n) + Arena::footprint(compose_scratch(n)));
-	const Transform t(arena, lg);
-	auto a = arena.take(nf), b = arena.take(ng), c = arena.take(n);
-	for (size_t i = 0; i < nf; ++i) a[i] = std::min(f[i].v, f[i].v - mint::mod());
-	for (size_t i = 0; i < ng; ++i) b[i] = coefficient_value(g[i]);
-	compose_imported(t, ConstWords(a), b, c, arena.take(compose_scratch(n)), &t);
+	Arena arena(workspace_words(n));
+	auto c = arena.take(n);
+	for (size_t i = 0; i < ng; ++i) c[i] = coefficient_value(g[i]);
+	compose_inplace(arena, std::span<const mint>(f, nf), c, ng);
 	append_fps_words<true>(out, c.data(), c.size());
 }
 
