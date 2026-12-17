@@ -23,6 +23,14 @@
 
 namespace sequence_compare_detail {
 #if defined(__x86_64__)
+inline bool has_avx2() {
+#if defined(__AVX2__)
+	return true;
+#else
+	return __builtin_cpu_supports("avx2");
+#endif
+}
+
 __attribute__((target("avx2"))) inline std::size_t forward_avx2(const unsigned char *a, const unsigned char *b, std::size_t size) {
 	std::size_t i = 0;
 	for (; size - i >= 32; i += 32) {
@@ -67,7 +75,7 @@ inline int prefix(const T *first, const T *second, int limit) {
 			}
 			offset += 8;
 #if defined(__x86_64__)
-			if constexpr (Vectorize) if (size - offset >= 64 && __builtin_cpu_supports("avx2"))
+			if constexpr (Vectorize) if (size - offset >= 64 && has_avx2())
 				return static_cast<int>((offset + forward_avx2(a + offset, b + offset, size - offset)) / sizeof(T));
 #endif
 		}
@@ -96,7 +104,7 @@ inline int suffix(const T *first_end, const T *second_end, int limit) {
 			}
 			offset += 8;
 #if defined(__x86_64__)
-			if constexpr (Vectorize) if (size - offset >= 64 && __builtin_cpu_supports("avx2"))
+			if constexpr (Vectorize) if (size - offset >= 64 && has_avx2())
 				return static_cast<int>((offset + backward_avx2(a - offset, b - offset, size - offset)) / sizeof(T));
 #endif
 		}
@@ -212,41 +220,233 @@ public:
 }
 
 
-#line 6 "string/z_algorithm.hpp"
+#line 7 "string/z_algorithm.hpp"
 #include <cassert>
+#line 10 "string/z_algorithm.hpp"
 #include <limits>
-#line 9 "string/z_algorithm.hpp"
-#include <string_view>
 #line 12 "string/z_algorithm.hpp"
+#include <string_view>
+#line 16 "string/z_algorithm.hpp"
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
+
+namespace sequence_match_detail {
+#if defined(__AVX2__)
+template <std::size_t... I>
+std::vector<int> z_packed(const void *p, std::index_sequence<I...>) {
+	constexpr int n = 1 + sizeof...(I);
+	std::uint64_t x;
+	if constexpr (n >= 4) {
+		std::uint32_t a, b;
+		std::memcpy(&a, p, 4);
+		std::memcpy(&b, static_cast<const unsigned char *>(p) + n - 4, 4);
+		x = a | (std::uint64_t(b) << (8 * (n - 4)));
+	} else {
+		const auto *q = static_cast<const unsigned char *>(p);
+		x = q[0] | q[1] << 8 | q[2] << 16;
+	}
+	return {n, std::min(n - int(I) - 1, std::countr_zero(x ^ (x >> (8 * (I + 1)))) / 8)...};
+}
+#endif
 
 template <class T>
-std::vector<int> z_algorithm(std::span<const T> sequence) {
-	assert(sequence.size() <= std::size_t(std::numeric_limits<int>::max()));
-	std::vector<int> result(sequence.size());
-	sequence_match_detail::Matcher<T> match(sequence);
+std::vector<int> z_nontrivial(std::span<const T> sequence) {
 	const int n = int(sequence.size());
-	if (!n) return result;
+	std::vector<int> result(sequence.size());
 	result[0] = n;
-	if (n == 1) return result;
-	const int run = match.forward(0, 1, n - 1) + 1;
-	for (int i = 1; i < run; ++i) result[i] = run - i;
-	int i = run, length = 0;
+	sequence_match_detail::Matcher<T> match(sequence);
+#if defined(__AVX2__)
+	const auto lanes = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+#endif
+	auto descending = [&](int pos, int count) {
+#if defined(__AVX2__)
+		for (; count >= 8; count -= 8, pos += 8) {
+			auto values = _mm256_sub_epi32(_mm256_set1_epi32(count), lanes);
+			_mm256_storeu_si256(reinterpret_cast<__m256i *>(result.data() + pos), values);
+		}
+#endif
+		while (count) result[pos++] = count--;
+	};
+	int run = 0, i = 1, length = 0;
+#if defined(__AVX2__)
+	if constexpr (std::is_integral_v<T> && sizeof(T) == 1 && std::has_unique_object_representations_v<T>) {
+		const auto *p = reinterpret_cast<const unsigned char *>(sequence.data());
+		auto word = [](const auto *pos) {
+			std::uint64_t x;
+			std::memcpy(&x, pos, 8);
+			return x;
+		};
+		if (n <= 128) {
+			const auto first = word(p), tail = word(p + n - 8);
+			if (n <= 16) {
+				const auto byte = _mm_set1_epi8(p[0]);
+				auto block = _mm_set_epi64x(tail, first);
+				unsigned bits = _mm_movemask_epi8(_mm_cmpeq_epi8(byte, block));
+				bits = (bits & 254u) | ((bits >> (16 - n)) & 0xff00u);
+				for (; bits; bits &= bits - 1) {
+					int j = std::countr_zero(bits), left = n - j;
+					if (left >= 8) {
+						int h = std::countr_zero(first ^ word(p + j)) / 8;
+						if (h == 8) h = left - 8 + std::countr_zero(tail ^ word(p + left - 8)) / 8;
+						result[j] = h;
+					} else result[j] = std::min(left, std::countr_zero(first ^ (tail >> (8 * (8 - left)))) / 8);
+				}
+				return result;
+			}
+			if (!((first ^ (first >> 16)) & 0xffffffffffffULL) && !std::memcmp(p, p + 2, n - 2)) {
+				if (p[0] == p[1]) descending(1, n - 1);
+				else for (int j = 2; j < n; j += 2) result[j] = n - j;
+				return result;
+			}
+			const auto byte = _mm_set1_epi8(p[0]);
+			while (i < n) {
+				int at = std::min(i, n - 16);
+				auto t = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + at));
+				unsigned bits = unsigned(_mm_movemask_epi8(_mm_cmpeq_epi8(byte, t))) >> (i - at);
+				for (; bits; bits &= bits - 1) {
+					int j = i + std::countr_zero(bits), left = n - j;
+					auto x = left >= 8 ? word(p + j) : tail >> (8 * (8 - left));
+					int h = std::min(left, std::countr_zero(first ^ x) / 8);
+					if (h == 8) {
+						if (i == 1 && j < 16 && !std::memchr(p + 1, p[0], j - 1) && !std::memcmp(p, p + j, n - j)) {
+							for (int k = j; k < n; k += j) result[k] = n - k;
+							return result;
+						}
+						i = j; length = h; break;
+					}
+					result[j] = h;
+				}
+				if (length) break;
+				i = at + 16;
+			}
+			if (!length) return result;
+		}
+	}
+#endif
+	if (i == 1) {
+		run = match.forward(length, 1 + length, n - 1 - length) + length + 1;
+		descending(1, run - 1);
+		i = run;
+		length = 0;
+	}
 	while (i < n) {
+#if defined(__AVX2__)
+		if constexpr (std::is_integral_v<T> && sizeof(T) == 1 && std::has_unique_object_representations_v<T>) {
+			while (!length && n - i >= 39) {
+				auto block = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(sequence.data() + i));
+				auto first = _mm256_set1_epi8(sequence[0]);
+				unsigned mask = _mm256_movemask_epi8(_mm256_cmpeq_epi8(first, block));
+				for (; mask; mask &= mask - 1) {
+					int j = i + std::countr_zero(mask);
+					int h = sequence_compare_detail::prefix<false>(sequence.data(), sequence.data() + j, 8);
+					if (h == 8) { i = j; length = h; break; }
+					result[j] = h;
+				}
+				if (!length) i += 32;
+			}
+			while (!length && n - i >= 8) {
+				int h = sequence_compare_detail::prefix<false>(sequence.data(), sequence.data() + i, 8);
+				if (h == 8) { length = h; break; }
+				result[i++] = h;
+			}
+			if (!length) {
+				for (; i < n; ++i) {
+					int h = 0;
+					while (h < n - i && sequence[h] == sequence[i + h]) ++h;
+					result[i] = h;
+				}
+				break;
+			}
+		}
+#endif
 		if (!length && !(sequence[0] == sequence[i])) {
 			++i;
 			continue;
 		}
 		length += match.forward(length, i + length, n - i - length);
 		result[i] = length;
+		if (length >= 8 && length <= run) {
+			if (length == run && length < n - i && sequence[i + length] == sequence[0]) {
+				int extra = match.forward(i + length - 1, i + length, n - i - length);
+				std::fill_n(result.data() + i, extra, length);
+				i += extra;
+			} else {
+				descending(i + 1, length - 1);
+				i += length;
+				length = 0;
+			}
+			continue;
+		}
 		int k = 1;
-		while (k < length && result[k] < length - k) {
-			result[i + k] = result[k];
+#if defined(__AVX2__)
+		while (i < 32 && length >= 2 * i) {
+			for (int j = 1; j < i; ++j) result[i + j] = std::min(result[j], length - j);
+			length -= i;
+			i *= 2;
+			result[i] = length;
+		}
+		if (i >= 8) while (length - k >= 8) {
+			auto v = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(result.data() + k));
+			auto limit = _mm256_sub_epi32(_mm256_set1_epi32(length - k), lanes);
+			if (_mm256_movemask_epi8(_mm256_cmpeq_epi32(v, limit))) break;
+			_mm256_storeu_si256(reinterpret_cast<__m256i *>(result.data() + i + k), _mm256_min_epi32(v, limit));
+			k += 8;
+		}
+#endif
+		while (k < length && result[k] != length - k) {
+			result[i + k] = std::min(result[k], length - k);
 			++k;
 		}
 		i += k;
 		length = std::max(0, length - k);
 	}
 	return result;
+}
+
+template <class T>
+std::vector<int> z_longer(std::span<const T> sequence) {
+#if defined(__AVX2__)
+	if constexpr (std::is_integral_v<T> && sizeof(T) == 1 && std::has_unique_object_representations_v<T>) {
+		if (sequence.size() <= 16) {
+			if (sequence.size() <= 8) {
+				switch (sequence.size()) {
+				case 3: return z_packed(sequence.data(), std::make_index_sequence<2>{});
+				case 4: return z_packed(sequence.data(), std::make_index_sequence<3>{});
+				case 5: return z_packed(sequence.data(), std::make_index_sequence<4>{});
+				case 6: return z_packed(sequence.data(), std::make_index_sequence<5>{});
+				case 7: return z_packed(sequence.data(), std::make_index_sequence<6>{});
+				case 8: return z_packed(sequence.data(), std::make_index_sequence<7>{});
+				}
+			} else {
+				const auto n = sequence.size();
+				std::uint64_t first, tail;
+				std::memcpy(&first, sequence.data(), 8);
+				std::memcpy(&tail, sequence.data() + n - 8, 8);
+				if (!((first ^ (first >> 16)) & 0xffffffffffffULL) && tail == std::rotr(first, (n & 1) * 8)) {
+					if (sequence[0] == sequence[1]) {
+						static constexpr int descending[] = {16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1};
+						return {descending + 16 - n, descending + 16};
+					}
+					std::vector<int> result(n);
+					for (int j = 0; j < int(n); j += 2) result[j] = int(n) - j;
+					return result;
+				}
+			}
+		}
+	}
+#endif
+	return z_nontrivial(sequence);
+}
+
+}
+template <class T>
+std::vector<int> z_algorithm(std::span<const T> sequence) {
+	assert(sequence.size() <= std::size_t(std::numeric_limits<int>::max()));
+	if (sequence.empty()) return {};
+	if (sequence.size() == 1) return {1};
+	if (sequence.size() == 2) return {2, int(bool(sequence[0] == sequence[1]))};
+	return sequence_match_detail::z_longer(sequence);
 }
 
 template <class T, std::size_t Extent> requires (!std::is_const_v<T> || Extent != std::dynamic_extent)
@@ -294,77 +494,91 @@ std::vector<int> z_algorithm(const std::vector<T, Allocator> &sequence) {
 namespace fast_io_detail { struct BulkInput; struct BulkOutput; }
 
 class FastInput {
+	using byte = unsigned char;
 	friend struct fast_io_detail::BulkInput;
-	static constexpr std::size_t capacity = 1 << 16;
+	static constexpr std::size_t cap = 1 << 16;
 	FILE *file = nullptr;
-	std::unique_ptr<char[]> buffer;
+	std::unique_ptr<char[]> buf;
 	const char *current = "", *end = current;
 	std::string scratch;
-	void *mapping = nullptr;
-	std::size_t mapped_size = 0;
+	char local[64];
+	void *map = nullptr;
+	std::size_t mapped = 0;
 	bool refill() {
 		if (!file) return false;
-		std::size_t n = std::fread(buffer.get(), 1, capacity, file);
-		current = buffer.get();
+		auto n = std::fread(buf.get(), 1, cap, file);
+		current = buf.get();
 		end = current + n;
 		return n;
+	}
+	bool skip() {
+		do {
+			while (current != end && byte(*current) <= ' ') ++current;
+			if (current != end) return true;
+		} while (refill());
+		return false;
 	}
 	static const char *scan(const char *p, const char *end) {
 		while (end - p >= 8) {
 			std::uint64_t x;
 			std::memcpy(&x, p, 8);
-			const auto spaces = (x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL;
-			if (spaces) {
-				if constexpr (std::endian::native == std::endian::little) return p + std::countr_zero(spaces) / 8;
+			const auto mask = (x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL;
+			if (mask) {
+				if constexpr (std::endian::native == std::endian::little) return p + std::countr_zero(mask) / 8;
 				break;
 			}
 			p += 8;
 		}
-		while (p != end && static_cast<unsigned char>(*p) > ' ') ++p;
+		while (p != end && byte(*p) > ' ') ++p;
 		return p;
 	}
-
 public:
 	explicit FastInput(FILE *input = stdin) {
 #if defined(__unix__) || defined(__APPLE__)
-		struct stat status;
+		struct stat st;
 		int fd = fileno(input);
 		auto offset = ftello(input);
-		if (fd >= 0 && offset >= 0 && !fstat(fd, &status) && S_ISREG(status.st_mode) && status.st_size > offset) {
-			mapped_size = status.st_size;
-			mapping = mmap(nullptr, mapped_size, PROT_READ, MAP_PRIVATE, fd, 0);
-			if (mapping != MAP_FAILED) {
-				current = static_cast<const char *>(mapping) + offset;
-				end = static_cast<const char *>(mapping) + mapped_size;
+		if (fd >= 0 && offset >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > offset) {
+			auto n = st.st_size - offset;
+			if (n <= 16384) {
+				if (n > off_t(sizeof local)) buf.reset(new char[n]);
+				char *p = buf ? buf.get() : local;
+				if (pread(fd, p, n, offset) == n) {
+					current = p;
+					end = p + n;
+					return;
+				}
+			}
+			mapped = st.st_size;
+			map = mmap(nullptr, mapped, PROT_READ, MAP_PRIVATE, fd, 0);
+			if (map != MAP_FAILED) {
+				current = static_cast<const char *>(map) + offset;
+				end = current + n;
 				return;
 			}
-			mapping = nullptr;
+			map = nullptr;
 		}
 #endif
 		file = input;
-		buffer = std::make_unique_for_overwrite<char[]>(capacity);
+		buf.reset(new char[cap]);
 	}
 	explicit FastInput(std::string_view input) : current(input.empty() ? "" : input.data()), end(current + input.size()) {}
 	FastInput(const FastInput &) = delete;
 	FastInput &operator=(const FastInput &) = delete;
 	~FastInput() {
 #if defined(__unix__) || defined(__APPLE__)
-		if (mapping) munmap(mapping, mapped_size);
+		if (map) munmap(map, mapped);
 #endif
 	}
 	std::string_view token() {
-		while (true) {
-			while (current != end && static_cast<unsigned char>(*current) <= ' ') ++current;
-			if (current != end) break;
-			if (!refill()) return {};
-		}
+		if (!skip()) return {};
 		const char *begin = current;
 		current = scan(current, end);
 		if (current != end || !file) return {begin, std::size_t(current - begin)};
 		scratch.assign(begin, end);
 		while (refill()) {
 			current = scan(current, end);
-			scratch.append(buffer.get(), std::size_t(current - buffer.get()));
+			scratch.append(buf.get(), current - buf.get());
 			if (current != end) break;
 		}
 		return scratch;
@@ -372,11 +586,7 @@ public:
 	template <class T>
 	bool read(T &value) {
 		if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool>) {
-			while (true) {
-				while (current != end && static_cast<unsigned char>(*current) <= ' ') ++current;
-				if (current != end) break;
-				if (!refill()) return false;
-			}
+			if (!skip()) return false;
 			if constexpr (std::is_unsigned_v<T> && sizeof(T) == 4 && std::endian::native == std::endian::little) {
 				if (end - current >= 11) {
 					std::uint64_t x;
@@ -387,9 +597,9 @@ public:
 						x = (x * 100 + (x >> 16)) & 0x0000ffff0000ffffULL;
 						std::uint64_t v = std::uint32_t(x * 10000 + (x >> 32));
 						int n = 8;
-						for (; n < 10 && static_cast<unsigned char>(current[n]) - unsigned('0') < 10; ++n)
+						for (; n < 10 && byte(current[n]) - unsigned('0') < 10; ++n)
 							v = v * 10 + (current[n] - '0');
-						if (static_cast<unsigned char>(current[n]) <= ' ' && v <= 0xffffffffULL) {
+						if (byte(current[n]) <= ' ' && v <= 0xffffffffULL) {
 							current += n;
 							value = T(v);
 							return true;
@@ -397,11 +607,11 @@ public:
 					}
 				}
 			}
-			T parsed{};
-			auto result = std::from_chars(current, end, parsed);
-			if (result.ec == std::errc{} && (result.ptr != end ? static_cast<unsigned char>(*result.ptr) <= ' ' : !file)) {
+			T v{};
+			auto result = std::from_chars(current, end, v);
+			if (result.ec == std::errc{} && (result.ptr != end ? byte(*result.ptr) <= ' ' : !file)) {
 				current = result.ptr;
-				value = parsed;
+				value = v;
 				return true;
 			}
 		}
@@ -428,18 +638,21 @@ class FastOutput {
 		return table;
 	}();
 	FILE *file;
-	std::unique_ptr<char[]> buffer = std::make_unique_for_overwrite<char[]>(1 << 16);
-	std::size_t capacity = 1 << 16, length = 0;
+	char local[128], *data = local;
+	std::unique_ptr<char[]> heap;
+	std::size_t cap = sizeof local, length = 0;
 	char *reserve(std::size_t n) {
-		if (n > capacity - length) {
-			if (!flush()) throw std::runtime_error("output failed");
-			if (n > capacity) {
-				std::size_t next = std::max(n, 2 * capacity);
-				buffer = std::make_unique_for_overwrite<char[]>(next);
-				capacity = next;
+		if (n > cap - length) [[unlikely]] {
+			if ((heap || n > 65536 - length) && !flush()) throw std::runtime_error("output failed");
+			if (!heap || n > cap) {
+				auto size = std::max(n, heap ? 2 * cap : std::size_t(65536) << (n > 65536));
+				heap.reset(new char[size]);
+				cap = size;
+				if (length) std::memcpy(heap.get(), local, length);
+				data = heap.get();
 			}
 		}
-		return buffer.get() + length;
+		return data + length;
 	}
 
 public:
@@ -450,9 +663,9 @@ public:
 	bool flush() {
 		std::size_t offset = 0;
 		while (offset < length) {
-			auto n = std::fwrite(buffer.get() + offset, 1, length - offset, file);
+			auto n = std::fwrite(data + offset, 1, length - offset, file);
 			if (!n) {
-				std::memmove(buffer.get(), buffer.get() + offset, length - offset);
+				std::memmove(data, data + offset, length - offset);
 				length -= offset;
 				return false;
 			}
@@ -468,9 +681,9 @@ public:
 		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
-		__uint128_t magnitude = __uint128_t(value);
-		if (value < 0) write('-'), magnitude = 0 - magnitude;
-		write(magnitude);
+		__uint128_t mag = __uint128_t(value);
+		if (value < 0) write('-'), mag = 0 - mag;
+		write(mag);
 	}
 	void write(std::string_view s) {
 		char *out = reserve(s.size());

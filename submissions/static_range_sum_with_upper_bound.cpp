@@ -8,13 +8,36 @@
 
 
 
+#line 1 "components/aligned_allocator.hpp"
+
+
+
+#include <cstddef>
+#include <limits>
+#include <new>
+
+template<class T, std::size_t Alignment = 64> struct AlignedAllocator {
+	static_assert(Alignment >= alignof(T) && !(Alignment & (Alignment - 1)));
+	using value_type = T;
+	template<class U> struct rebind { using other = AlignedAllocator<U, Alignment>; };
+	AlignedAllocator() = default;
+	template<class U> AlignedAllocator(const AlignedAllocator<U, Alignment> &) {}
+	T *allocate(std::size_t n) {
+		if (n > std::numeric_limits<std::size_t>::max() / sizeof(T)) throw std::bad_array_new_length();
+		return static_cast<T *>(::operator new(n * sizeof(T), std::align_val_t(Alignment)));
+	}
+	void deallocate(T *p, std::size_t) { ::operator delete(p, std::align_val_t(Alignment)); }
+	template<class U> bool operator==(const AlignedAllocator<U, Alignment> &) const { return true; }
+};
+
+
 #line 1 "components/fenwick_sum.hpp"
 
 
 
 #include <cassert>
 #include <bit>
-#include <limits>
+#line 7 "components/fenwick_sum.hpp"
 #include <type_traits>
 #include <vector>
 
@@ -87,12 +110,12 @@ class FenwickSum {
 };
 
 
-#line 5 "components/insert_only_prefix_count_sum.hpp"
+#line 6 "components/insert_only_prefix_count_sum.hpp"
 #include <algorithm>
 #include <array>
-#line 9 "components/insert_only_prefix_count_sum.hpp"
+#line 10 "components/insert_only_prefix_count_sum.hpp"
 #include <cstdint>
-#line 11 "components/insert_only_prefix_count_sum.hpp"
+#line 12 "components/insert_only_prefix_count_sum.hpp"
 #if defined(__x86_64__) || defined(__i386__)
 #include <immintrin.h>
 #endif
@@ -106,43 +129,70 @@ struct CountSum {
 	CountSum &operator-=(const CountSum &other) { sum -= other.sum; count -= other.count; return *this; }
 };
 class Packed {
-	std::array<std::vector<std::array<std::uint64_t, 16>>, level_count> levels;
+	std::array<std::vector<std::uint64_t, AlignedAllocator<std::uint64_t>>, level_count> levels;
 	FenwickSum<CountSum> coarse;
+	std::vector<CountSum> heads;
 	__int128_t base;
 	std::uint64_t sum_mask;
 	int sum_bits;
 	[[maybe_unused]] bool vectorized = false;
+	void update(unsigned block, std::uint64_t delta) {
+		if (coarse.size()) coarse.add(block, {delta, 1});
+		else for (unsigned i = block + 1; i < heads.size(); ++i) heads[i] += {delta, 1};
+	}
+	std::uint64_t local(unsigned p) const {
+		std::uint64_t encoded = levels[0][p];
+#pragma GCC unroll 3
+		for (int level = 1; level < level_count; ++level) encoded += levels[level][p >> (4 * level)];
+		return encoded;
+	}
 	static void add_scalar(std::uint64_t *values, int first, std::uint64_t delta) {
 		for (int i = first; i < 16; ++i) values[i] += delta;
 	}
 #if defined(__x86_64__) || defined(__i386__)
 	__attribute__((target("avx2"), always_inline)) static void add_avx2(std::uint64_t *values, int first, std::uint64_t delta) {
-		if (first == 16) return;
-		int i = first & ~3;
-		auto change = _mm256_set1_epi64x(static_cast<long long>(delta));
-		auto active = _mm256_cmpgt_epi64(_mm256_setr_epi64x(i, i + 1, i + 2, i + 3), _mm256_set1_epi64x(first - 1));
-		auto p = reinterpret_cast<__m256i *>(values + i);
-		_mm256_storeu_si256(p, _mm256_add_epi64(_mm256_loadu_si256(p), _mm256_and_si256(change, active)));
-		for (i += 4; i < 16; i += 4) {
-			p = reinterpret_cast<__m256i *>(values + i);
-			_mm256_storeu_si256(p, _mm256_add_epi64(_mm256_loadu_si256(p), change));
+#if defined(__AVX512F__)
+		auto change = _mm512_set1_epi64(static_cast<long long>(delta));
+		unsigned mask = 0xffffu << first;
+		for (int i : {0, 8}) {
+			auto p = values + i;
+			auto v = _mm512_load_si512(p);
+			_mm512_store_si512(p, _mm512_mask_add_epi64(v, mask >> i, v, change));
 		}
+#else
+		auto start = _mm256_set1_epi64x(first - 1);
+		auto change = _mm256_set1_epi64x(static_cast<long long>(delta));
+#pragma GCC unroll 4
+		for (int i = 0; i < 16; i += 4) {
+			auto p = reinterpret_cast<__m256i *>(values + i);
+			auto active = _mm256_cmpgt_epi64(_mm256_setr_epi64x(i, i + 1, i + 2, i + 3), start);
+			_mm256_store_si256(p, _mm256_add_epi64(_mm256_load_si256(p), _mm256_and_si256(change, active)));
+		}
+#endif
 	}
 	__attribute__((target("avx2"))) void insert_avx2(unsigned p, std::uint64_t delta) {
 		auto encoded = (std::uint64_t(1) << sum_bits) + delta;
-		add_avx2(levels[0][p >> 4].data(), p & 15, encoded);
+		add_avx2(levels[0].data() + (p & ~15u), p & 15, encoded);
+#pragma GCC unroll 3
 		for (int level = 1; level < level_count; ++level)
-			add_avx2(levels[level][p >> (4 * (level + 1))].data(), ((p >> (4 * level)) & 15) + 1, encoded);
-		coarse.add(p >> block_bits, {base + delta, 1});
+			add_avx2(levels[level].data() + ((p >> (4 * level)) & ~15u), ((p >> (4 * level)) & 15) + 1, encoded);
+		update(p >> block_bits, delta);
 	}
 #endif
 
   public:
-	Packed(int n, __int128_t minimum, int bits) : coarse((std::size_t(n) + block_size - 1) >> block_bits), base(minimum), sum_mask((std::uint64_t(1) << bits) - 1), sum_bits(bits) {
+	Packed(int n, __int128_t minimum, int bits) : base(minimum), sum_mask((std::uint64_t(1) << bits) - 1), sum_bits(bits) {
 		assert(n >= 0 && 0 < bits && bits < 64);
-		for (int level = 0; level < level_count; ++level) levels[level].resize((std::size_t(n) + (std::size_t(1) << (4 * (level + 1))) - 1) >> (4 * (level + 1)));
+		int blocks = (std::size_t(n) + block_size - 1) >> block_bits;
+		if (blocks <= 16) heads.resize(blocks);
+		else coarse = FenwickSum<CountSum>(blocks);
+		for (int level = 0; level < level_count; ++level) levels[level].resize(16 * ((std::size_t(n) + (std::size_t(1) << (4 * (level + 1))) - 1) >> (4 * (level + 1))));
 #if defined(__x86_64__) || defined(__i386__)
+#if defined(__AVX2__)
+		vectorized = true;
+#else
 		vectorized = __builtin_cpu_supports("avx2");
+#endif
 #endif
 	}
 	void insert(int p, std::uint64_t delta) {
@@ -150,25 +200,43 @@ class Packed {
 		if (vectorized) { insert_avx2(unsigned(p), delta); return; }
 #endif
 		auto encoded = (std::uint64_t(1) << sum_bits) + delta;
-		add_scalar(levels[0][unsigned(p) >> 4].data(), p & 15, encoded);
+		add_scalar(levels[0].data() + (p & ~15u), p & 15, encoded);
 		for (int level = 1; level < level_count; ++level)
-			add_scalar(levels[level][unsigned(p) >> (4 * (level + 1))].data(), ((unsigned(p) >> (4 * level)) & 15) + 1, encoded);
-		coarse.add(unsigned(p) >> block_bits, {base + delta, 1});
+			add_scalar(levels[level].data() + ((unsigned(p) >> (4 * level)) & ~15u), ((unsigned(p) >> (4 * level)) & 15) + 1, encoded);
+		update(unsigned(p) >> block_bits, delta);
 	}
+#if defined(__GNUC__) || defined(__clang__)
+	void prefetch(int r) const {
+		if (r) __builtin_prefetch(&levels[0][r - 1]);
+	}
+#endif
 	CountSum prefix(int r) const {
 		if (!r) return {};
 		unsigned p = unsigned(r - 1);
-		std::uint64_t encoded = levels[0][p >> 4][p & 15];
-		for (int level = 1; level < level_count; ++level) encoded += levels[level][p >> (4 * (level + 1))][(p >> (4 * level)) & 15];
-		auto result = coarse.prefix(p >> block_bits);
-		int count = int(encoded >> sum_bits);
-		result.sum += __int128_t(encoded & sum_mask) + base * count;
-		result.count += count;
+		std::uint64_t encoded = local(p);
+		auto result = coarse.size() ? coarse.prefix(p >> block_bits) : heads[p >> block_bits];
+		result.count += int(encoded >> sum_bits);
+		result.sum = __int128_t(result.sum + (encoded & sum_mask) + __uint128_t(base) * result.count);
 		return result;
 	}
-	CountSum fold(int l, int r) const {
-		auto result = prefix(r);
-		return result -= prefix(l);
+	[[gnu::always_inline]] CountSum fold(int l, int r) const {
+		if (!l) return prefix(r);
+		unsigned a = unsigned(l - 1), b = unsigned(r - 1);
+		auto right = local(b), left = local(a);
+		if (heads.size() == 1) {
+			auto encoded = right - left;
+			int count = int(encoded >> sum_bits);
+			return {__int128_t((encoded & sum_mask) + __uint128_t(base) * count), count};
+		}
+		CountSum result;
+		if (coarse.size()) result = coarse.prod(a >> block_bits, b >> block_bits);
+		else {
+			result = heads[b >> block_bits];
+			result -= heads[a >> block_bits];
+		}
+		result.count += int(right >> sum_bits) - int(left >> sum_bits);
+		result.sum = __int128_t(result.sum + (right & sum_mask) - (left & sum_mask) + __uint128_t(base) * result.count);
+		return result;
 	}
 };
 }
@@ -178,8 +246,6 @@ class Packed {
 
 
 
-#line 6 "components/radix_sort.hpp"
-#include <cstddef>
 #line 9 "components/radix_sort.hpp"
 #include <utility>
 #line 11 "components/radix_sort.hpp"
@@ -268,6 +334,7 @@ void sort_by_key(std::vector<T> &values, Key key) {
 
 template <class T, class Sum = std::conditional_t<std::is_integral_v<T>, std::conditional_t<(sizeof(T) < 8), std::int64_t, __int128_t>, T>>
 class OfflineRangeSum {
+	static constexpr bool integer = std::is_integral_v<T> && sizeof(T) <= 8 && (std::is_integral_v<Sum> || std::is_same_v<Sum, __int128_t> || std::is_same_v<Sum, __uint128_t>);
 	struct Query { T upper; int first, last, index; };
 	struct Item { T value; int position; };
 	std::vector<T> values;
@@ -290,13 +357,25 @@ class OfflineRangeSum {
 	std::vector<std::pair<Sum, int>> solve() const {
 		std::vector<std::pair<Sum, int>> result(queries.size());
 		if (queries.empty() || values.empty()) return result;
+		if constexpr (integer) {
+			if (size() <= 32 || queries.size() <= 8) {
+				for (const auto &query : queries) {
+					__int128_t sum = 0;
+					int count = 0;
+					for (int i = query.first; i < query.last; ++i) if (values[i] < query.upper)
+						sum += values[i], ++count;
+					result[query.index] = {Sum(sum), count};
+				}
+				return result;
+			}
+		}
 		std::vector<Item> order;
 		order.reserve(values.size());
 		for (int i = 0; i < size(); ++i) order.push_back({values[i], i});
 		radix_sort_detail::sort_by_key<11>(order, [](const Item &item) { return item.value; });
 		auto sorted = queries;
 		radix_sort_detail::sort_by_key<11>(sorted, [](const Query &query) { return query.upper; });
-		if constexpr (std::is_integral_v<T> && sizeof(T) <= 8 && (std::is_integral_v<Sum> || std::is_same_v<Sum, __int128_t> || std::is_same_v<Sum, __uint128_t>)) {
+		if constexpr (integer) {
 			int block_length = std::min(size(), insert_only_prefix_detail::block_size);
 			__int128_t base = order.front().value;
 			__uint128_t bound = (__int128_t(order.back().value) - base) * __uint128_t(block_length);
@@ -305,7 +384,17 @@ class OfflineRangeSum {
 			if (bits + std::bit_width(unsigned(block_length)) <= 64) {
 				insert_only_prefix_detail::Packed tree(size(), base, bits);
 				std::size_t inserted = 0;
-				for (const auto &query : sorted) {
+				for (std::size_t i = 0; i < sorted.size(); ++i) {
+#if defined(__GNUC__) || defined(__clang__)
+					if (i + 16 < sorted.size()) {
+						const auto &next = sorted[i + 16];
+						__builtin_prefetch(&result[next.index], 1);
+						tree.prefetch(next.first);
+						tree.prefetch(next.last);
+					}
+					if (inserted + 16 < order.size()) tree.prefetch(order[inserted + 16].position + 1);
+#endif
+					const auto &query = sorted[i];
 					while (inserted < order.size() && order[inserted].value < query.upper) {
 						const auto &item = order[inserted++];
 						tree.insert(item.position, std::uint64_t(__int128_t(item.value) - base));
@@ -396,77 +485,91 @@ class OfflineRangeSum {
 namespace fast_io_detail { struct BulkInput; struct BulkOutput; }
 
 class FastInput {
+	using byte = unsigned char;
 	friend struct fast_io_detail::BulkInput;
-	static constexpr std::size_t capacity = 1 << 16;
+	static constexpr std::size_t cap = 1 << 16;
 	FILE *file = nullptr;
-	std::unique_ptr<char[]> buffer;
+	std::unique_ptr<char[]> buf;
 	const char *current = "", *end = current;
 	std::string scratch;
-	void *mapping = nullptr;
-	std::size_t mapped_size = 0;
+	char local[64];
+	void *map = nullptr;
+	std::size_t mapped = 0;
 	bool refill() {
 		if (!file) return false;
-		std::size_t n = std::fread(buffer.get(), 1, capacity, file);
-		current = buffer.get();
+		auto n = std::fread(buf.get(), 1, cap, file);
+		current = buf.get();
 		end = current + n;
 		return n;
+	}
+	bool skip() {
+		do {
+			while (current != end && byte(*current) <= ' ') ++current;
+			if (current != end) return true;
+		} while (refill());
+		return false;
 	}
 	static const char *scan(const char *p, const char *end) {
 		while (end - p >= 8) {
 			std::uint64_t x;
 			std::memcpy(&x, p, 8);
-			const auto spaces = (x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL;
-			if (spaces) {
-				if constexpr (std::endian::native == std::endian::little) return p + std::countr_zero(spaces) / 8;
+			const auto mask = (x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL;
+			if (mask) {
+				if constexpr (std::endian::native == std::endian::little) return p + std::countr_zero(mask) / 8;
 				break;
 			}
 			p += 8;
 		}
-		while (p != end && static_cast<unsigned char>(*p) > ' ') ++p;
+		while (p != end && byte(*p) > ' ') ++p;
 		return p;
 	}
-
 public:
 	explicit FastInput(FILE *input = stdin) {
 #if defined(__unix__) || defined(__APPLE__)
-		struct stat status;
+		struct stat st;
 		int fd = fileno(input);
 		auto offset = ftello(input);
-		if (fd >= 0 && offset >= 0 && !fstat(fd, &status) && S_ISREG(status.st_mode) && status.st_size > offset) {
-			mapped_size = status.st_size;
-			mapping = mmap(nullptr, mapped_size, PROT_READ, MAP_PRIVATE, fd, 0);
-			if (mapping != MAP_FAILED) {
-				current = static_cast<const char *>(mapping) + offset;
-				end = static_cast<const char *>(mapping) + mapped_size;
+		if (fd >= 0 && offset >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > offset) {
+			auto n = st.st_size - offset;
+			if (n <= 16384) {
+				if (n > off_t(sizeof local)) buf.reset(new char[n]);
+				char *p = buf ? buf.get() : local;
+				if (pread(fd, p, n, offset) == n) {
+					current = p;
+					end = p + n;
+					return;
+				}
+			}
+			mapped = st.st_size;
+			map = mmap(nullptr, mapped, PROT_READ, MAP_PRIVATE, fd, 0);
+			if (map != MAP_FAILED) {
+				current = static_cast<const char *>(map) + offset;
+				end = current + n;
 				return;
 			}
-			mapping = nullptr;
+			map = nullptr;
 		}
 #endif
 		file = input;
-		buffer = std::make_unique_for_overwrite<char[]>(capacity);
+		buf.reset(new char[cap]);
 	}
 	explicit FastInput(std::string_view input) : current(input.empty() ? "" : input.data()), end(current + input.size()) {}
 	FastInput(const FastInput &) = delete;
 	FastInput &operator=(const FastInput &) = delete;
 	~FastInput() {
 #if defined(__unix__) || defined(__APPLE__)
-		if (mapping) munmap(mapping, mapped_size);
+		if (map) munmap(map, mapped);
 #endif
 	}
 	std::string_view token() {
-		while (true) {
-			while (current != end && static_cast<unsigned char>(*current) <= ' ') ++current;
-			if (current != end) break;
-			if (!refill()) return {};
-		}
+		if (!skip()) return {};
 		const char *begin = current;
 		current = scan(current, end);
 		if (current != end || !file) return {begin, std::size_t(current - begin)};
 		scratch.assign(begin, end);
 		while (refill()) {
 			current = scan(current, end);
-			scratch.append(buffer.get(), std::size_t(current - buffer.get()));
+			scratch.append(buf.get(), current - buf.get());
 			if (current != end) break;
 		}
 		return scratch;
@@ -474,11 +577,7 @@ public:
 	template <class T>
 	bool read(T &value) {
 		if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool>) {
-			while (true) {
-				while (current != end && static_cast<unsigned char>(*current) <= ' ') ++current;
-				if (current != end) break;
-				if (!refill()) return false;
-			}
+			if (!skip()) return false;
 			if constexpr (std::is_unsigned_v<T> && sizeof(T) == 4 && std::endian::native == std::endian::little) {
 				if (end - current >= 11) {
 					std::uint64_t x;
@@ -489,9 +588,9 @@ public:
 						x = (x * 100 + (x >> 16)) & 0x0000ffff0000ffffULL;
 						std::uint64_t v = std::uint32_t(x * 10000 + (x >> 32));
 						int n = 8;
-						for (; n < 10 && static_cast<unsigned char>(current[n]) - unsigned('0') < 10; ++n)
+						for (; n < 10 && byte(current[n]) - unsigned('0') < 10; ++n)
 							v = v * 10 + (current[n] - '0');
-						if (static_cast<unsigned char>(current[n]) <= ' ' && v <= 0xffffffffULL) {
+						if (byte(current[n]) <= ' ' && v <= 0xffffffffULL) {
 							current += n;
 							value = T(v);
 							return true;
@@ -499,11 +598,11 @@ public:
 					}
 				}
 			}
-			T parsed{};
-			auto result = std::from_chars(current, end, parsed);
-			if (result.ec == std::errc{} && (result.ptr != end ? static_cast<unsigned char>(*result.ptr) <= ' ' : !file)) {
+			T v{};
+			auto result = std::from_chars(current, end, v);
+			if (result.ec == std::errc{} && (result.ptr != end ? byte(*result.ptr) <= ' ' : !file)) {
 				current = result.ptr;
-				value = parsed;
+				value = v;
 				return true;
 			}
 		}
@@ -530,18 +629,21 @@ class FastOutput {
 		return table;
 	}();
 	FILE *file;
-	std::unique_ptr<char[]> buffer = std::make_unique_for_overwrite<char[]>(1 << 16);
-	std::size_t capacity = 1 << 16, length = 0;
+	char local[128], *data = local;
+	std::unique_ptr<char[]> heap;
+	std::size_t cap = sizeof local, length = 0;
 	char *reserve(std::size_t n) {
-		if (n > capacity - length) {
-			if (!flush()) throw std::runtime_error("output failed");
-			if (n > capacity) {
-				std::size_t next = std::max(n, 2 * capacity);
-				buffer = std::make_unique_for_overwrite<char[]>(next);
-				capacity = next;
+		if (n > cap - length) [[unlikely]] {
+			if ((heap || n > 65536 - length) && !flush()) throw std::runtime_error("output failed");
+			if (!heap || n > cap) {
+				auto size = std::max(n, heap ? 2 * cap : std::size_t(65536) << (n > 65536));
+				heap.reset(new char[size]);
+				cap = size;
+				if (length) std::memcpy(heap.get(), local, length);
+				data = heap.get();
 			}
 		}
-		return buffer.get() + length;
+		return data + length;
 	}
 
 public:
@@ -552,9 +654,9 @@ public:
 	bool flush() {
 		std::size_t offset = 0;
 		while (offset < length) {
-			auto n = std::fwrite(buffer.get() + offset, 1, length - offset, file);
+			auto n = std::fwrite(data + offset, 1, length - offset, file);
 			if (!n) {
-				std::memmove(buffer.get(), buffer.get() + offset, length - offset);
+				std::memmove(data, data + offset, length - offset);
 				length -= offset;
 				return false;
 			}
@@ -570,9 +672,9 @@ public:
 		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
-		__uint128_t magnitude = __uint128_t(value);
-		if (value < 0) write('-'), magnitude = 0 - magnitude;
-		write(magnitude);
+		__uint128_t mag = __uint128_t(value);
+		if (value < 0) write('-'), mag = 0 - mag;
+		write(mag);
 	}
 	void write(std::string_view s) {
 		char *out = reserve(s.size());
@@ -851,8 +953,9 @@ struct BulkInput {
 			const char *p = in.current;
 			while (p != in.end && static_cast<unsigned char>(*p) <= ' ') ++p;
 			while (chunks && count - done >= 1024 && in.end - p >= 1088) {
-				if (!scratch) scratch = std::make_unique_for_overwrite<unsigned[]>(4 * kCapacity);
-				unsigned *const out[4] = {scratch.get(), scratch.get() + kCapacity, scratch.get() + 2 * kCapacity, scratch.get() + 3 * kCapacity};
+				const auto stride = std::min(kCapacity, count / 4 * 2 + 66);
+				if (!scratch) scratch = std::make_unique_for_overwrite<unsigned[]>(4 * stride);
+				unsigned *const out[4] = {scratch.get(), scratch.get() + stride, scratch.get() + 2 * stride, scratch.get() + 3 * stride};
 				const auto parsed = chunk_blocks<Signed>(p, in.end, count - done, out, emit);
 				if (!parsed) {
 					chunks = false;
@@ -905,6 +1008,15 @@ struct BulkInput {
 
 
 namespace fast_io_detail {
+#if CP_GCC_LINUX64
+inline bool bulk_available() {
+#if defined(__AVX2__)
+	return true;
+#else
+	return __builtin_cpu_supports("avx2");
+#endif
+}
+#endif
 template <class Emit, class T, std::size_t... I>
 void emit_record(Emit &emit, const T *values, std::index_sequence<I...>) {
 	emit(values[I]...);
@@ -914,7 +1026,7 @@ void emit_record(Emit &emit, const T *values, std::index_sequence<I...>) {
 template <class Emit>
 void read_unsigned_blocks(FastInput &input, std::size_t count, Emit emit) {
 #if CP_GCC_LINUX64
-	if (__builtin_cpu_supports("avx2")) {
+	if (fast_io_detail::bulk_available()) {
 		fast_io_detail::BulkInput::read_blocks(input, count, emit);
 		return;
 	}
@@ -959,7 +1071,7 @@ void read_unsigned_records(FastInput &input, std::size_t count, Emit emit) {
 template <class Emit>
 void read_signed_blocks(FastInput &input, std::size_t count, Emit emit) {
 #if CP_GCC_LINUX64
-	if (__builtin_cpu_supports("avx2")) {
+	if (fast_io_detail::bulk_available()) {
 		fast_io_detail::BulkInput::read_blocks<true>(input, count, [&](const unsigned *values, std::size_t n) {
 			emit(reinterpret_cast<const std::int32_t *>(values), n);
 		});

@@ -106,19 +106,21 @@ inline Rooting root_tree(const std::vector<std::vector<int>> &graph, int root) {
 	return result;
 }
 
-inline Rooting root_parents(const std::vector<int> &parent) {
+template<bool ImplicitOrder>
+inline Rooting root_parent_array(const std::vector<int> &parent) {
 	assert(parent.size() <= std::size_t(std::numeric_limits<int>::max()));
 	const int n = static_cast<int>(parent.size());
 	Rooting result;
 	result.parent = parent;
 	result.height.assign(n, 0);
 	result.size.assign(n, 1);
-	result.order.reserve(n);
 	int first = n && parent[0] == -1 ? 1 : 0;
 	while (first < n && 0 <= parent[first] && parent[first] < first) ++first;
 	if (first == n) {
-		result.order.resize(n);
-		for (int v = 0; v < n; ++v) result.order[v] = v;
+		if constexpr (!ImplicitOrder) {
+			result.order.resize(n);
+			for (int v = 0; v < n; ++v) result.order[v] = v;
+		}
 		for (int v = n - 1; v > 0; --v) {
 			int p = parent[v];
 			result.height[p] = std::max(result.height[p], result.height[v] + 1);
@@ -126,6 +128,7 @@ inline Rooting root_parents(const std::vector<int> &parent) {
 		}
 		return result;
 	}
+	result.order.reserve(n);
 	std::vector<int> degree(n);
 	int root = -1;
 	for (int v = 0; v < n; ++v) {
@@ -148,6 +151,10 @@ inline Rooting root_parents(const std::vector<int> &parent) {
 	return result;
 }
 
+inline Rooting root_parents(const std::vector<int> &parent) {
+	return root_parent_array<false>(parent);
+}
+
 inline TreeHashValue salt_at(int height, std::uint64_t seed) {
 	SplitMix64 random(seed + std::uint64_t(height) * 2 * 0x9e3779b97f4a7c15ULL);
 	return { {random() % (mod - 1) + 1, random() % (mod - 1) + 1} };
@@ -161,16 +168,36 @@ inline void append(TreeHashValue &hash, const TreeHashValue &child, const TreeHa
 	}
 }
 
+inline void accumulate_hashes(const Rooting &tree, std::vector<TreeHashValue> &result, std::uint64_t seed) {
+	const int n = static_cast<int>(result.size());
+	if (n <= 1) return;
+	const int h = tree.height[tree.order.empty() ? 0 : tree.order.front()];
+	if (tree.order.empty() && h > n / 2) {
+		for (int v = n - 1; v > 0; --v) {
+			int p = tree.parent[v];
+			append(result[p], result[v], salt_at(tree.height[p], seed));
+		}
+		return;
+	}
+	std::vector<TreeHashValue> salt;
+	salt.reserve(h + 1);
+	for (int i = 0; i <= h; ++i) salt.push_back(salt_at(i, seed));
+	if (tree.order.empty()) {
+		for (int v = n - 1; v > 0; --v) {
+			int p = tree.parent[v];
+			append(result[p], result[v], salt[tree.height[p]]);
+		}
+	} else {
+		for (int i = n - 1; i > 0; --i) {
+			int v = tree.order[i], p = tree.parent[v];
+			append(result[p], result[v], salt[tree.height[p]]);
+		}
+	}
+}
+
 inline std::vector<TreeHashValue> hashes(const Rooting &tree, std::uint64_t seed) {
 	std::vector<TreeHashValue> result(tree.parent.size(), TreeHashValue{ {1, 1} });
-	if (result.empty()) return result;
-	std::vector<TreeHashValue> salt(tree.height[tree.order[0]] + 1);
-	SplitMix64 random(seed);
-	for (auto &value : salt) value = { {random() % (mod - 1) + 1, random() % (mod - 1) + 1} };
-	for (auto it = tree.order.rbegin(); it + 1 != tree.order.rend(); ++it) {
-		int v = *it, p = tree.parent[v];
-		append(result[p], result[v], salt[tree.height[p]]);
-	}
+	accumulate_hashes(tree, result, seed);
 	return result;
 }
 
@@ -212,14 +239,7 @@ std::vector<TreeHashValue> hashes(const Rooting &tree, const Labels &labels, std
 	std::vector<TreeHashValue> result;
 	result.reserve(labels.size());
 	for (std::size_t v = 0; v < labels.size(); ++v) result.push_back(label_hash<Label<Labels>>(labels[v], seed));
-	if (result.empty()) return result;
-	std::vector<TreeHashValue> salt(tree.height[tree.order[0]] + 1);
-	SplitMix64 random(seed);
-	for (auto &value : salt) value = { {random() % (mod - 1) + 1, random() % (mod - 1) + 1} };
-	for (auto it = tree.order.rbegin(); it + 1 != tree.order.rend(); ++it) {
-		int v = *it, p = tree.parent[v];
-		append(result[p], result[v], salt[tree.height[p]]);
-	}
+	accumulate_hashes(tree, result, seed);
 	return result;
 }
 
@@ -254,9 +274,9 @@ class RootedTreeHash {
 		seed_ = seed;
 	}
 	void build_parents(const std::vector<int> &parents, std::uint64_t seed = default_seed()) {
-		auto tree = tree_hash_detail::root_parents(parents);
+		auto tree = tree_hash_detail::root_parent_array<true>(parents);
 		hash = tree_hash_detail::hashes(tree, seed);
-		root = tree.order.empty() ? -1 : tree.order[0];
+		root = tree.order.empty() ? (parents.empty() ? -1 : 0) : tree.order.front();
 		parent = std::move(tree.parent);
 		height = std::move(tree.height);
 		subtree_size = std::move(tree.size);
@@ -278,9 +298,9 @@ class RootedTreeHash {
 	}
 	template<tree_hash_detail::LabelSequence Labels>
 	void build_parents(const std::vector<int> &parents, const Labels &labels, std::uint64_t seed = default_seed()) {
-		auto tree = tree_hash_detail::root_parents(parents);
+		auto tree = tree_hash_detail::root_parent_array<true>(parents);
 		hash = tree_hash_detail::hashes(tree, labels, seed);
-		root = tree.order.empty() ? -1 : tree.order[0];
+		root = tree.order.empty() ? (parents.empty() ? -1 : 0) : tree.order.front();
 		parent = std::move(tree.parent);
 		height = std::move(tree.height);
 		subtree_size = std::move(tree.size);
@@ -288,17 +308,41 @@ class RootedTreeHash {
 	}
 	std::vector<int> classify() const {
 		std::vector<int> result(size());
-		if (empty()) return result;
+		if (size() <= 1) return result;
 		if (std::size_t(size()) > std::numeric_limits<std::size_t>::max() / 4) throw std::length_error("RootedTreeHash classify");
-		std::size_t capacity = std::bit_ceil(std::size_t(size()) * 2);
-		std::vector<int> table(capacity, -1);
-		TreeHashValue::Hasher hasher;
+		const std::size_t full = std::bit_ceil(std::size_t(size()) * 2);
+		std::size_t capacity = size() >= 1024 && height[root] < size() / 16 ? full / 8 : full;
+		std::array<int, 64> small;
+		std::vector<int> large;
+		int *table;
+		if (capacity <= small.size()) {
+			table = small.data();
+			std::fill_n(table, capacity, 0);
+		} else {
+			large.resize(capacity);
+			table = large.data();
+		}
+		auto slot_of = [&](int v) {
+			const auto &key = hash[v].value;
+			std::size_t slot = (key[0] ^ std::rotl(key[1], 32)) & (capacity - 1);
+			while (table[slot] && hash[table[slot] - 1] != hash[v]) slot = (slot + 1) & (capacity - 1);
+			return slot;
+		};
 		int count = 0;
 		for (int v = 0; v < size(); ++v) {
-			std::size_t slot = hasher(hash[v]) & (capacity - 1);
-			while (table[slot] != -1 && hash[table[slot]] != hash[v]) slot = (slot + 1) & (capacity - 1);
-			if (table[slot] == -1) table[slot] = v, result[v] = count++;
-			else result[v] = result[table[slot]];
+			std::size_t slot = slot_of(v);
+			if (table[slot]) result[v] = result[table[slot] - 1];
+			else {
+				table[slot] = v + 1;
+				result[v] = count++;
+				if (std::size_t(count) * 2 == capacity && capacity < full) {
+					capacity = full;
+					std::vector<int> bigger(capacity);
+					table = bigger.data();
+					for (int u : large) if (u) table[slot_of(u - 1)] = u;
+					large.swap(bigger);
+				}
+			}
 		}
 		return result;
 	}
@@ -373,77 +417,91 @@ class RootedTreeHash {
 namespace fast_io_detail { struct BulkInput; struct BulkOutput; }
 
 class FastInput {
+	using byte = unsigned char;
 	friend struct fast_io_detail::BulkInput;
-	static constexpr std::size_t capacity = 1 << 16;
+	static constexpr std::size_t cap = 1 << 16;
 	FILE *file = nullptr;
-	std::unique_ptr<char[]> buffer;
+	std::unique_ptr<char[]> buf;
 	const char *current = "", *end = current;
 	std::string scratch;
-	void *mapping = nullptr;
-	std::size_t mapped_size = 0;
+	char local[64];
+	void *map = nullptr;
+	std::size_t mapped = 0;
 	bool refill() {
 		if (!file) return false;
-		std::size_t n = std::fread(buffer.get(), 1, capacity, file);
-		current = buffer.get();
+		auto n = std::fread(buf.get(), 1, cap, file);
+		current = buf.get();
 		end = current + n;
 		return n;
+	}
+	bool skip() {
+		do {
+			while (current != end && byte(*current) <= ' ') ++current;
+			if (current != end) return true;
+		} while (refill());
+		return false;
 	}
 	static const char *scan(const char *p, const char *end) {
 		while (end - p >= 8) {
 			std::uint64_t x;
 			std::memcpy(&x, p, 8);
-			const auto spaces = (x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL;
-			if (spaces) {
-				if constexpr (std::endian::native == std::endian::little) return p + std::countr_zero(spaces) / 8;
+			const auto mask = (x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL;
+			if (mask) {
+				if constexpr (std::endian::native == std::endian::little) return p + std::countr_zero(mask) / 8;
 				break;
 			}
 			p += 8;
 		}
-		while (p != end && static_cast<unsigned char>(*p) > ' ') ++p;
+		while (p != end && byte(*p) > ' ') ++p;
 		return p;
 	}
-
 public:
 	explicit FastInput(FILE *input = stdin) {
 #if defined(__unix__) || defined(__APPLE__)
-		struct stat status;
+		struct stat st;
 		int fd = fileno(input);
 		auto offset = ftello(input);
-		if (fd >= 0 && offset >= 0 && !fstat(fd, &status) && S_ISREG(status.st_mode) && status.st_size > offset) {
-			mapped_size = status.st_size;
-			mapping = mmap(nullptr, mapped_size, PROT_READ, MAP_PRIVATE, fd, 0);
-			if (mapping != MAP_FAILED) {
-				current = static_cast<const char *>(mapping) + offset;
-				end = static_cast<const char *>(mapping) + mapped_size;
+		if (fd >= 0 && offset >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > offset) {
+			auto n = st.st_size - offset;
+			if (n <= 16384) {
+				if (n > off_t(sizeof local)) buf.reset(new char[n]);
+				char *p = buf ? buf.get() : local;
+				if (pread(fd, p, n, offset) == n) {
+					current = p;
+					end = p + n;
+					return;
+				}
+			}
+			mapped = st.st_size;
+			map = mmap(nullptr, mapped, PROT_READ, MAP_PRIVATE, fd, 0);
+			if (map != MAP_FAILED) {
+				current = static_cast<const char *>(map) + offset;
+				end = current + n;
 				return;
 			}
-			mapping = nullptr;
+			map = nullptr;
 		}
 #endif
 		file = input;
-		buffer = std::make_unique_for_overwrite<char[]>(capacity);
+		buf.reset(new char[cap]);
 	}
 	explicit FastInput(std::string_view input) : current(input.empty() ? "" : input.data()), end(current + input.size()) {}
 	FastInput(const FastInput &) = delete;
 	FastInput &operator=(const FastInput &) = delete;
 	~FastInput() {
 #if defined(__unix__) || defined(__APPLE__)
-		if (mapping) munmap(mapping, mapped_size);
+		if (map) munmap(map, mapped);
 #endif
 	}
 	std::string_view token() {
-		while (true) {
-			while (current != end && static_cast<unsigned char>(*current) <= ' ') ++current;
-			if (current != end) break;
-			if (!refill()) return {};
-		}
+		if (!skip()) return {};
 		const char *begin = current;
 		current = scan(current, end);
 		if (current != end || !file) return {begin, std::size_t(current - begin)};
 		scratch.assign(begin, end);
 		while (refill()) {
 			current = scan(current, end);
-			scratch.append(buffer.get(), std::size_t(current - buffer.get()));
+			scratch.append(buf.get(), current - buf.get());
 			if (current != end) break;
 		}
 		return scratch;
@@ -451,11 +509,7 @@ public:
 	template <class T>
 	bool read(T &value) {
 		if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool>) {
-			while (true) {
-				while (current != end && static_cast<unsigned char>(*current) <= ' ') ++current;
-				if (current != end) break;
-				if (!refill()) return false;
-			}
+			if (!skip()) return false;
 			if constexpr (std::is_unsigned_v<T> && sizeof(T) == 4 && std::endian::native == std::endian::little) {
 				if (end - current >= 11) {
 					std::uint64_t x;
@@ -466,9 +520,9 @@ public:
 						x = (x * 100 + (x >> 16)) & 0x0000ffff0000ffffULL;
 						std::uint64_t v = std::uint32_t(x * 10000 + (x >> 32));
 						int n = 8;
-						for (; n < 10 && static_cast<unsigned char>(current[n]) - unsigned('0') < 10; ++n)
+						for (; n < 10 && byte(current[n]) - unsigned('0') < 10; ++n)
 							v = v * 10 + (current[n] - '0');
-						if (static_cast<unsigned char>(current[n]) <= ' ' && v <= 0xffffffffULL) {
+						if (byte(current[n]) <= ' ' && v <= 0xffffffffULL) {
 							current += n;
 							value = T(v);
 							return true;
@@ -476,11 +530,11 @@ public:
 					}
 				}
 			}
-			T parsed{};
-			auto result = std::from_chars(current, end, parsed);
-			if (result.ec == std::errc{} && (result.ptr != end ? static_cast<unsigned char>(*result.ptr) <= ' ' : !file)) {
+			T v{};
+			auto result = std::from_chars(current, end, v);
+			if (result.ec == std::errc{} && (result.ptr != end ? byte(*result.ptr) <= ' ' : !file)) {
 				current = result.ptr;
-				value = parsed;
+				value = v;
 				return true;
 			}
 		}
@@ -507,18 +561,21 @@ class FastOutput {
 		return table;
 	}();
 	FILE *file;
-	std::unique_ptr<char[]> buffer = std::make_unique_for_overwrite<char[]>(1 << 16);
-	std::size_t capacity = 1 << 16, length = 0;
+	char local[128], *data = local;
+	std::unique_ptr<char[]> heap;
+	std::size_t cap = sizeof local, length = 0;
 	char *reserve(std::size_t n) {
-		if (n > capacity - length) {
-			if (!flush()) throw std::runtime_error("output failed");
-			if (n > capacity) {
-				std::size_t next = std::max(n, 2 * capacity);
-				buffer = std::make_unique_for_overwrite<char[]>(next);
-				capacity = next;
+		if (n > cap - length) [[unlikely]] {
+			if ((heap || n > 65536 - length) && !flush()) throw std::runtime_error("output failed");
+			if (!heap || n > cap) {
+				auto size = std::max(n, heap ? 2 * cap : std::size_t(65536) << (n > 65536));
+				heap.reset(new char[size]);
+				cap = size;
+				if (length) std::memcpy(heap.get(), local, length);
+				data = heap.get();
 			}
 		}
-		return buffer.get() + length;
+		return data + length;
 	}
 
 public:
@@ -529,9 +586,9 @@ public:
 	bool flush() {
 		std::size_t offset = 0;
 		while (offset < length) {
-			auto n = std::fwrite(buffer.get() + offset, 1, length - offset, file);
+			auto n = std::fwrite(data + offset, 1, length - offset, file);
 			if (!n) {
-				std::memmove(buffer.get(), buffer.get() + offset, length - offset);
+				std::memmove(data, data + offset, length - offset);
 				length -= offset;
 				return false;
 			}
@@ -547,9 +604,9 @@ public:
 		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
-		__uint128_t magnitude = __uint128_t(value);
-		if (value < 0) write('-'), magnitude = 0 - magnitude;
-		write(magnitude);
+		__uint128_t mag = __uint128_t(value);
+		if (value < 0) write('-'), mag = 0 - mag;
+		write(mag);
 	}
 	void write(std::string_view s) {
 		char *out = reserve(s.size());
@@ -828,8 +885,9 @@ struct BulkInput {
 			const char *p = in.current;
 			while (p != in.end && static_cast<unsigned char>(*p) <= ' ') ++p;
 			while (chunks && count - done >= 1024 && in.end - p >= 1088) {
-				if (!scratch) scratch = std::make_unique_for_overwrite<unsigned[]>(4 * kCapacity);
-				unsigned *const out[4] = {scratch.get(), scratch.get() + kCapacity, scratch.get() + 2 * kCapacity, scratch.get() + 3 * kCapacity};
+				const auto stride = std::min(kCapacity, count / 4 * 2 + 66);
+				if (!scratch) scratch = std::make_unique_for_overwrite<unsigned[]>(4 * stride);
+				unsigned *const out[4] = {scratch.get(), scratch.get() + stride, scratch.get() + 2 * stride, scratch.get() + 3 * stride};
 				const auto parsed = chunk_blocks<Signed>(p, in.end, count - done, out, emit);
 				if (!parsed) {
 					chunks = false;
@@ -882,6 +940,15 @@ struct BulkInput {
 
 
 namespace fast_io_detail {
+#if CP_GCC_LINUX64
+inline bool bulk_available() {
+#if defined(__AVX2__)
+	return true;
+#else
+	return __builtin_cpu_supports("avx2");
+#endif
+}
+#endif
 template <class Emit, class T, std::size_t... I>
 void emit_record(Emit &emit, const T *values, std::index_sequence<I...>) {
 	emit(values[I]...);
@@ -891,7 +958,7 @@ void emit_record(Emit &emit, const T *values, std::index_sequence<I...>) {
 template <class Emit>
 void read_unsigned_blocks(FastInput &input, std::size_t count, Emit emit) {
 #if CP_GCC_LINUX64
-	if (__builtin_cpu_supports("avx2")) {
+	if (fast_io_detail::bulk_available()) {
 		fast_io_detail::BulkInput::read_blocks(input, count, emit);
 		return;
 	}
@@ -936,7 +1003,7 @@ void read_unsigned_records(FastInput &input, std::size_t count, Emit emit) {
 template <class Emit>
 void read_signed_blocks(FastInput &input, std::size_t count, Emit emit) {
 #if CP_GCC_LINUX64
-	if (__builtin_cpu_supports("avx2")) {
+	if (fast_io_detail::bulk_available()) {
 		fast_io_detail::BulkInput::read_blocks<true>(input, count, [&](const unsigned *values, std::size_t n) {
 			emit(reinterpret_cast<const std::int32_t *>(values), n);
 		});
@@ -975,11 +1042,10 @@ void read_signed_records(FastInput &input, std::size_t count, Emit emit) {
 
 
 #line 4 "test/rooted_tree_hash.test.cpp"
+#include <cerrno>
+#line 7 "test/rooted_tree_hash.test.cpp"
 
-
-int main() {
-	FastInput input;
-	FastOutput output;
+int solve(FastInput &input, char (&buffer)[8192]) {
 	int n = 0;
 	input.read(n);
 	std::vector<int> parents(n, -1);
@@ -989,7 +1055,43 @@ int main() {
 	tree.build_parents(parents);
 	auto answer = tree.classify();
 	int count = *std::max_element(answer.begin(), answer.end()) + 1;
-	output.write(count);
-	output.write('\n');
-	write_unsigned_records<1>(output, n, [&](std::size_t v) { return std::array{unsigned(answer[v])}; });
+	char *end = buffer;
+	auto flush = [&] {
+		for (char *p = buffer; p != end;) {
+#if defined(__linux__)
+			const auto written = write(STDOUT_FILENO, p, end - p);
+			if (written < 0 && errno == EINTR) continue;
+#else
+			const auto written = std::fwrite(p, 1, end - p, stdout);
+#endif
+			if (written <= 0) return false;
+			p += written;
+		}
+		end = buffer;
+		return true;
+	};
+	end = std::to_chars(end, end + 10, count).ptr;
+	*end++ = '\n';
+	for (unsigned id : answer) {
+		if (end > buffer + sizeof(buffer) - 11 && !flush()) return 1;
+		end = std::to_chars(end, end + 10, id).ptr;
+		*end++ = '\n';
+	}
+	return !flush();
+}
+
+int main() {
+	char data[8192];
+#if defined(__linux__)
+	struct stat st;
+	if (!fstat(STDIN_FILENO, &st) && S_ISREG(st.st_mode) && st.st_size <= off_t(sizeof(data))) {
+		const auto offset = ftello(stdin);
+		if (offset >= 0 && offset < st.st_size && pread(STDIN_FILENO, data, st.st_size - offset, offset) == st.st_size - offset) {
+			FastInput input(std::string_view(data, st.st_size - offset));
+			return solve(input, data);
+		}
+	}
+#endif
+	FastInput input;
+	return solve(input, data);
 }
