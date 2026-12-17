@@ -1700,13 +1700,14 @@ template <class T> using DefaultMatrixArithmetic = FastMatrixArithmetic<T>;
 template <class T, class Arithmetic = matrix_detail::DefaultMatrixArithmetic<T>>
 class [[nodiscard, gnu::warn_unused]] Matrix {
 	static_assert(!std::is_same_v<T, bool>);
+	using Eps = long double;
 	using Vec = std::vector<T>;
 	using Echelon = std::pair<Matrix, std::vector<int>>;
 	friend std::optional<std::pair<T, Vec>> matrix_detail::block_inverse<T>(const Vec &, int, bool);
 	int h = 0, w = 0;
 	Vec a;
 	Matrix(Vec &&values, int rows, int cols) : h(rows), w(cols), a(std::move(values)) {}
-	std::pair<T, std::vector<int>> reduce(int columns, bool reduced, long double eps) {
+	std::pair<T, std::vector<int>> reduce(int columns, bool reduced, Eps eps) {
 		assert(eps >= 0);
 		return Arithmetic::field(a, [&]<class Ops>(auto &work) {
 			auto res = [&] {
@@ -1742,7 +1743,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 	}
 
 	template <bool det_only = false>
-	std::pair<T, int> summary(long double eps) const {
+	std::pair<T, int> summary(Eps eps) const {
 		assert(eps >= 0);
 		if constexpr (requires { Arithmetic::template summary<det_only>(a, h, w); })
 			return Arithmetic::template summary<det_only>(a, h, w);
@@ -1752,7 +1753,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 			return {d, int(piv.size())};
 		}
 	}
-	Echelon echelon(bool reduced, long double eps) const {
+	Echelon echelon(bool reduced, Eps eps) const {
 		Matrix work = *this;
 		auto piv = work.reduce(w, reduced, eps).second;
 		return {std::move(work), std::move(piv)};
@@ -1761,7 +1762,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
   public:
 	using value_type = T;
 	using Solution = LinearSolution<T>;
-	static constexpr long double default_epsilon = std::is_floating_point_v<T> ? 1e-12L : 0;
+	static constexpr Eps default_epsilon = std::is_floating_point_v<T> ? 1e-12L : 0;
 	Matrix() = default;
 	explicit Matrix(int n) : Matrix(n, n) {}
 	Matrix(int rows, int columns, T value = T(0)) : h(rows), w(columns) {
@@ -1772,13 +1773,13 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		int i = 0;
 		for (const auto &row : values) {
 			assert(int(row.size()) == w);
-			std::copy(row.begin(), row.end(), (*this)[i++].begin());
+			std::ranges::copy(row, (*this)[i++].begin());
 		}
 	}
 	[[nodiscard]] explicit Matrix(const std::vector<Vec> &values) : Matrix(int(values.size()), values.empty() ? 0 : int(values[0].size())) {
 		for (int i = 0; i < h; ++i) {
 			assert(int(values[i].size()) == w);
-			std::copy(values[i].begin(), values[i].end(), (*this)[i].begin());
+			std::ranges::copy(values[i], (*this)[i].begin());
 		}
 	}
 	Matrix(const Matrix &) = default;
@@ -1796,8 +1797,8 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 	[[nodiscard]] const T *data() const { return a.data(); }
 	[[nodiscard]] std::span<T> operator[](int i) { assert(0 <= i && i < h); return std::span(a).subspan(std::size_t(i) * w, w); }
 	[[nodiscard]] std::span<const T> operator[](int i) const { assert(0 <= i && i < h); return std::span(a).subspan(std::size_t(i) * w, w); }
-	[[nodiscard]] T &operator()(int i, int j) { assert(0 <= i && i < h && 0 <= j && j < w); return a[std::size_t(i) * w + j]; }
-	[[nodiscard]] const T &operator()(int i, int j) const { assert(0 <= i && i < h && 0 <= j && j < w); return a[std::size_t(i) * w + j]; }
+	[[nodiscard]] T &operator()(int i, int j) { assert(0 <= j && j < w); return (*this)[i][j]; }
+	[[nodiscard]] const T &operator()(int i, int j) const { assert(0 <= j && j < w); return (*this)[i][j]; }
 	[[nodiscard]] bool operator==(const Matrix &) const = default;
 	static Matrix identity(int n) {
 		Matrix res(n);
@@ -1876,7 +1877,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		return res;
 	}
 	[[nodiscard]] T trace() const { assert(h == w); T res = T(0); for (int i = 0; i < h; ++i) res += (*this)(i, i); return res; }
-	[[nodiscard]] T det(long double eps = default_epsilon) const {
+	[[nodiscard]] T det(Eps eps = default_epsilon) const {
 		assert(h == w);
 		if constexpr (matrix_detail::integer<T>) {
 			return matrix_detail::integer_determinant(a, h);
@@ -1885,11 +1886,11 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 			return r == h ? value : T(0);
 		}
 	}
-	[[nodiscard]] int rank(long double eps = default_epsilon) const { return summary(eps).second; }
-	[[nodiscard]] Echelon row_echelon(long double eps = default_epsilon) const { return echelon(false, eps); }
-	[[nodiscard]] Echelon rref(long double eps = default_epsilon) const { return echelon(true, eps); }
+	[[nodiscard]] int rank(Eps eps = default_epsilon) const { return summary(eps).second; }
+	[[nodiscard]] Echelon row_echelon(Eps eps = default_epsilon) const { return echelon(false, eps); }
+	[[nodiscard]] Echelon rref(Eps eps = default_epsilon) const { return echelon(true, eps); }
 
-	[[nodiscard]] std::optional<Matrix> inverse(long double eps = default_epsilon) const {
+	[[nodiscard]] std::optional<Matrix> inverse(Eps eps = default_epsilon) const {
 		assert(h == w && eps >= 0);
 		if constexpr (requires { Arithmetic::inverse(a, h, false); }) if (auto fast = Arithmetic::inverse(a, h, false)) {
 			if (fast->second.empty()) return std::nullopt;
@@ -1899,11 +1900,11 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		if (res.h != h) return std::nullopt;
 		return res;
 	}
-	[[nodiscard]] std::vector<Vec> kernel(long double eps = default_epsilon) const {
+	[[nodiscard]] std::vector<Vec> kernel(Eps eps = default_epsilon) const {
 		auto [work, piv] = rref(eps);
 		return nullspace(work, piv, w);
 	}
-	[[nodiscard]] std::optional<Solution> solve(const Vec &b, long double eps = default_epsilon) const {
+	[[nodiscard]] std::optional<Solution> solve(const Vec &b, Eps eps = default_epsilon) const {
 		assert(int(b.size()) == h && w < std::numeric_limits<int>::max());
 		Matrix work(h, w + 1);
 		for (int i = 0; i < h; ++i) {
@@ -1916,7 +1917,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		for (int i = 0; i < int(piv.size()); ++i) res.particular[piv[i]] = work(i, w);
 		return res;
 	}
-	[[nodiscard]] Vec characteristic_polynomial(long double eps = default_epsilon) const {
+	[[nodiscard]] Vec characteristic_polynomial(Eps eps = default_epsilon) const {
 		assert(h == w && eps >= 0);
 		if constexpr (requires { Arithmetic::characteristic(a, h); })
 			if (auto res = Arithmetic::characteristic(a, h)) return std::move(*res);
@@ -1954,7 +1955,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 			p[0] = {V(1)};
 			for (int n = 1; n <= h; ++n) {
 				p[n].assign(n + 1, V(0));
-				std::copy(p[n - 1].begin(), p[n - 1].end(), p[n].begin() + 1);
+				std::ranges::copy(p[n - 1], p[n].begin() + 1);
 				Ops::axpy(p[n].data(), p[n - 1].data(), n, Ops::neg(at(n - 1, n - 1)));
 				V product = 1;
 				for (int i = n - 2; i >= 0; --i) {
@@ -1968,7 +1969,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 			return res;
 		});
 	}
-	Matrix adjugate(long double eps = default_epsilon) const {
+	Matrix adjugate(Eps eps = default_epsilon) const {
 		assert(h == w && eps >= 0);
 		if constexpr (requires { Arithmetic::inverse(a, h, true); }) if (auto fast = Arithmetic::inverse(a, h, true)) {
 			return Matrix(std::move(fast->second), h, h);
@@ -1977,7 +1978,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 	}
   private:
 	template <bool Adj>
-	std::pair<T, Matrix> gaussian(long double eps) const {
+	std::pair<T, Matrix> gaussian(Eps eps) const {
 		auto work = augment();
 		auto [det, piv] = work.reduce(w, true, eps);
 		if (int(piv.size()) == h) {

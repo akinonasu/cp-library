@@ -102,12 +102,12 @@ void modular() {
 }
 
 template <class T>
-void irregular_pivots() {
+void irregular_pivots(int first = 3) {
 	using Power = matrix_detail::FrobeniusPower<T>;
 	const int n = 3 * Power::count + 3;
 	std::vector<int> order(n);
 	for (int i = 0; i < n; ++i) order[i] = i;
-	for (int i = 3; i + 2 < n; i += 4) std::swap(order[i], order[i + 2]);
+	for (int i = first; i + 2 < n; i += 4) std::swap(order[i], order[i + 2]);
 	Matrix<T> basis(n), a(n);
 	for (int i = 0; i < n; ++i) {
 		basis(i, order[i]) = 1;
@@ -228,6 +228,8 @@ int main() {
 	check_functional<RecurrenceModint<2>>();
 	check_functional<RecurrenceModint<15>>();
 	irregular_pivots<mint>();
+	for (int i : {15, 16, 17, 31, 35}) irregular_pivots<mint>(i);
+	irregular_pivots<RecurrenceModint<2147483647>>(9);
 	irregular_pivots<RecurrenceModint<2>>();
 	irregular_pivots<RecurrenceModint<2147483647>>();
 	modular<mint>();

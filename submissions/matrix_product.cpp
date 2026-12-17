@@ -2300,13 +2300,14 @@ template <class T> using DefaultMatrixArithmetic = FastMatrixArithmetic<T>;
 template <class T, class Arithmetic = matrix_detail::DefaultMatrixArithmetic<T>>
 class [[nodiscard, gnu::warn_unused]] Matrix {
 	static_assert(!std::is_same_v<T, bool>);
+	using Eps = long double;
 	using Vec = std::vector<T>;
 	using Echelon = std::pair<Matrix, std::vector<int>>;
 	friend std::optional<std::pair<T, Vec>> matrix_detail::block_inverse<T>(const Vec &, int, bool);
 	int h = 0, w = 0;
 	Vec a;
 	Matrix(Vec &&values, int rows, int cols) : h(rows), w(cols), a(std::move(values)) {}
-	std::pair<T, std::vector<int>> reduce(int columns, bool reduced, long double eps) {
+	std::pair<T, std::vector<int>> reduce(int columns, bool reduced, Eps eps) {
 		assert(eps >= 0);
 		return Arithmetic::field(a, [&]<class Ops>(auto &work) {
 			auto res = [&] {
@@ -2342,7 +2343,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 	}
 
 	template <bool det_only = false>
-	std::pair<T, int> summary(long double eps) const {
+	std::pair<T, int> summary(Eps eps) const {
 		assert(eps >= 0);
 		if constexpr (requires { Arithmetic::template summary<det_only>(a, h, w); })
 			return Arithmetic::template summary<det_only>(a, h, w);
@@ -2352,7 +2353,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 			return {d, int(piv.size())};
 		}
 	}
-	Echelon echelon(bool reduced, long double eps) const {
+	Echelon echelon(bool reduced, Eps eps) const {
 		Matrix work = *this;
 		auto piv = work.reduce(w, reduced, eps).second;
 		return {std::move(work), std::move(piv)};
@@ -2361,7 +2362,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
   public:
 	using value_type = T;
 	using Solution = LinearSolution<T>;
-	static constexpr long double default_epsilon = std::is_floating_point_v<T> ? 1e-12L : 0;
+	static constexpr Eps default_epsilon = std::is_floating_point_v<T> ? 1e-12L : 0;
 	Matrix() = default;
 	explicit Matrix(int n) : Matrix(n, n) {}
 	Matrix(int rows, int columns, T value = T(0)) : h(rows), w(columns) {
@@ -2372,13 +2373,13 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		int i = 0;
 		for (const auto &row : values) {
 			assert(int(row.size()) == w);
-			std::copy(row.begin(), row.end(), (*this)[i++].begin());
+			std::ranges::copy(row, (*this)[i++].begin());
 		}
 	}
 	[[nodiscard]] explicit Matrix(const std::vector<Vec> &values) : Matrix(int(values.size()), values.empty() ? 0 : int(values[0].size())) {
 		for (int i = 0; i < h; ++i) {
 			assert(int(values[i].size()) == w);
-			std::copy(values[i].begin(), values[i].end(), (*this)[i].begin());
+			std::ranges::copy(values[i], (*this)[i].begin());
 		}
 	}
 	Matrix(const Matrix &) = default;
@@ -2396,8 +2397,8 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 	[[nodiscard]] const T *data() const { return a.data(); }
 	[[nodiscard]] std::span<T> operator[](int i) { assert(0 <= i && i < h); return std::span(a).subspan(std::size_t(i) * w, w); }
 	[[nodiscard]] std::span<const T> operator[](int i) const { assert(0 <= i && i < h); return std::span(a).subspan(std::size_t(i) * w, w); }
-	[[nodiscard]] T &operator()(int i, int j) { assert(0 <= i && i < h && 0 <= j && j < w); return a[std::size_t(i) * w + j]; }
-	[[nodiscard]] const T &operator()(int i, int j) const { assert(0 <= i && i < h && 0 <= j && j < w); return a[std::size_t(i) * w + j]; }
+	[[nodiscard]] T &operator()(int i, int j) { assert(0 <= j && j < w); return (*this)[i][j]; }
+	[[nodiscard]] const T &operator()(int i, int j) const { assert(0 <= j && j < w); return (*this)[i][j]; }
 	[[nodiscard]] bool operator==(const Matrix &) const = default;
 	static Matrix identity(int n) {
 		Matrix res(n);
@@ -2476,7 +2477,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		return res;
 	}
 	[[nodiscard]] T trace() const { assert(h == w); T res = T(0); for (int i = 0; i < h; ++i) res += (*this)(i, i); return res; }
-	[[nodiscard]] T det(long double eps = default_epsilon) const {
+	[[nodiscard]] T det(Eps eps = default_epsilon) const {
 		assert(h == w);
 		if constexpr (matrix_detail::integer<T>) {
 			return matrix_detail::integer_determinant(a, h);
@@ -2485,11 +2486,11 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 			return r == h ? value : T(0);
 		}
 	}
-	[[nodiscard]] int rank(long double eps = default_epsilon) const { return summary(eps).second; }
-	[[nodiscard]] Echelon row_echelon(long double eps = default_epsilon) const { return echelon(false, eps); }
-	[[nodiscard]] Echelon rref(long double eps = default_epsilon) const { return echelon(true, eps); }
+	[[nodiscard]] int rank(Eps eps = default_epsilon) const { return summary(eps).second; }
+	[[nodiscard]] Echelon row_echelon(Eps eps = default_epsilon) const { return echelon(false, eps); }
+	[[nodiscard]] Echelon rref(Eps eps = default_epsilon) const { return echelon(true, eps); }
 
-	[[nodiscard]] std::optional<Matrix> inverse(long double eps = default_epsilon) const {
+	[[nodiscard]] std::optional<Matrix> inverse(Eps eps = default_epsilon) const {
 		assert(h == w && eps >= 0);
 		if constexpr (requires { Arithmetic::inverse(a, h, false); }) if (auto fast = Arithmetic::inverse(a, h, false)) {
 			if (fast->second.empty()) return std::nullopt;
@@ -2499,11 +2500,11 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		if (res.h != h) return std::nullopt;
 		return res;
 	}
-	[[nodiscard]] std::vector<Vec> kernel(long double eps = default_epsilon) const {
+	[[nodiscard]] std::vector<Vec> kernel(Eps eps = default_epsilon) const {
 		auto [work, piv] = rref(eps);
 		return nullspace(work, piv, w);
 	}
-	[[nodiscard]] std::optional<Solution> solve(const Vec &b, long double eps = default_epsilon) const {
+	[[nodiscard]] std::optional<Solution> solve(const Vec &b, Eps eps = default_epsilon) const {
 		assert(int(b.size()) == h && w < std::numeric_limits<int>::max());
 		Matrix work(h, w + 1);
 		for (int i = 0; i < h; ++i) {
@@ -2516,7 +2517,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		for (int i = 0; i < int(piv.size()); ++i) res.particular[piv[i]] = work(i, w);
 		return res;
 	}
-	[[nodiscard]] Vec characteristic_polynomial(long double eps = default_epsilon) const {
+	[[nodiscard]] Vec characteristic_polynomial(Eps eps = default_epsilon) const {
 		assert(h == w && eps >= 0);
 		if constexpr (requires { Arithmetic::characteristic(a, h); })
 			if (auto res = Arithmetic::characteristic(a, h)) return std::move(*res);
@@ -2554,7 +2555,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 			p[0] = {V(1)};
 			for (int n = 1; n <= h; ++n) {
 				p[n].assign(n + 1, V(0));
-				std::copy(p[n - 1].begin(), p[n - 1].end(), p[n].begin() + 1);
+				std::ranges::copy(p[n - 1], p[n].begin() + 1);
 				Ops::axpy(p[n].data(), p[n - 1].data(), n, Ops::neg(at(n - 1, n - 1)));
 				V product = 1;
 				for (int i = n - 2; i >= 0; --i) {
@@ -2568,7 +2569,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 			return res;
 		});
 	}
-	Matrix adjugate(long double eps = default_epsilon) const {
+	Matrix adjugate(Eps eps = default_epsilon) const {
 		assert(h == w && eps >= 0);
 		if constexpr (requires { Arithmetic::inverse(a, h, true); }) if (auto fast = Arithmetic::inverse(a, h, true)) {
 			return Matrix(std::move(fast->second), h, h);
@@ -2577,7 +2578,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 	}
   private:
 	template <bool Adj>
-	std::pair<T, Matrix> gaussian(long double eps) const {
+	std::pair<T, Matrix> gaussian(Eps eps) const {
 		auto work = augment();
 		auto [det, piv] = work.reduce(w, true, eps);
 		if (int(piv.size()) == h) {
@@ -2700,12 +2701,13 @@ struct FrobeniusPower {
 	using Coeff = V[count];
 	static int padded(int n) { return (n + 15) & ~15; }
 	int n, stride = padded(n);
-	Rows basis, reduced;
+	Rows basis;
 	vector<int> pivots;
 	Row matrix, inverses;
 	uint64_t random = 0x243f6a8885a308d3ULL;
 	explicit FrobeniusPower(std::span<const T> a, int size)
 		: n(size), matrix(residues(a, size_t(n) * (stride - n))), inverses(size) {}
+	V *tail(Row &x) { return x.data() + x.size() - stride; }
 	V *upper_row(size_t i) { return basis[i].data() + stride; }
 	static optional<vector<T>> functional(std::span<const T> a, int n, uint64_t k) {
 		using Edge = std::pair<int, V>;
@@ -2732,15 +2734,11 @@ struct FrobeniusPower {
 		for (int i = 0; i < n; ++i) result[size_t(i) * n + p[i].first] = T::raw(p[i].second);
 		return result;
 	}
-	void fold(int m, bool undo) {
-		int p = pivots[m];
-		for (int i = m - m % count; i < m; ++i)
-			if (V x = reduced[i][p]) Ops::axpy(reduced[i].data() + p, reduced[m].data() + p, n - p, undo ? Ops::neg(x) : x);
-	}
 	Row chain(int skip, int first, bool unit) {
 		int prefix = 0;
 		while (prefix < skip && pivots[prefix] == prefix) ++prefix;
-		Row x(stride + skip + 1);
+		auto space = [&](int m) { return 2 * size_t(stride) + count + m - prefix; };
+		Row x(space(skip));
 		for (int p : pivots) x[p] = 1;
 		V any = 0;
 		int pos = 0;
@@ -2758,7 +2756,8 @@ struct FrobeniusPower {
 		if (!any) x[pos] = 1;
 		for (;;) {
 			const int m = int(basis.size());
-			Row y(x.begin(), x.begin() + stride);
+			V *y = tail(x);
+			std::copy_n(x.data(), stride, y);
 			V *factors = x.data() + stride;
 			Sources source;
 			Coeff coeff;
@@ -2766,11 +2765,11 @@ struct FrobeniusPower {
 				int used = min(count, m - j), begin = min(prefix, j);
 				for (int u = 0; u < used; ++u) {
 					coeff[u] = y[pivots[j + u]];
-					source[u] = reduced[j + u].data();
+					source[u] = tail(basis[j + u]);
 				}
-				Engine::update(y.data() + begin, source, coeff, used, begin, stride - begin);
+				Engine::update(y + begin, source, coeff, used, begin, stride - begin);
 			}
-			std::copy_n(y.data(), prefix, factors);
+			std::copy(y, y + prefix, factors);
 			for (int i = prefix; i < m; ++i) factors[i] = std::exchange(y[pivots[i]], V{});
 			int p = prefix;
 			while (p < n && !y[p]) ++p;
@@ -2781,17 +2780,17 @@ struct FrobeniusPower {
 				}
 				return Row(factors, factors + m);
 			}
-			std::fill_n(y.data(), prefix, 0);
+			std::fill(factors + m + 1, y + prefix, 0);
 			factors[m] = y[p];
 			inverses[m] = Ops::inv(y[p]);
 			y[p] = 0;
-			Ops::scale(y.data() + p, n - p, Ops::neg(inverses[m]));
+			Ops::scale(y + p, n - p, Ops::neg(inverses[m]));
 			if (prefix == m && p == m) ++prefix;
 			pivots.push_back(p);
-			reduced.push_back(std::move(y));
-			fold(m, false);
+			for (int i = m - m % count; i < m; ++i)
+				if (V v = tail(basis[i])[p]) Ops::axpy(tail(basis[i]) + p, y + p, n - p, v);
 			basis.push_back(std::move(x));
-			x.assign(stride + m + 2, 0);
+			x.assign(space(m + 1), 0);
 			if (std::exchange(unit, false)) std::copy_n(matrix.data() + size_t(pos) * n, n, x.data());
 #if CP_LIBRARY_AVX512
 			else if (n >= 96 && avx512_product())
@@ -2859,8 +2858,9 @@ struct FrobeniusPower {
 		return p;
 	}
 	optional<Rows> decompose(bool diagonal = true) {
+		basis.reserve(n), pivots.reserve(n);
 		for (int attempt = 0; attempt < 3; ++attempt) {
-			basis.clear(), reduced.clear(), pivots.clear();
+			basis.clear(), pivots.clear();
 			Rows relations;
 			bool valid = true;
 			while (int(basis.size()) < n) {
@@ -2951,24 +2951,29 @@ struct FrobeniusPower {
 			}
 			start += d;
 		}
-		for (int i = n; i--;) fold(i, true);
 		for (int rev : {0, 1}) for (int t = 0; t < n;) {
-			int len = min(count, n - t);
+			int first = t, len = rev ? (n - t - 1) % count + 1 : min(count, n - t);
 			for (int u = 0; u < len; ++u, ++t) {
 				int j = rev ? n - 1 - t : t;
-				for (int i = 0; i < u; ++i) c[i] = f[i][j];
-				Engine::update(at(j), src, c, u, 0, stride);
-				if (!rev) Ops::scale(at(j), n, inverses[j]);
+				if (!rev) {
+					for (int i = 0; i < u; ++i) c[i] = f[i][j];
+					Engine::update(at(j), src, c, u, 0, stride);
+					Ops::scale(at(j), n, inverses[j]);
+				}
 				src[u] = at(j);
 				f[u] = block.data() + size_t(u) * n;
-				for (int k = rev ? 0 : j + 1; k < (rev ? j : n); ++k)
-					f[u][k] = rev ? reduced[k][pivots[j]] : Ops::neg(upper_row(k)[j]);
+				for (int k = rev ? 0 : j + 1; k < (rev ? n - first - len : n); ++k)
+					f[u][k] = rev ? tail(basis[k])[pivots[j]] : Ops::neg(upper_row(k)[j]);
 			}
 			int l = rev ? 0 : t;
 			for (int i = 0; i < len; ++i) f[i] += l;
 			Engine::update_many(at(l), n - t, stride, src, f, 0, len);
+			if (!rev) for (int i = first; i + 1 < t; ++i) {
+				for (int j = i + 1; j < t; ++j) c[j - i - 1] = tail(basis[i])[pivots[j]];
+				Engine::update(at(i), src + (i + 1 - first), c, t - i - 1, 0, stride);
+			}
 		}
-		basis.clear(), reduced.clear();
+		basis.clear();
 		vector<T> result(size_t(n) * n);
 		for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i)
 			result[size_t(pivots[j]) * n + i] = T::raw(at(j)[i]);
