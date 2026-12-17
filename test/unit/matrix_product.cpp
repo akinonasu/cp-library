@@ -15,6 +15,8 @@ static void check(int n, int k, int m, int mode) {
 			if (mode == 1) v = p / 2;
 			if (mode == 2) v = p / 2 + (rng() & 1);
 			if (mode == 3) v = i % 2 ? 0 : p - 1;
+			if (mode == 4) v = p / 2 + (&t == &b);
+			if (mode == 5) v = &t == &b ? mint::raw(p / 2 + i % 2).v % p : p / 2;
 			t.data()[i] = mint::word(v + (rng() & 1) * p);
 			raw[i] = t.data()[i].val();
 		}
@@ -54,6 +56,7 @@ int main() {
 		{192, 192, 384}, {249, 373, 198}, {257, 257, 257}})
 		check(n, k, m, 0);
 	for (int mode = 1; mode <= 3; ++mode) check(192, 192, 384, mode);
+	for (int mode : {1, 4, 5}) check(192, 384, 192, mode);
 	Matrix<mint> a(512);
 	for (int i = 0; i < 512; ++i) a(i, (i + 1) % 512) = i + 1;
 	assert(matrix_product(a, a) == a * a);

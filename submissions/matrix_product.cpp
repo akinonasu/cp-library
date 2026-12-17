@@ -2933,8 +2933,12 @@ _Pragma("GCC target(\"avx2\")")
 #pragma GCC optimize("O3")
 using X = __m256i;
 constexpr int P = mint::mod(), H = P / 2, R = (1ULL << 32) % P;
-constexpr std::uint64_t fold_limit = (1ULL << 31) * R + UINT32_MAX;
-static_assert(32ULL * H * H + fold_limit <= INT64_MAX && fold_limit < (1ULL << 31) * P);
+constexpr std::uint64_t dot_bound = [] {
+	std::uint64_t x = 0;
+	for (int i = 0; i < 3; ++i) x = ((x + UINT32_MAX) >> 32) * R + UINT32_MAX + 32ULL * H * H;
+	return x;
+}();
+static_assert(dot_bound < (std::uint64_t(2 * P) << 32) && 2LL * P < INT32_MAX);
 
 inline X splat(int v) {
 	return _mm256_set1_epi32(v);
@@ -2963,28 +2967,39 @@ inline X pair(X x) {
 inline X fold(X x) {
 	return _mm256_add_epi64(_mm256_mul_epi32(_mm256_srli_epi64(x, 32), splat(R)), x & _mm256_set1_epi64x(0xffffffffu));
 }
-inline X mont(X x) {
-	return _mm256_add_epi64(x, _mm256_mul_epi32(_mm256_mul_epi32(x, splat(998244351)), splat(P)));
+inline X montgomery_difference(X x) {
+	return _mm256_sub_epi64(x, _mm256_mul_epu32(_mm256_mul_epu32(x, splat(-998244351)), splat(P)));
 }
-inline X totals(const X *b, int k, int step) {
+inline X high_words(X a, X b) {
+	return _mm256_castps_si256(_mm256_shuffle_ps(_mm256_castsi256_ps(a), _mm256_castsi256_ps(b), 0xdd));
+}
+inline X finish(X a, X b) {
+	X x = high_words(montgomery_difference(a), montgomery_difference(b));
+	x = add(x, _mm256_srai_epi32(high_words(a, b), 31) & splat(P));
+	x = _mm256_min_epu32(x, add(x, splat(2 * P)));
+	return _mm256_min_epu32(x, sub(x, splat(P)));
+}
+inline X negative_totals(const X *b, int k, int step) {
 	X s{};
 	for (int t = 0; t < k; t += 2) s = _mm256_add_epi64(s, pair(b[t / 2 * step]));
-	return s;
+	return _mm256_sub_epi64(X{}, s);
 }
 
 template <int K>
 [[gnu::noinline]] void leaf(const X *a, const X *b, X *c, int n, int k, int m) {
+	static_assert(K == 0 || K == 64);
 	if constexpr (K) n = k = m = K;
+	assert(k <= 96 && m <= 96);
 	constexpr int groups = K ? 2 : 3;
 	X col[2 * groups * (K ? 8 : 12)];
 	for (int j = 0; j < m / 8; ++j)
 		for (int t = 0; t < k; t += 32) {
-			col[2 * groups * j + t / 16] = totals(b + j * k + t, min(32, k - t), 2);
-			col[2 * groups * j + t / 16 + 1] = totals(b + j * k + t + 1, min(32, k - t), 2);
+			col[2 * groups * j + t / 16] = negative_totals(b + j * k + t, min(32, k - t), 2);
+			col[2 * groups * j + t / 16 + 1] = negative_totals(b + j * k + t + 1, min(32, k - t), 2);
 		}
 	for (int i = 0; i < n; i += 4, a += k / 2) {
 		alignas(32) long long row[groups * 4];
-		for (int t = 0; t < k; t += 32) _mm256_store_si256(reinterpret_cast<X *>(row + t / 8), totals(a + t / 2, min(32, k - t), 1));
+		for (int t = 0; t < k; t += 32) _mm256_store_si256(reinterpret_cast<X *>(row + t / 8), negative_totals(a + t / 2, min(32, k - t), 1));
 		for (int j = 0; j < m / 8; ++j, c += 4) {
 			X s[4][2]{};
 #pragma GCC unroll 2
@@ -2992,10 +3007,10 @@ template <int K>
 #pragma GCC unroll 4
 				for (int u = 0; u < 4; ++u) {
 					X r = _mm256_set1_epi64x(row[u + t / 8]);
-					for (int v = 0; v < 2; ++v) s[u][v] = _mm256_sub_epi64(s[u][v], _mm256_add_epi64(r, col[2 * groups * j + t / 16 + v]));
+					for (int v = 0; v < 2; ++v) s[u][v] = _mm256_add_epi64(s[u][v], _mm256_add_epi64(r, col[2 * groups * j + t / 16 + v]));
 				}
 				const int pairs = min(16, (k - t) / 2);
-#pragma GCC unroll 2
+#pragma GCC unroll 1
 				for (int h = 0; h < pairs; ++h) {
 					const X *yc = b + j * k + t + 2 * h;
 #pragma GCC unroll 4
@@ -3006,16 +3021,10 @@ template <int K>
 						for (int v = 0; v < 2; ++v) s[u][v] = _mm256_add_epi64(s[u][v], pair(add(x, yc[v])));
 					}
 				}
-
-				for (auto &v : s)
-					for (auto &x : v) x = fold(x);
+				if (t + 32 < k) for (auto &v : s) for (auto &x : v) x = fold(x);
 			}
 #pragma GCC unroll 4
-			for (int u = 0; u < 4; ++u) {
-				X x = _mm256_castps_si256(
-					_mm256_shuffle_ps(_mm256_castsi256_ps(mont(s[u][0])), _mm256_castsi256_ps(mont(s[u][1])), 0xdd));
-				c[u] = _mm256_min_epu32(x, add(x, splat(P)));
-			}
+			for (int u = 0; u < 4; ++u) c[u] = finish(s[u][0], s[u][1]);
 		}
 	}
 }
@@ -3175,9 +3184,12 @@ public:
 
 #line 5 "test/matrix_product.test.cpp"
 
+#line 7 "test/matrix_product.test.cpp"
+
 int main() {
 #if CP_GCC_LINUX64
-	fast_io_detail::ResidueInput in(stdin, 1u << 25);
+	std::optional<fast_io_detail::ResidueInput> input(std::in_place, stdin, 1u << 25);
+	auto &in = *input;
 #else
 	FastInput in;
 #endif
@@ -3192,6 +3204,7 @@ int main() {
 		plan.left(a.data());
 		auto b = plan.buffer(false);
 		read_unsigned(in, b);
+		input.reset();
 		plan.right(b.data());
 		plan.multiply([&](int, std::span<const unsigned> row) { fast_io_detail::write_residues(out, row); });
 		return 0;

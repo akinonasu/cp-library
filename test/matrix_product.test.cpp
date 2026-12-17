@@ -3,9 +3,12 @@
 #include "components/fast_io_residues.hpp"
 #include "math/matrix_product.hpp"
 
+#include <optional>
+
 int main() {
 #if CP_GCC_LINUX64
-	fast_io_detail::ResidueInput in(stdin, 1u << 25);
+	std::optional<fast_io_detail::ResidueInput> input(std::in_place, stdin, 1u << 25);
+	auto &in = *input;
 #else
 	FastInput in;
 #endif
@@ -20,6 +23,7 @@ int main() {
 		plan.left(a.data());
 		auto b = plan.buffer(false);
 		read_unsigned(in, b);
+		input.reset();
 		plan.right(b.data());
 		plan.multiply([&](int, std::span<const unsigned> row) { fast_io_detail::write_residues(out, row); });
 		return 0;
