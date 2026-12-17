@@ -207,6 +207,7 @@ struct ModularElimination {
 			update(a + size_t(i) * stride + first, src, c, count, first, stride - first);
 		}
 	}
+	template <bool det_only = false>
 	static Elimination<Ops> run(vector<V> &a, int h, int stride, int columns, bool reduced) {
 		auto at = [&](size_t i) { return a.data() + i * stride; };
 		Elimination<Ops> result;
@@ -221,13 +222,16 @@ struct ModularElimination {
 			for (int col = first; col < end && rank < h; ++col) {
 				int p = rank, done = rank - start;
 				V *v = f[done] = factors.data() + size_t(done) * h;
-				for (int i = rank; i < h; ++i) v[i] = std::exchange(at(i)[col], V{});
+				for (int i = rank; i < h; ++i) v[i] = det_only ? at(i)[col] : std::exchange(at(i)[col], V{});
 				if (active) {
 					for (int k = 0; k < done; ++k) c[k] = src[k][col];
 					update(v + rank, f, c, done, rank, h - rank);
 				}
 				while (p < h && !v[p]) ++p;
-				if (p == h) continue;
+				if (p == h) {
+					if constexpr (det_only) return {{}, 0};
+					continue;
+				}
 				V *row = at(rank);
 				if (p != rank) {
 					std::swap_ranges(row + col + 1, row + stride, at(p) + col + 1);

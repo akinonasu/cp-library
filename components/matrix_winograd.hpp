@@ -60,8 +60,8 @@ inline X minus(X a, X b) {
 	return _mm256_min_epu32(s, add(s, splat(P)));
 }
 inline X norm(X x) {
-	X d = _mm256_abs_epi32(x);
-	return _mm256_sign_epi32(sub(d, _mm256_cmpgt_epi32(d, splat(H)) & splat(P)), x);
+	X outside = _mm256_cmpgt_epi32(_mm256_abs_epi32(x), splat(H));
+	return sub(x, _mm256_sign_epi32(splat(P), x) & outside);
 }
 inline X pair(X x) {
 	return _mm256_mul_epi32(x, _mm256_srli_epi64(x, 32));
@@ -141,8 +141,7 @@ inline X bounded_totals(const X *a, int k, int step, X &peak) {
 	for (int i = 0; i < k / 2; ++i) {
 		X x = a[i * step];
 		acc = _mm256_add_epi64(acc, pair(x));
-		X q = _mm256_srli_epi32(x, 16);
-		sum = add(sum, _mm256_madd_epi16(q, q));
+		sum = add(sum, _mm256_madd_epi16(x, x & splat(-65536)));
 	}
 	peak = _mm256_max_epu32(peak, add(sum, _mm256_shuffle_epi32(sum, 0xb1)));
 	return _mm256_sub_epi64(X{}, acc);
@@ -162,7 +161,23 @@ template <int K>
 		if (_mm256_movemask_epi8(_mm256_cmpeq_epi32(peak, _mm256_min_epu32(peak, splat(limit)))) != -1) [[unlikely]]
 			return leaf<K>(a, b, c, n, k, m);
 	}
-	for (int j = 0; j < m / 8; ++j) {
+	int j = 0;
+	for (; j + 4 <= m / 8; j += 4) for (int i = 0; i < n; ++i) {
+		X s[4][2];
+		for (int u = 0; u < 4; ++u) for (int v = 0; v < 2; ++v)
+			s[u][v] = _mm256_add_epi64(_mm256_set1_epi64x(row[i / 4][i % 4]), col[j + u][v]);
+#pragma GCC unroll 2
+		for (int h = 0; h < k / 2; ++h) {
+			long long value;
+			std::memcpy(&value, reinterpret_cast<const char *>(a + i / 4 * (k / 2) + h) + i % 4 * 8, 8);
+			X x = _mm256_set1_epi64x(value);
+#pragma GCC unroll 4
+			for (int u = 0; u < 4; ++u) for (int v = 0; v < 2; ++v)
+				s[u][v] = _mm256_add_epi64(s[u][v], pair(add(x, b[(j + u) * k + 2 * h + v])));
+		}
+		for (int u = 0; u < 4; ++u) c[i / 4 * (m / 2) + (j + u) * 4 + i % 4] = finish(s[u][0], s[u][1]);
+	}
+	for (; j < m / 8; ++j) {
 		for (int i = 0; i < n / 4; ++i) {
 			X s[4][2];
 #pragma GCC unroll 4
@@ -230,7 +245,7 @@ void pack(X *v, int n, int m, int depth, int i0, int j0, const T *a, int rows, i
 		if constexpr (left && std::is_same_v<T, unsigned>) {
 			x = field_detail::ModularField<mint>::product8(x, splat(R), splat((std::uint64_t(R) << 32) / P));
 		}
-		if constexpr (left || std::is_same_v<T, mint>) x = _mm256_min_epu32(x, sub(x, splat(P)));
+		if constexpr (std::is_same_v<T, mint>) x = _mm256_min_epu32(x, sub(x, splat(P)));
 		return sub(x, _mm256_cmpgt_epi32(x, splat(H)) & splat(P));
 	};
 	if constexpr (left) {

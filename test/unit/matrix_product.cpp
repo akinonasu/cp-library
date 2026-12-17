@@ -71,6 +71,7 @@ int main() {
 		{192, 192, 384}, {249, 373, 198}, {257, 257, 257}})
 		check(n, k, m, 0);
 	for (int mode = 1; mode <= 11; ++mode) check(128, 128, 128, mode);
+	for (int m : {144, 160, 176}) check(128, 128, m, 6);
 	check(256, 256, 256, 2);
 	for (int mode = 1; mode <= 3; ++mode) check(192, 192, 384, mode);
 	for (int mode : {1, 4, 5}) check(192, 384, 192, mode);

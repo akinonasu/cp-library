@@ -23,6 +23,10 @@ static void check(const std::vector<unsigned> &values, std::size_t split, bool i
 		require(input.read(x) && x == 21);
 		std::vector<unsigned> actual(values.size(), 37);
 		read_unsigned(input, std::span(actual).first(split));
+#if CP_GCC_LINUX64
+		input.discard_read_pages();
+		input.discard_read_pages();
+#endif
 		require(std::equal(actual.begin(), actual.begin() + split, values.begin()));
 		if (split < actual.size()) require(actual[split] == 37);
 		read_unsigned(input, std::span(actual).subspan(split));

@@ -95,6 +95,11 @@ void check() {
 			auto x = matrix_detail::eliminate<Ops, true>(b, n, stride, m, reduced, 0);
 			auto y = Engine::run(c, n, stride, m, reduced);
 			assert(x.pivots == y.pivots && x.determinant == y.determinant && b == c);
+			if (n == m && !reduced) {
+				auto d = a;
+				auto det = Engine::template run<true>(d, n, stride, m, false);
+				assert(det.determinant == (int(x.pivots.size()) == n ? x.determinant : 0u));
+			}
 		}
 	}
 }

@@ -35,9 +35,7 @@ struct FrobeniusPower {
 	Row matrix, upper, inverses;
 	uint64_t random = 0x243f6a8885a308d3ULL;
 	explicit FrobeniusPower(std::span<const T> a, int size)
-		: n(size), matrix(a.size()), upper((size_t(n) + 1) * (size_t(n) + 2) / 2), inverses(size) {
-		for (size_t i = 0; i < a.size(); ++i) matrix[i] = a[i].val();
-	}
+		: n(size), matrix(residues(a)), upper((size_t(n) + 1) * (size_t(n) + 2) / 2), inverses(size) {}
 	V *upper_row(size_t i) { return upper.data() + i * (i + 1) / 2; }
 	static optional<vector<T>> functional(std::span<const T> a, int n, uint64_t k) {
 		using Edge = std::pair<int, V>;
@@ -64,7 +62,7 @@ struct FrobeniusPower {
 		for (int i = 0; i < n; ++i) result[size_t(i) * n + p[i].first] = T::raw(p[i].second);
 		return result;
 	}
-	Row chain(int skip, int first) {
+	Row chain(int skip, int first, bool unit) {
 		Row x(stride);
 		for (int p : pivots) x[p] = 1;
 		V any = 0;
@@ -75,6 +73,7 @@ struct FrobeniusPower {
 				continue;
 			}
 			pos = i;
+			if (unit) continue;
 			random ^= random << 7;
 			random ^= random >> 9;
 			any |= (x[i] = random % Ops::mod);
@@ -118,7 +117,8 @@ struct FrobeniusPower {
 			reduced.push_back(std::move(y));
 			basis.push_back(std::move(x));
 			x.assign(stride, 0);
-			for (int i = 0; i < n; i += count) {
+			if (std::exchange(unit, false)) std::copy_n(matrix.data() + size_t(pos) * n, n, x.data());
+			else for (int i = 0; i < n; i += count) {
 				int len = min(count, n - i);
 				for (int j = 0; j < len; ++j) source[j] = matrix.data() + size_t(i + j) * n;
 				Engine::update(x.data(), source, basis.back().data() + i, len, 0, n);
@@ -129,6 +129,7 @@ struct FrobeniusPower {
 		int d = int(r.size());
 		if (d == 1) {
 			V x = r[0], v = 1;
+			if (k && x < 2) return {x};
 			for (; k; k >>= 1, x = Ops::mul(x, x)) if (k & 1) v = Ops::mul(v, x);
 			return {v};
 		}
@@ -184,7 +185,7 @@ struct FrobeniusPower {
 			bool valid = true;
 			while (int(basis.size()) < n) {
 				const int start = int(basis.size());
-				auto rec = chain(start, diagonal ? 0 : start);
+				auto rec = chain(start, diagonal ? 0 : start, start && !attempt && relations.back().size() == 1);
 				const int d = int(basis.size()) - start;
 				if (!diagonal && !start && d <= 2) return nullopt;
 				if (diagonal && start) {

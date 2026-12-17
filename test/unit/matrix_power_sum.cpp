@@ -63,6 +63,10 @@ int main() {
 	assert(Matrix<int>{{INT32_MAX}}.pow_sum(1)(0, 0) == 1);
 	assert(Matrix<int>{{40000}}.pow_sum(2)(0, 0) == 40001);
 	assert(Matrix<int>{{1000}}.pow_sum(4)(0, 0) == 1001001001);
+	Matrix<mint> low(33);
+	for (int i = 0; i < 33; ++i) for (int j = 0; j < 33; ++j) low(i, j) = (i + 1) * (j + 2);
+	const auto k = std::numeric_limits<std::uint64_t>::max();
+	assert(low.pow_sum(k) == reference(low, k));
 	check<mint>();
 	check<RecurrenceModint<2>>();
 	check<RecurrenceModint<15>>();

@@ -17,6 +17,6 @@ int main() {
 		return 0;
 	}
 	using Ops = matrix_detail::ModularField<mint>;
-	auto r = matrix_detail::ModularElimination<Ops>::run(a, n, n, n, false);
-	out.println(int(r.pivots.size()) == n ? r.determinant : 0u);
+	auto r = matrix_detail::ModularElimination<Ops>::run<true>(a, n, n, n, false);
+	out.println(r.determinant);
 }

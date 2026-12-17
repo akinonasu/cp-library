@@ -2205,7 +2205,7 @@ class ResidueInput {
 	std::optional<FastInput> fallback;
 	const char *p = "", *end = p;
 	void *mapping = MAP_FAILED;
-	std::size_t size = 0;
+	std::size_t size = 0, discarded = 0;
 
 public:
 	explicit ResidueInput(FILE *file = stdin, std::size_t populate_limit = 1u << 24) {
@@ -2223,6 +2223,17 @@ public:
 			}
 		}
 		fallback.emplace(file);
+	}
+	void discard_read_pages() {
+		if (mapping == MAP_FAILED) return;
+		long page = sysconf(_SC_PAGESIZE);
+		if (page <= 0) return;
+		auto *base = static_cast<char *>(mapping);
+		const auto done = std::size_t((p - base) / page * page);
+		if (done > discarded) {
+			static_cast<void>(madvise(base + discarded, done - discarded, MADV_DONTNEED));
+			discarded = done;
+		}
 	}
 	~ResidueInput() {
 		if (mapping != MAP_FAILED) munmap(mapping, size);

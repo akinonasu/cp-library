@@ -193,6 +193,7 @@ int main() {
 	modular<mint>();
 	mixed_blocks<12, 9, 6, 4, 2>();
 	mixed_blocks<33, 17, 9, 6, 2>();
+	mixed_blocks<17, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1>();
 	modular<RecurrenceModint<2>>();
 	modular<RecurrenceModint<3>>();
 	modular<RecurrenceModint<1000000007>>();

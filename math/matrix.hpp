@@ -8,9 +8,10 @@ namespace matrix_detail {
 template <class T>
 struct FastMatrixArithmetic : GaussianMatrixArithmetic<T> {
 	using GaussianMatrixArithmetic<T>::modular;
+	template <bool det_only = false>
 	static auto summary(const vector<T> &a, int h, int w) requires modular {
 		auto b = residues(a);
-		auto r = GaussianMatrixArithmetic<T>::template eliminate<ModularField<T>>(b, h, w, w, false, 0);
+		auto r = GaussianMatrixArithmetic<T>::template eliminate<ModularField<T>, det_only>(b, h, w, w, false, 0);
 		return std::pair{T::raw(r.determinant), int(r.pivots.size())};
 	}
 	template <class Ops>

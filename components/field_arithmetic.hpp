@@ -58,16 +58,16 @@ struct ModularField {
 		return r < mod ? r : r - mod;
 	}
 #if CP_GNU_X86
-	__attribute__((target("avx2"))) static __m256i product8(__m256i a, __m256i x, __m256i q) {
+	[[gnu::target("avx2")]] static __m256i product8(__m256i a, __m256i x, __m256i q) {
 		__m256i p = _mm256_set1_epi32(mod);
 		__m256i even = _mm256_srli_epi64(_mm256_mul_epu32(a, q), 32);
 		__m256i odd = _mm256_mul_epu32(_mm256_srli_epi64(a, 32), q);
-		__m256i high = _mm256_or_si256(even, _mm256_slli_epi64(_mm256_srli_epi64(odd, 32), 32));
+		__m256i high = _mm256_blend_epi32(even, odd, 0xaa);
 		__m256i r = _mm256_sub_epi32(_mm256_mullo_epi32(a, x), _mm256_mullo_epi32(high, p));
 		return _mm256_min_epu32(r, _mm256_sub_epi32(r, p));
 	}
 #if CP_LIBRARY_AVX512
-	__attribute__((target("avx512f"))) static __m512i product16(__m512i a, __m512i x, __m512i q) {
+	[[gnu::target("avx512f")]] static __m512i product16(__m512i a, __m512i x, __m512i q) {
 		const auto p = _mm512_set1_epi32(mod);
 		auto even = _mm512_srli_epi64(_mm512_mul_epu32(a, q), 32);
 		auto odd = _mm512_mul_epu32(_mm512_srli_epi64(a, 32), q);
@@ -76,7 +76,7 @@ struct ModularField {
 		return _mm512_min_epu32(r, _mm512_sub_epi32(r, p));
 	}
 	template <bool add_to>
-	__attribute__((target("avx512f"))) static void apply16(V *a, const V *b, int n, V x, V q) {
+	[[gnu::target("avx512f")]] static int apply16(V *a, const V *b, int n, V x, V q) {
 		const auto vx = _mm512_set1_epi32(x), vq = _mm512_set1_epi32(q), p = _mm512_set1_epi32(mod);
 		int i = 0;
 		for (; i + 16 <= n; i += 16) {
@@ -87,15 +87,11 @@ struct ModularField {
 			}
 			_mm512_storeu_si512(a + i, r);
 		}
-		for (; i < n; ++i) {
-			V r = product(b[i], x, q);
-			if constexpr (add_to) a[i] = add(a[i], r);
-			else a[i] = r;
-		}
+		return i;
 	}
 #endif
 	template <bool add_to>
-	__attribute__((target("avx2"))) static void apply8(V *a, const V *b, int n, V x, V q) {
+	[[gnu::target("avx2")]] static int apply8(V *a, const V *b, int n, V x, V q) {
 		__m256i vx = _mm256_set1_epi32(x), vq = _mm256_set1_epi32(q), p = _mm256_set1_epi32(mod);
 		int i = 0;
 		for (; i + 8 <= n; i += 8) {
@@ -106,23 +102,21 @@ struct ModularField {
 			}
 			_mm256_storeu_si256(reinterpret_cast<__m256i *>(a + i), r);
 		}
-		for (; i < n; ++i) {
-			V r = product(b[i], x, q);
-			if constexpr (add_to) a[i] = add(a[i], r);
-			else a[i] = r;
-		}
+		return i;
 	}
 #endif
 	template <bool add_to>
 	static void apply(V *a, const V *b, int n, V x) {
 		V q = (std::uint64_t(x) << 32) / mod;
+		int i = 0;
 #if CP_GNU_X86
 #if CP_LIBRARY_AVX512
-		if (n >= 64 && avx2() && __builtin_cpu_supports("avx512f")) { apply16<add_to>(a, b, n, x, q); return; }
+		if (n >= 64 && avx2() && __builtin_cpu_supports("avx512f")) i = apply16<add_to>(a, b, n, x, q);
+		else
 #endif
-		if (n >= 16 && avx2()) { apply8<add_to>(a, b, n, x, q); return; }
+		if (n >= 16 && avx2()) i = apply8<add_to>(a, b, n, x, q);
 #endif
-		for (int i = 0; i < n; ++i) {
+		for (; i < n; ++i) {
 			V r = product(b[i], x, q);
 			if constexpr (add_to) a[i] = add(a[i], r);
 			else a[i] = r;

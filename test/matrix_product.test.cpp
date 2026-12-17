@@ -7,7 +7,7 @@
 
 int main() {
 #if CP_GCC_LINUX64
-	std::optional<fast_io_detail::ResidueInput> input(std::in_place, stdin, 1u << 25);
+	std::optional<fast_io_detail::ResidueInput> input(std::in_place, stdin, 1u << 23);
 	auto &in = *input;
 #else
 	FastInput in;
@@ -18,11 +18,21 @@ int main() {
 #if CP_GCC_LINUX64
 	if (matrix_detail::winograd::fits(n, k, m)) {
 		matrix_detail::winograd::Product<unsigned> plan(n, k, m);
+		auto read_blocks = [&](std::span<unsigned> values) {
+			const auto block = std::max<std::size_t>(1u << 17, (values.size() + 3) / 4);
+			while (values.size() > block) {
+				read_unsigned(in, values.first(block));
+				in.discard_read_pages();
+				values = values.subspan(block);
+			}
+			read_unsigned(in, values);
+		};
 		auto a = plan.buffer(true);
-		read_unsigned(in, a);
+		read_blocks(a);
+		in.discard_read_pages();
 		plan.left(a.data());
 		auto b = plan.buffer(false);
-		read_unsigned(in, b);
+		read_blocks(b);
 		input.reset();
 		plan.right(b.data());
 		plan.multiply([&](int, std::span<const unsigned> row) { fast_io_detail::write_residues(out, row); });

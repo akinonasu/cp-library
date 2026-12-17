@@ -822,7 +822,7 @@ class ResidueInput {
 	std::optional<FastInput> fallback;
 	const char *p = "", *end = p;
 	void *mapping = MAP_FAILED;
-	std::size_t size = 0;
+	std::size_t size = 0, discarded = 0;
 
 public:
 	explicit ResidueInput(FILE *file = stdin, std::size_t populate_limit = 1u << 24) {
@@ -840,6 +840,17 @@ public:
 			}
 		}
 		fallback.emplace(file);
+	}
+	void discard_read_pages() {
+		if (mapping == MAP_FAILED) return;
+		long page = sysconf(_SC_PAGESIZE);
+		if (page <= 0) return;
+		auto *base = static_cast<char *>(mapping);
+		const auto done = std::size_t((p - base) / page * page);
+		if (done > discarded) {
+			static_cast<void>(madvise(base + discarded, done - discarded, MADV_DONTNEED));
+			discarded = done;
+		}
 	}
 	~ResidueInput() {
 		if (mapping != MAP_FAILED) munmap(mapping, size);
@@ -1549,16 +1560,16 @@ struct ModularField {
 		return r < mod ? r : r - mod;
 	}
 #if CP_GNU_X86
-	__attribute__((target("avx2"))) static __m256i product8(__m256i a, __m256i x, __m256i q) {
+	[[gnu::target("avx2")]] static __m256i product8(__m256i a, __m256i x, __m256i q) {
 		__m256i p = _mm256_set1_epi32(mod);
 		__m256i even = _mm256_srli_epi64(_mm256_mul_epu32(a, q), 32);
 		__m256i odd = _mm256_mul_epu32(_mm256_srli_epi64(a, 32), q);
-		__m256i high = _mm256_or_si256(even, _mm256_slli_epi64(_mm256_srli_epi64(odd, 32), 32));
+		__m256i high = _mm256_blend_epi32(even, odd, 0xaa);
 		__m256i r = _mm256_sub_epi32(_mm256_mullo_epi32(a, x), _mm256_mullo_epi32(high, p));
 		return _mm256_min_epu32(r, _mm256_sub_epi32(r, p));
 	}
 #if CP_LIBRARY_AVX512
-	__attribute__((target("avx512f"))) static __m512i product16(__m512i a, __m512i x, __m512i q) {
+	[[gnu::target("avx512f")]] static __m512i product16(__m512i a, __m512i x, __m512i q) {
 		const auto p = _mm512_set1_epi32(mod);
 		auto even = _mm512_srli_epi64(_mm512_mul_epu32(a, q), 32);
 		auto odd = _mm512_mul_epu32(_mm512_srli_epi64(a, 32), q);
@@ -1567,7 +1578,7 @@ struct ModularField {
 		return _mm512_min_epu32(r, _mm512_sub_epi32(r, p));
 	}
 	template <bool add_to>
-	__attribute__((target("avx512f"))) static void apply16(V *a, const V *b, int n, V x, V q) {
+	[[gnu::target("avx512f")]] static int apply16(V *a, const V *b, int n, V x, V q) {
 		const auto vx = _mm512_set1_epi32(x), vq = _mm512_set1_epi32(q), p = _mm512_set1_epi32(mod);
 		int i = 0;
 		for (; i + 16 <= n; i += 16) {
@@ -1578,15 +1589,11 @@ struct ModularField {
 			}
 			_mm512_storeu_si512(a + i, r);
 		}
-		for (; i < n; ++i) {
-			V r = product(b[i], x, q);
-			if constexpr (add_to) a[i] = add(a[i], r);
-			else a[i] = r;
-		}
+		return i;
 	}
 #endif
 	template <bool add_to>
-	__attribute__((target("avx2"))) static void apply8(V *a, const V *b, int n, V x, V q) {
+	[[gnu::target("avx2")]] static int apply8(V *a, const V *b, int n, V x, V q) {
 		__m256i vx = _mm256_set1_epi32(x), vq = _mm256_set1_epi32(q), p = _mm256_set1_epi32(mod);
 		int i = 0;
 		for (; i + 8 <= n; i += 8) {
@@ -1597,23 +1604,21 @@ struct ModularField {
 			}
 			_mm256_storeu_si256(reinterpret_cast<__m256i *>(a + i), r);
 		}
-		for (; i < n; ++i) {
-			V r = product(b[i], x, q);
-			if constexpr (add_to) a[i] = add(a[i], r);
-			else a[i] = r;
-		}
+		return i;
 	}
 #endif
 	template <bool add_to>
 	static void apply(V *a, const V *b, int n, V x) {
 		V q = (std::uint64_t(x) << 32) / mod;
+		int i = 0;
 #if CP_GNU_X86
 #if CP_LIBRARY_AVX512
-		if (n >= 64 && avx2() && __builtin_cpu_supports("avx512f")) { apply16<add_to>(a, b, n, x, q); return; }
+		if (n >= 64 && avx2() && __builtin_cpu_supports("avx512f")) i = apply16<add_to>(a, b, n, x, q);
+		else
 #endif
-		if (n >= 16 && avx2()) { apply8<add_to>(a, b, n, x, q); return; }
+		if (n >= 16 && avx2()) i = apply8<add_to>(a, b, n, x, q);
 #endif
-		for (int i = 0; i < n; ++i) {
+		for (; i < n; ++i) {
 			V r = product(b[i], x, q);
 			if constexpr (add_to) a[i] = add(a[i], r);
 			else a[i] = r;
@@ -1637,8 +1642,7 @@ namespace matrix_detail {
 using std::optional, std::nullopt;
 using field_detail::SmallModint, field_detail::small_modint, field_detail::avx2, field_detail::ModularField;
 
-template <class T>
-auto residues(const vector<T> &a) {
+inline auto residues(const auto &a) {
 	vector<uint32_t> b(a.size());
 	for (size_t i = 0; i < a.size(); ++i) b[i] = a[i].val();
 	return b;
@@ -2029,6 +2033,7 @@ struct ModularElimination {
 			update(a + size_t(i) * stride + first, src, c, count, first, stride - first);
 		}
 	}
+	template <bool det_only = false>
 	static Elimination<Ops> run(vector<V> &a, int h, int stride, int columns, bool reduced) {
 		auto at = [&](size_t i) { return a.data() + i * stride; };
 		Elimination<Ops> result;
@@ -2043,13 +2048,16 @@ struct ModularElimination {
 			for (int col = first; col < end && rank < h; ++col) {
 				int p = rank, done = rank - start;
 				V *v = f[done] = factors.data() + size_t(done) * h;
-				for (int i = rank; i < h; ++i) v[i] = std::exchange(at(i)[col], V{});
+				for (int i = rank; i < h; ++i) v[i] = det_only ? at(i)[col] : std::exchange(at(i)[col], V{});
 				if (active) {
 					for (int k = 0; k < done; ++k) c[k] = src[k][col];
 					update(v + rank, f, c, done, rank, h - rank);
 				}
 				while (p < h && !v[p]) ++p;
-				if (p == h) continue;
+				if (p == h) {
+					if constexpr (det_only) return {{}, 0};
+					continue;
+				}
 				V *row = at(rank);
 				if (p != rank) {
 					std::swap_ranges(row + col + 1, row + stride, at(p) + col + 1);
@@ -2170,10 +2178,11 @@ template <class T> using DefaultMatrixArithmetic = FastMatrixArithmetic<T>;
 template <class T, class Arithmetic = matrix_detail::DefaultMatrixArithmetic<T>>
 class [[nodiscard, gnu::warn_unused]] Matrix {
 	static_assert(!std::is_same_v<T, bool>);
-	friend std::optional<std::pair<T, std::vector<T>>> matrix_detail::block_inverse<T>(const std::vector<T> &, int, bool);
+	using Vec = std::vector<T>;
+	friend std::optional<std::pair<T, Vec>> matrix_detail::block_inverse<T>(const Vec &, int, bool);
 	int h = 0, w = 0;
-	std::vector<T> a;
-	Matrix(std::vector<T> &&values, int rows, int cols) : h(rows), w(cols), a(std::move(values)) {}
+	Vec a;
+	Matrix(Vec &&values, int rows, int cols) : h(rows), w(cols), a(std::move(values)) {}
 	std::pair<T, std::vector<int>> reduce(int columns, bool reduced, long double eps) {
 		assert(eps >= 0);
 		return Arithmetic::field(a, [&]<class Ops>(auto &work) {
@@ -2185,13 +2194,13 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 			return std::pair{T(res.determinant), std::move(res.pivots)};
 		});
 	}
-	static std::vector<std::vector<T>> nullspace(const Matrix &r, const std::vector<int> &piv, int vars) {
+	static std::vector<Vec> nullspace(const Matrix &r, const std::vector<int> &piv, int vars) {
 		std::vector<bool> pivot(vars);
 		for (int p : piv) pivot[p] = true;
-		std::vector<std::vector<T>> basis;
+		std::vector<Vec> basis;
 		basis.reserve(vars - piv.size());
 		for (int col = 0; col < vars; ++col) if (!pivot[col]) {
-			std::vector<T> v(vars, T(0));
+			Vec v(vars, T(0));
 			v[col] = T{1};
 			for (int i = 0; i < int(piv.size()); ++i) v[piv[i]] = -r(i, col);
 			basis.push_back(std::move(v));
@@ -2209,9 +2218,12 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		return work;
 	}
 
+	template <bool det_only = false>
 	std::pair<T, int> summary(long double eps) const {
 		assert(eps >= 0);
-		if constexpr (requires { Arithmetic::summary(a, h, w); }) return Arithmetic::summary(a, h, w);
+		if constexpr (requires { Arithmetic::template summary<det_only>(a, h, w); })
+			return Arithmetic::template summary<det_only>(a, h, w);
+		else if constexpr (requires { Arithmetic::summary(a, h, w); }) return Arithmetic::summary(a, h, w);
 		else {
 			auto [d, piv] = Matrix(*this).reduce(w, false, eps);
 			return {d, int(piv.size())};
@@ -2240,7 +2252,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 			std::copy(row.begin(), row.end(), (*this)[i++].begin());
 		}
 	}
-	[[nodiscard]] explicit Matrix(const std::vector<std::vector<T>> &values) : Matrix(int(values.size()), values.empty() ? 0 : int(values[0].size())) {
+	[[nodiscard]] explicit Matrix(const std::vector<Vec> &values) : Matrix(int(values.size()), values.empty() ? 0 : int(values[0].size())) {
 		for (int i = 0; i < h; ++i) {
 			assert(int(values[i].size()) == w);
 			std::copy(values[i].begin(), values[i].end(), (*this)[i].begin());
@@ -2297,7 +2309,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 	friend Matrix operator*(Matrix a, T x) { a *= x; return a; }
 	friend Matrix operator*(T x, Matrix a) { a *= x; return a; }
 	friend Matrix operator/(Matrix a, T x) { a /= x; return a; }
-	[[nodiscard]] std::vector<T> operator*(const std::vector<T> &v) const {
+	[[nodiscard]] Vec operator*(const Vec &v) const {
 		assert(int(v.size()) == w);
 		return Arithmetic::multiply(a, v, h, w, 1);
 	}
@@ -2348,7 +2360,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		if constexpr (matrix_detail::integer<T>) {
 			return matrix_detail::integer_determinant(a, h);
 		} else {
-			auto [value, r] = summary(eps);
+			auto [value, r] = summary<true>(eps);
 			return r == h ? value : T(0);
 		}
 	}
@@ -2366,11 +2378,11 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		if (res.h != h) return std::nullopt;
 		return res;
 	}
-	[[nodiscard]] std::vector<std::vector<T>> kernel(long double eps = default_epsilon) const {
+	[[nodiscard]] std::vector<Vec> kernel(long double eps = default_epsilon) const {
 		auto [work, piv] = rref(eps);
 		return nullspace(work, piv, w);
 	}
-	[[nodiscard]] std::optional<LinearSolution<T>> solve(const std::vector<T> &b, long double eps = default_epsilon) const {
+	[[nodiscard]] std::optional<LinearSolution<T>> solve(const Vec &b, long double eps = default_epsilon) const {
 		assert(int(b.size()) == h && w < std::numeric_limits<int>::max());
 		Matrix work(h, w + 1);
 		for (int i = 0; i < h; ++i) {
@@ -2379,11 +2391,11 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		}
 		auto piv = work.reduce(w, true, eps).second;
 		for (int i = int(piv.size()); i < h; ++i) if (!matrix_detail::Field<T>::zero(work(i, w), eps)) return std::nullopt;
-		LinearSolution<T> res{std::vector<T>(w, T(0)), nullspace(work, piv, w)};
+		LinearSolution<T> res{Vec(w, T(0)), nullspace(work, piv, w)};
 		for (int i = 0; i < int(piv.size()); ++i) res.particular[piv[i]] = work(i, w);
 		return res;
 	}
-	[[nodiscard]] std::vector<T> characteristic_polynomial(long double eps = default_epsilon) const {
+	[[nodiscard]] Vec characteristic_polynomial(long double eps = default_epsilon) const {
 		assert(h == w && eps >= 0);
 		if constexpr (requires { Arithmetic::characteristic(a, h); })
 			if (auto res = Arithmetic::characteristic(a, h)) return std::move(*res);
@@ -2426,7 +2438,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 					Ops::axpy(p[n].data(), p[i].data(), i + 1, Ops::neg(factor));
 				}
 			}
-			std::vector<T> res(h + 1);
+			Vec res(h + 1);
 			for (int i = 0; i <= h; ++i) res[i] = T(p[h][i]);
 			return res;
 		});
@@ -2472,9 +2484,9 @@ namespace matrix_detail {
 template <class T>
 struct GaussianMatrixArithmetic {
 	static constexpr bool modular = small_modint<T>;
-	template <class Ops>
+	template <class Ops, bool det_only = false>
 	static auto eliminate(vector<typename Ops::V> &a, int h, int stride, int columns, bool reduced, long double eps) {
-		if constexpr (modular) if (h >= 32 && columns >= 32) return ModularElimination<Ops>::run(a, h, stride, columns, reduced);
+		if constexpr (modular) if (h >= 32 && columns >= 32) return ModularElimination<Ops>::template run<det_only>(a, h, stride, columns, reduced);
 		return matrix_detail::eliminate<Ops, modular>(a, h, stride, columns, reduced, eps);
 	}
 	template <class F>
@@ -2567,9 +2579,7 @@ struct FrobeniusPower {
 	Row matrix, upper, inverses;
 	uint64_t random = 0x243f6a8885a308d3ULL;
 	explicit FrobeniusPower(std::span<const T> a, int size)
-		: n(size), matrix(a.size()), upper((size_t(n) + 1) * (size_t(n) + 2) / 2), inverses(size) {
-		for (size_t i = 0; i < a.size(); ++i) matrix[i] = a[i].val();
-	}
+		: n(size), matrix(residues(a)), upper((size_t(n) + 1) * (size_t(n) + 2) / 2), inverses(size) {}
 	V *upper_row(size_t i) { return upper.data() + i * (i + 1) / 2; }
 	static optional<vector<T>> functional(std::span<const T> a, int n, uint64_t k) {
 		using Edge = std::pair<int, V>;
@@ -2596,7 +2606,7 @@ struct FrobeniusPower {
 		for (int i = 0; i < n; ++i) result[size_t(i) * n + p[i].first] = T::raw(p[i].second);
 		return result;
 	}
-	Row chain(int skip, int first) {
+	Row chain(int skip, int first, bool unit) {
 		Row x(stride);
 		for (int p : pivots) x[p] = 1;
 		V any = 0;
@@ -2607,6 +2617,7 @@ struct FrobeniusPower {
 				continue;
 			}
 			pos = i;
+			if (unit) continue;
 			random ^= random << 7;
 			random ^= random >> 9;
 			any |= (x[i] = random % Ops::mod);
@@ -2650,7 +2661,8 @@ struct FrobeniusPower {
 			reduced.push_back(std::move(y));
 			basis.push_back(std::move(x));
 			x.assign(stride, 0);
-			for (int i = 0; i < n; i += count) {
+			if (std::exchange(unit, false)) std::copy_n(matrix.data() + size_t(pos) * n, n, x.data());
+			else for (int i = 0; i < n; i += count) {
 				int len = min(count, n - i);
 				for (int j = 0; j < len; ++j) source[j] = matrix.data() + size_t(i + j) * n;
 				Engine::update(x.data(), source, basis.back().data() + i, len, 0, n);
@@ -2661,6 +2673,7 @@ struct FrobeniusPower {
 		int d = int(r.size());
 		if (d == 1) {
 			V x = r[0], v = 1;
+			if (k && x < 2) return {x};
 			for (; k; k >>= 1, x = Ops::mul(x, x)) if (k & 1) v = Ops::mul(v, x);
 			return {v};
 		}
@@ -2716,7 +2729,7 @@ struct FrobeniusPower {
 			bool valid = true;
 			while (int(basis.size()) < n) {
 				const int start = int(basis.size());
-				auto rec = chain(start, diagonal ? 0 : start);
+				auto rec = chain(start, diagonal ? 0 : start, start && !attempt && relations.back().size() == 1);
 				const int d = int(basis.size()) - start;
 				if (!diagonal && !start && d <= 2) return nullopt;
 				if (diagonal && start) {
@@ -2834,9 +2847,10 @@ namespace matrix_detail {
 template <class T>
 struct FastMatrixArithmetic : GaussianMatrixArithmetic<T> {
 	using GaussianMatrixArithmetic<T>::modular;
+	template <bool det_only = false>
 	static auto summary(const vector<T> &a, int h, int w) requires modular {
 		auto b = residues(a);
-		auto r = GaussianMatrixArithmetic<T>::template eliminate<ModularField<T>>(b, h, w, w, false, 0);
+		auto r = GaussianMatrixArithmetic<T>::template eliminate<ModularField<T>, det_only>(b, h, w, w, false, 0);
 		return std::pair{T::raw(r.determinant), int(r.pivots.size())};
 	}
 	template <class Ops>
@@ -2979,8 +2993,8 @@ inline X minus(X a, X b) {
 	return _mm256_min_epu32(s, add(s, splat(P)));
 }
 inline X norm(X x) {
-	X d = _mm256_abs_epi32(x);
-	return _mm256_sign_epi32(sub(d, _mm256_cmpgt_epi32(d, splat(H)) & splat(P)), x);
+	X outside = _mm256_cmpgt_epi32(_mm256_abs_epi32(x), splat(H));
+	return sub(x, _mm256_sign_epi32(splat(P), x) & outside);
 }
 inline X pair(X x) {
 	return _mm256_mul_epi32(x, _mm256_srli_epi64(x, 32));
@@ -3060,8 +3074,7 @@ inline X bounded_totals(const X *a, int k, int step, X &peak) {
 	for (int i = 0; i < k / 2; ++i) {
 		X x = a[i * step];
 		acc = _mm256_add_epi64(acc, pair(x));
-		X q = _mm256_srli_epi32(x, 16);
-		sum = add(sum, _mm256_madd_epi16(q, q));
+		sum = add(sum, _mm256_madd_epi16(x, x & splat(-65536)));
 	}
 	peak = _mm256_max_epu32(peak, add(sum, _mm256_shuffle_epi32(sum, 0xb1)));
 	return _mm256_sub_epi64(X{}, acc);
@@ -3081,7 +3094,23 @@ template <int K>
 		if (_mm256_movemask_epi8(_mm256_cmpeq_epi32(peak, _mm256_min_epu32(peak, splat(limit)))) != -1) [[unlikely]]
 			return leaf<K>(a, b, c, n, k, m);
 	}
-	for (int j = 0; j < m / 8; ++j) {
+	int j = 0;
+	for (; j + 4 <= m / 8; j += 4) for (int i = 0; i < n; ++i) {
+		X s[4][2];
+		for (int u = 0; u < 4; ++u) for (int v = 0; v < 2; ++v)
+			s[u][v] = _mm256_add_epi64(_mm256_set1_epi64x(row[i / 4][i % 4]), col[j + u][v]);
+#pragma GCC unroll 2
+		for (int h = 0; h < k / 2; ++h) {
+			long long value;
+			std::memcpy(&value, reinterpret_cast<const char *>(a + i / 4 * (k / 2) + h) + i % 4 * 8, 8);
+			X x = _mm256_set1_epi64x(value);
+#pragma GCC unroll 4
+			for (int u = 0; u < 4; ++u) for (int v = 0; v < 2; ++v)
+				s[u][v] = _mm256_add_epi64(s[u][v], pair(add(x, b[(j + u) * k + 2 * h + v])));
+		}
+		for (int u = 0; u < 4; ++u) c[i / 4 * (m / 2) + (j + u) * 4 + i % 4] = finish(s[u][0], s[u][1]);
+	}
+	for (; j < m / 8; ++j) {
 		for (int i = 0; i < n / 4; ++i) {
 			X s[4][2];
 #pragma GCC unroll 4
@@ -3149,7 +3178,7 @@ void pack(X *v, int n, int m, int depth, int i0, int j0, const T *a, int rows, i
 		if constexpr (left && std::is_same_v<T, unsigned>) {
 			x = field_detail::ModularField<mint>::product8(x, splat(R), splat((std::uint64_t(R) << 32) / P));
 		}
-		if constexpr (left || std::is_same_v<T, mint>) x = _mm256_min_epu32(x, sub(x, splat(P)));
+		if constexpr (std::is_same_v<T, mint>) x = _mm256_min_epu32(x, sub(x, splat(P)));
 		return sub(x, _mm256_cmpgt_epi32(x, splat(H)) & splat(P));
 	};
 	if constexpr (left) {
@@ -3259,7 +3288,7 @@ public:
 
 int main() {
 #if CP_GCC_LINUX64
-	std::optional<fast_io_detail::ResidueInput> input(std::in_place, stdin, 1u << 25);
+	std::optional<fast_io_detail::ResidueInput> input(std::in_place, stdin, 1u << 23);
 	auto &in = *input;
 #else
 	FastInput in;
@@ -3270,11 +3299,21 @@ int main() {
 #if CP_GCC_LINUX64
 	if (matrix_detail::winograd::fits(n, k, m)) {
 		matrix_detail::winograd::Product<unsigned> plan(n, k, m);
+		auto read_blocks = [&](std::span<unsigned> values) {
+			const auto block = std::max<std::size_t>(1u << 17, (values.size() + 3) / 4);
+			while (values.size() > block) {
+				read_unsigned(in, values.first(block));
+				in.discard_read_pages();
+				values = values.subspan(block);
+			}
+			read_unsigned(in, values);
+		};
 		auto a = plan.buffer(true);
-		read_unsigned(in, a);
+		read_blocks(a);
+		in.discard_read_pages();
 		plan.left(a.data());
 		auto b = plan.buffer(false);
-		read_unsigned(in, b);
+		read_blocks(b);
 		input.reset();
 		plan.right(b.data());
 		plan.multiply([&](int, std::span<const unsigned> row) { fast_io_detail::write_residues(out, row); });
