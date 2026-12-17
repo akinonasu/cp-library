@@ -53,13 +53,15 @@ void check() {
 		Engine::update(dst.data() + 1, sources.data(), coefficients.data(), count, 1, length);
 		assert(dst == expected);
 	}
-	for (int n : {0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65}) for (int m : {0, 1, 2, 7, 8, 9, 17, 31, 32, 33, 65, 129}) for (int extra : {0, 1, 7}) for (int kind = 0; kind < 3; ++kind) {
+	for (int n : {0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65}) for (int m : {0, 1, 2, 7, 8, 9, 17, 31, 32, 33, 65, 129}) for (int extra : {0, 1, 7}) for (int kind = 0; kind < 4; ++kind) {
 		int stride = m + extra;
 		std::vector<std::uint32_t> a(std::size_t(n) * stride);
 		for (int i = 0; i < n; ++i) for (int j = 0; j < stride; ++j) {
 			if (kind == 0) a[std::size_t(i) * stride + j] = rng() % P;
 			if (kind == 1) a[std::size_t(i) * stride + j] = (std::uint64_t(i) * 23 + j * 17) % P;
 			if (kind == 2 && j > i) a[std::size_t(i) * stride + j] = P - 1;
+			if (kind == 3 && j % 5 != 2 && j / 2 >= n - 1 - i)
+				a[std::size_t(i) * stride + j] = j / 2 == n - 1 - i ? 1 : rng() % P;
 		}
 		for (bool reduced : {false, true}) {
 			auto b = a, c = a;

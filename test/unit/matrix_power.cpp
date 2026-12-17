@@ -62,6 +62,32 @@ void modular() {
 	}
 }
 
+void mixed_blocks() {
+	constexpr int n = 33;
+	Matrix<mint> a(n);
+	int pos = 0;
+	for (int size : {12, 9, 6, 4, 2}) {
+		for (int i = 0; i < size; ++i) {
+			a(pos + i, pos + i) = 7;
+			if (i) a(pos + i, pos + i - 1) = 1;
+		}
+		pos += size;
+	}
+	std::mt19937 random(826);
+	for (int step = 0; step < 4 * n; ++step) {
+		int i = random() % n, j = random() % n;
+		if (i == j) continue;
+		mint c = random();
+		for (int k = 0; k < n; ++k) a(i, k) += c * a(j, k);
+		for (int k = 0; k < n; ++k) a(k, j) -= c * a(k, i);
+	}
+	auto k = std::numeric_limits<std::uint64_t>::max();
+	auto expected = reference_power(a, k);
+	auto result = matrix_detail::FrobeniusPower<mint>({a.data(), n * n}, n).run(k);
+	assert(result && std::equal(result->begin(), result->end(), expected.data()));
+	assert(a.pow(k) == expected);
+}
+
 struct CountProducts : matrix_detail::FastMatrixArithmetic<unsigned> {
 	inline static int count;
 	static std::vector<unsigned> multiply(const std::vector<unsigned> &a, const std::vector<unsigned> &b, int n, int k, int m) {
@@ -88,6 +114,7 @@ int main() {
 	static_assert(!matrix_detail::prime_modulus(15));
 	static_assert(!matrix_detail::prime_modulus(2147395600));
 	modular<mint>();
+	mixed_blocks();
 	modular<RecurrenceModint<2>>();
 	modular<RecurrenceModint<3>>();
 	modular<RecurrenceModint<1000000007>>();

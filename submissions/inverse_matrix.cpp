@@ -1227,6 +1227,10 @@ vector<T> multiply(const vector<T> &a, const vector<T> &b, int n, int inner, int
 #line 7 "components/matrix_elimination_modular.hpp"
 
 namespace matrix_detail {
+#if CP_GCC_X86
+#pragma GCC push_options
+#pragma GCC optimize("O3")
+#endif
 template <class Ops>
 struct ModularElimination {
 	using V = typename Ops::V;
@@ -1249,85 +1253,78 @@ struct ModularElimination {
 	static constexpr V negative_inverse = [] { V v = Ops::mod; for (int i = 0; i < 4; ++i) v *= 2 - Ops::mod * v; return V(0) - v; }();
 	static constexpr int batch = int(std::min<uint64_t>(8, (std::numeric_limits<int64_t>::max() - (Ops::mod - 1)) / (uint64_t(Ops::mod - 1) * (Ops::mod - 1))));
 #if CP_GNU_X86
-#if CP_LIBRARY_AVX512
-	__attribute__((target("avx512f,avx512dq"))) static __m512i reduce512(__m512i sum) {
-		sum = _mm512_add_epi64(sum, _mm512_mul_epu32(_mm512_mul_epu32(sum, _mm512_set1_epi32(negative_inverse)), _mm512_set1_epi32(Ops::mod)));
-		sum = _mm512_srli_epi64(sum, 32);
-		for (int i = 0; i < 2; ++i) sum = _mm512_min_epu32(sum, _mm512_sub_epi32(sum, _mm512_set1_epi32(Ops::mod)));
-		return sum;
-	}
-	__attribute__((target("avx512f,avx512dq"))) static void update512(V *dst, const V *const *src, const V *coeff, int count, int first, int length) {
-		std::array<V, batch> encoded;
-		for (int k = 0; k < count; ++k) encoded[k] = uint64_t(coeff[k]) * ((uint64_t(1) << 32) % Ops::mod) % Ops::mod;
+	template <int width>
+	[[gnu::always_inline]] static inline void panel(V *dst, const V *const *src, const V *coeff, int count, int first, int length) {
+		typedef uint32_t D __attribute__((vector_size(width * 4)));
+		typedef uint64_t Q __attribute__((vector_size(width * 4)));
+#if CP_GCC_X86
+		auto product = [](auto &r, const auto &a, const auto &b) __attribute__((always_inline)) {
+			asm("vpmuludq {%2,%1,%0|%0,%1,%2}" : "=v"(r) : "v"(a), "vm"(b));
+		};
+		auto reduce = [](auto &r, V m) __attribute__((always_inline)) {
+			asm("vpminud {%2,%1,%0|%0,%1,%2}" : "=v"(r) : "v"(r), "vm"(r - m));
+		};
+#else
+		auto product = [](auto &r, const auto &a, const auto &b) __attribute__((always_inline)) {
+			r = (a & UINT32_MAX) * (b & UINT32_MAX);
+		};
+		auto reduce = [](auto &r, V m) __attribute__((always_inline)) { r = r < r - m ? r : r - m; };
+#endif
+		V enc[batch];
+		for (int k = 0; k < count; ++k) enc[k] = (uint64_t(coeff[k]) << 32) % Ops::mod;
 		int j = 0;
-		for (; j + 16 <= length; j += 16) {
-			auto x = _mm512_loadu_si512(dst + j);
-			auto even = _mm512_setzero_si512(), odd = even;
+		if constexpr (Ops::mod % 2) for (; j + width <= length; j += width) {
+			Q e{}, o{};
 			for (int k = 0; k < count; ++k) {
-				auto a = _mm512_loadu_si512(src[k] + first + j), b = _mm512_set1_epi32(Ops::mod % 2 ? encoded[k] : coeff[k]);
-				even = _mm512_add_epi64(even, _mm512_mul_epu32(a, b));
-				odd = _mm512_add_epi64(odd, _mm512_mul_epu32(_mm512_srli_epi64(a, 32), b));
+				Q a, x, y, b = Q(D{} + enc[k]);
+				__builtin_memcpy(&a, src[k] + first + j, sizeof(a));
+				product(x, a, b);
+				product(y, a >> 32, b);
+				e += x;
+				o += y;
 			}
-			if constexpr (Ops::mod % 2) even = reduce512(even), odd = reduce512(odd);
-			else even = reduce_product_avx512<Ops::mod>(even), odd = reduce_product_avx512<Ops::mod>(odd);
-			x = _mm512_add_epi32(x, _mm512_or_si512(even, _mm512_slli_epi64(odd, 32)));
-			_mm512_storeu_si512(dst + j, _mm512_min_epu32(x, _mm512_sub_epi32(x, _mm512_set1_epi32(Ops::mod))));
+			auto mont = [&](auto &v) __attribute__((always_inline)) {
+				Q t;
+				product(t, v, Q(D{} + negative_inverse));
+				product(t, t, Q(D{} + Ops::mod));
+				v += t;
+			};
+			mont(e);
+			mont(o);
+			D r = D((e >> 32) | (o & 0xffffffff00000000ULL)), d;
+			__builtin_memcpy(&d, dst + j, sizeof(d));
+			if constexpr (Ops::mod <= (1u << 30)) r += d;
+			reduce(r, 2 * Ops::mod);
+			reduce(r, Ops::mod);
+			if constexpr (Ops::mod > (1u << 30)) {
+				r += d;
+				reduce(r, Ops::mod);
+			}
+			__builtin_memcpy(dst + j, &r, sizeof(r));
 		}
-		for (; j < length; ++j) {
-			uint64_t sum = dst[j];
-			for (int k = 0; k < count; ++k) sum += uint64_t(src[k][first + j]) * coeff[k];
-			dst[j] = sum % Ops::mod;
-		}
+		if (j < length) scalar(dst + j, src, coeff, count, first + j, length - j);
+	}
+	[[gnu::target("avx2")]] static void update256(V *dst, const V *const *src, const V *coeff, int count, int first, int length) {
+		panel<8>(dst, src, coeff, count, first, length);
+	}
+#if CP_LIBRARY_AVX512
+	[[gnu::target("avx512f")]] static void update512(V *dst, const V *const *src, const V *coeff, int count, int first, int length) {
+		panel<16>(dst, src, coeff, count, first, length);
 	}
 #endif
-	__attribute__((target("avx2"))) static __m256i reduce256(__m256i sum) {
-		sum = _mm256_add_epi64(sum, _mm256_mul_epu32(_mm256_mul_epu32(sum, _mm256_set1_epi32(negative_inverse)), _mm256_set1_epi32(Ops::mod)));
-		sum = _mm256_srli_epi64(sum, 32);
-		for (int i = 0; i < 2; ++i) sum = _mm256_min_epu32(sum, _mm256_sub_epi32(sum, _mm256_set1_epi32(Ops::mod)));
-		return sum;
-	}
-	__attribute__((target("avx2"))) static void update256(V *dst, const V *const *src, const V *coeff, int count, int first, int length) {
-		std::array<V, batch> encoded;
-		for (int k = 0; k < count; ++k) encoded[k] = uint64_t(coeff[k]) * ((uint64_t(1) << 32) % Ops::mod) % Ops::mod;
-		int j = 0;
-		for (; j + 8 <= length; j += 8) {
-			auto even = _mm256_setzero_si256(), odd = even;
-			for (int k = 0; k < count; ++k) {
-				auto a = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(src[k] + first + j));
-				auto b = _mm256_set1_epi32(Ops::mod % 2 ? encoded[k] : coeff[k]);
-				even = _mm256_add_epi64(even, _mm256_mul_epu32(a, b));
-				odd = _mm256_add_epi64(odd, _mm256_mul_epu32(_mm256_srli_epi64(a, 32), b));
-			}
-			if constexpr (Ops::mod % 2) {
-				even = reduce256(even), odd = reduce256(odd);
-				auto value = _mm256_add_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(dst + j)), _mm256_or_si256(even, _mm256_slli_epi64(odd, 32)));
-				_mm256_storeu_si256(reinterpret_cast<__m256i *>(dst + j), _mm256_min_epu32(value, _mm256_sub_epi32(value, _mm256_set1_epi32(Ops::mod))));
-			} else {
-				uint64_t x[4], y[4];
-				_mm256_storeu_si256(reinterpret_cast<__m256i *>(x), even);
-				_mm256_storeu_si256(reinterpret_cast<__m256i *>(y), odd);
-				for (int k = 0; k < 4; ++k) {
-					dst[j + 2 * k] = (x[k] + dst[j + 2 * k]) % Ops::mod;
-					dst[j + 2 * k + 1] = (y[k] + dst[j + 2 * k + 1]) % Ops::mod;
-				}
-			}
-		}
-		for (; j < length; ++j) {
-			uint64_t sum = dst[j];
-			for (int k = 0; k < count; ++k) sum += uint64_t(src[k][first + j]) * coeff[k];
-			dst[j] = sum % Ops::mod;
-		}
-	}
 #endif
 	static void update(V *dst, const V *const *src, const V *coeff, int count, int first, int length) {
 		if (!count || !length || std::none_of(coeff, coeff + count, [](V x) { return x != 0; })) return;
-		if (count == 1) { if (coeff[0]) Ops::axpy(dst, src[0] + first, length, coeff[0]); return; }
+		if (count == 1) return Ops::axpy(dst, src[0] + first, length, coeff[0]);
 #if CP_GNU_X86
 #if CP_LIBRARY_AVX512
 		if (length >= 32 && avx512_product()) { update512(dst, src, coeff, count, first, length); return; }
 #endif
 		if (length >= 16 && avx2()) { update256(dst, src, coeff, count, first, length); return; }
 #endif
+		scalar(dst, src, coeff, count, first, length);
+	}
+	static void scalar(V *dst, const V *const *src, const V *coeff, int count, int first, int length) {
 		for (int j = 0; j < length; ++j) {
 			uint64_t sum = dst[j];
 			for (int k = 0; k < count; ++k) sum += uint64_t(src[k][first + j]) * coeff[k];
@@ -1343,24 +1340,31 @@ struct ModularElimination {
 		for (int first = 0; first < columns && rank < h; first += batch) {
 			int end = min(columns, first + batch), start = rank;
 			for (int col = first; col < end && rank < h; ++col) {
-				int p = rank;
-				while (p < h && !a[size_t(p) * stride + col]) ++p;
-				if (p == h) continue;
+				int p = rank, done = rank - start;
+				auto value = [&](int i) {
+					uint64_t v = a[size_t(i) * stride + col];
+					for (int k = 0; k < done; ++k) v += uint64_t(source[k][col]) * factors[i][k];
+					return V(v % Ops::mod);
+				};
+				while (p < h && !value(p)) ++p;
+				if (p == h) {
+					for (int i = rank; i < h; ++i) a[size_t(i) * stride + col] = 0;
+					continue;
+				}
 				V *row = a.data() + size_t(rank) * stride;
 				if (p != rank) {
 					std::swap_ranges(row, row + stride, a.data() + size_t(p) * stride);
 					std::swap(factors[p], factors[rank]);
 					result.determinant = Ops::neg(result.determinant);
 				}
-				update(row + end, source.data(), factors[rank].data(), rank - start, end, stride - end);
+				update(row + col, source.data(), factors[rank].data(), done, col, stride - col);
 				result.determinant = Ops::mul(result.determinant, row[col]);
 				Ops::scale(row + col + 1, stride - col - 1, Ops::inv(row[col]));
 				row[col] = 1;
 				source[rank - start] = row;
 				for (int i = rank + 1; i < h; ++i) {
 					V *dst = a.data() + size_t(i) * stride;
-					V x = factors[i][rank - start] = Ops::neg(dst[col]);
-					if (x) Ops::axpy(dst + col + 1, row + col + 1, end - col - 1, x);
+					factors[i][done] = Ops::neg(value(i));
 					dst[col] = 0;
 				}
 				result.pivots.push_back(col);
@@ -1393,6 +1397,9 @@ struct ModularElimination {
 		return result;
 	}
 };
+#if CP_GCC_X86
+#pragma GCC pop_options
+#endif
 }
 
 
@@ -1850,13 +1857,14 @@ struct FrobeniusPower {
 	using Ops = ModularField<T>;
 	using V = uint32_t;
 	using Row = vector<V>;
-	static constexpr int count = ModularElimination<Ops>::batch;
-	int n, work = 0;
+	using Engine = ModularElimination<Ops>;
+	static constexpr int count = Engine::batch;
+	using Sources = std::array<const V *, count>;
+	using Coeff = std::array<V, count>;
+	int n;
 	vector<Row> basis, reduced;
 	vector<int> pivots;
 	Row transpose, upper, inverses;
-	vector<int32_t> packed;
-	int block = 0;
 	uint64_t random = 0x243f6a8885a308d3ULL;
 	explicit FrobeniusPower(std::span<const T> a, int size) : n(size), transpose(a.size()), upper(a.size()), inverses(size) {
 		for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) transpose[size_t(j) * n + i] = a[size_t(i) * n + j].val();
@@ -1870,67 +1878,55 @@ struct FrobeniusPower {
 		}
 		return x;
 	}
-	Row apply(const Row &x) const {
-		Row result(n);
-#if CP_GNU_X86
-		if (block) {
-			vector<int32_t> centered(n);
-			for (int i = 0; i < n; ++i) centered[i] = center<Ops::mod>(x[i]);
-#if CP_LIBRARY_AVX512
-			if (block == 16) product_packed_avx512<Ops::mod, 1>(centered.data(), packed.data(), result.data(), 1, n, n);
-			else
-#endif
-			product_packed_avx2<Ops::mod, 1>(centered.data(), packed.data(), result.data(), 1, n, n);
-			return result;
+	template <class Source>
+	void apply(V *result, const Row &x, Source row) const {
+		Sources source;
+		for (int i = 0; i < int(x.size()); i += count) {
+			int used = min(count, int(x.size()) - i);
+			for (int j = 0; j < used; ++j) source[j] = row(i + j);
+			Engine::update(result, source.data(), x.data() + i, used, 0, n);
 		}
-#endif
-		std::array<const V *, count> source;
-		for (int i = 0; i < n; i += count) {
-			int used = min(count, n - i);
-			for (int j = 0; j < used; ++j) source[j] = transpose.data() + size_t(i + j) * n;
-			ModularElimination<Ops>::update(result.data(), source.data(), x.data() + i, used, 0, n);
-		}
-		return result;
 	}
-	optional<Row> chain(Row x, int first = 0) {
-		while (++work <= 4 * n) {
+	Row chain(Row x, int first) {
+		for (;;) {
 			const int m = int(basis.size());
 			Row y = x, factors(m);
-			std::array<const V *, count> source;
-			std::array<V, count> coeff;
+			Sources source;
+			Coeff coeff;
 			for (int j = 0; j < m; j += count) {
-				int used = min(count, m - j);
+				int used = min(count, m - j), begin = n;
 				for (int u = 0; u < used; ++u) {
 					int p = pivots[j + u];
+					begin = min(begin, p);
 					uint64_t value = y[p];
 					for (int k = 0; k < u; ++k) value += uint64_t(source[k][p]) * coeff[k];
 					V factor = factors[j + u] = value % Ops::mod;
 					coeff[u] = Ops::neg(factor);
 					source[u] = reduced[j + u].data();
 				}
-				ModularElimination<Ops>::update(y.data(), source.data(), coeff.data(), used, 0, n);
+				Engine::update(y.data() + begin, source.data(), coeff.data(), used, begin, n - begin);
 			}
 			int p = 0;
 			while (p < n && !y[p]) ++p;
 			if (p == n) {
 				for (int i = m - 1; i >= first; --i) {
-					V sum = Ops::dot(upper.data() + size_t(i) * n + i + 1, factors.data() + i + 1, m - i - 1);
-					factors[i] = Ops::mul(Ops::add(factors[i], Ops::neg(sum)), inverses[i]);
+					factors[i] = Ops::mul(factors[i], inverses[i]);
+					if (factors[i]) Ops::axpy(factors.data() + first, upper.data() + size_t(i) * n + first, i - first, Ops::neg(factors[i]));
 				}
 				for (auto &value : factors) value = Ops::neg(value);
 				factors.push_back(1);
 				return factors;
 			}
-			for (int j = 0; j < m; ++j) upper[size_t(j) * n + m] = factors[j];
+			std::copy_n(factors.data(), m, upper.data() + size_t(m) * n);
 			upper[size_t(m) * n + m] = y[p];
 			inverses[m] = Ops::inv(y[p]);
 			Ops::scale(y.data() + p, n - p, inverses[m]);
 			pivots.push_back(p);
 			reduced.push_back(std::move(y));
 			basis.push_back(std::move(x));
-			x = apply(basis.back());
+			x.assign(n, 0);
+			apply(x.data(), basis.back(), [&](int i) { return transpose.data() + size_t(i) * n; });
 		}
-		return nullopt;
 	}
 	static Row power(const Row &r, uint64_t k) {
 		int d = int(r.size());
@@ -1974,16 +1970,8 @@ struct FrobeniusPower {
 		return p;
 	}
 	optional<vector<Row>> decompose(bool diagonal = true) {
-#if CP_GNU_X86
-		if (n >= 32 && avx2()) {
-			block = avx512_product() ? 16 : 8;
-			packed.resize(transpose.size());
-			pack_columns<Ops::mod>(packed.data(), transpose, n, n, block);
-		}
-#endif
 		for (int attempt = 0; attempt < 3; ++attempt) {
 			basis.clear(), reduced.clear(), pivots.clear();
-			work = 0;
 			vector<Row> relations;
 			bool valid = true;
 			while (int(basis.size()) < n) {
@@ -1991,35 +1979,34 @@ struct FrobeniusPower {
 				Row x = seed();
 				if (!diagonal) for (int p : pivots) x[p] = 0;
 				auto rec = chain(std::move(x), diagonal ? 0 : start);
-				if (!rec) { valid = false; break; }
 				if (int(basis.size()) == start) {
 					Row x(n);
 					int p = 0;
 					while (std::find(pivots.begin(), pivots.end(), p) != pivots.end()) ++p;
 					x[p] = 1;
 					rec = chain(std::move(x), diagonal ? 0 : start);
-					if (!rec) { valid = false; break; }
 				}
 				const int d = int(basis.size()) - start;
 				if (!diagonal && !start && d <= 2) return nullopt;
-				if (diagonal && std::any_of(rec->begin(), rec->begin() + start, [](V v) { return v != 0; })) {
-					Row remainder = *rec, quotient(start + 1);
-					for (int i = int(remainder.size()) - 1; i >= d; --i) {
-						V factor = remainder[i];
-						quotient[i - d] = factor;
-						Ops::axpy(remainder.data() + i - d, rec->data() + start, d + 1, Ops::neg(factor));
+				if (diagonal && start) {
+					int at = 0;
+					for (const auto &prior : relations) {
+						int end = at + int(prior.size());
+						for (int j = end - 1; j >= at + d; --j) if (V c = rec[j]) {
+							Ops::axpy(rec.data() + j - d, rec.data() + start, d, Ops::neg(c));
+							for (int k = 0; k < d; ++k) {
+								int i = j - d + k;
+								Ops::axpy(basis[start + k].data(), basis[i].data(), n, c);
+								Ops::axpy(upper.data() + size_t(start + k) * n, upper.data() + size_t(i) * n, i + 1, c);
+							}
+						}
+						for (int j = at; j < min(end, at + d); ++j) if (rec[j]) valid = false;
+						at = end;
 					}
-					Row x = basis[start];
-					for (int j = 0; j < start; ++j) if (quotient[j]) Ops::axpy(x.data(), basis[j].data(), n, quotient[j]);
-					basis.resize(start), reduced.resize(start), pivots.resize(start);
-					rec = chain(std::move(x));
-					if (!rec || int(basis.size()) != start + d || std::any_of(rec->begin(), rec->begin() + start, [](V v) { return v != 0; })) {
-						valid = false;
-						break;
-					}
+					if (!valid) break;
 				}
 				Row relation(d);
-				for (int i = 0; i < d; ++i) relation[i] = Ops::neg((*rec)[start + i]);
+				for (int i = 0; i < d; ++i) relation[i] = Ops::neg(rec[start + i]);
 				relations.push_back(std::move(relation));
 			}
 			if (!valid) continue;
@@ -2033,19 +2020,11 @@ struct FrobeniusPower {
 			upper_triangular &= transpose[size_t(j) * n + i] == 0;
 			lower_triangular &= transpose[size_t(i) * n + j] == 0;
 		}
+		optional<vector<Row>> relations;
 		if (upper_triangular || lower_triangular) {
-			Row p{1};
-			for (int i = 0; i < n; ++i) {
-				Row next(p.size() + 1);
-				std::copy(p.begin(), p.end(), next.begin() + 1);
-				Ops::axpy(next.data(), p.data(), int(p.size()), Ops::neg(transpose[size_t(i) * n + i]));
-				p = std::move(next);
-			}
-			vector<T> result(p.size());
-			for (size_t i = 0; i < p.size(); ++i) result[i] = T::raw(p[i]);
-			return result;
-		}
-		auto relations = decompose(false);
+			relations.emplace();
+			for (int i = 0; i < n; ++i) relations->push_back({transpose[size_t(i) * n + i]});
+		} else relations = decompose(false);
 		if (!relations) return nullopt;
 		Row p{1};
 		for (const auto &relation : *relations) {
@@ -2067,43 +2046,11 @@ struct FrobeniusPower {
 		if (!relations) return nullopt;
 		Row columns(size_t(n) * n);
 		int start = 0;
-#if CP_GNU_X86
-		constexpr int batch = 32;
-		vector<int32_t> rows;
-#endif
 		for (const auto &relation : *relations) {
 			const int d = int(relation.size());
 			Row p = evaluate(relation, exponent);
-#if CP_GNU_X86
-			if (block && d >= 8) {
-				rows.resize(size_t(min(batch, d)) * d);
-				auto *to = packed.data();
-				for (int j = 0; j < n; j += block) {
-					const int width = min(block, n - j);
-					for (int i = 0; i < d; ++i) for (int t = 0; t < width; ++t)
-						*to++ = center<Ops::mod>(basis[start + i][j + t]);
-				}
-			}
-#endif
 			for (int j = 0; j < d; ++j) {
-#if CP_GNU_X86
-				if (block && d >= 8) {
-					int at = j % batch;
-					for (int i = 0; i < d; ++i) rows[size_t(at) * d + i] = center<Ops::mod>(p[i]);
-					if (at + 1 == batch || j + 1 == d) {
-						auto *to = columns.data() + size_t(start + j - at) * n;
-#if CP_LIBRARY_AVX512
-						if (block == 16) product_packed_avx512<Ops::mod>(rows.data(), packed.data(), to, at + 1, d, n);
-						else
-#endif
-						product_packed_avx2<Ops::mod>(rows.data(), packed.data(), to, at + 1, d, n);
-					}
-				} else
-#endif
-				{
-					auto *to = columns.data() + size_t(start + j) * n;
-					for (int i = 0; i < d; ++i) if (p[i]) Ops::axpy(to, basis[start + i].data(), n, p[i]);
-				}
+				apply(columns.data() + size_t(start + j) * n, p, [&](int i) { return basis[start + i].data(); });
 				if (j + 1 == d) break;
 				V lead = p.back();
 				std::move_backward(p.begin(), p.end() - 1, p.end());
@@ -2112,16 +2059,21 @@ struct FrobeniusPower {
 			}
 			start += d;
 		}
-		for (int j = 0; j < n; ++j) {
-			auto *column = columns.data() + size_t(j) * n;
-			for (int i = 0; i < j; ++i) if (upper[size_t(i) * n + j])
-				Ops::axpy(column, columns.data() + size_t(i) * n, n, Ops::neg(upper[size_t(i) * n + j]));
-			Ops::scale(column, n, inverses[j]);
-		}
-		for (int j = n - 1; j >= 0; --j) {
-			auto *column = columns.data() + size_t(j) * n;
-			for (int i = j + 1; i < n; ++i) if (reduced[j][pivots[i]])
-				Ops::axpy(column, columns.data() + size_t(i) * n, n, Ops::neg(reduced[j][pivots[i]]));
+		for (int rev : {0, 1}) for (int t = 0; t < n; ++t) {
+			int j = rev ? n - 1 - t : t;
+			V *column = columns.data() + size_t(j) * n;
+			Sources source;
+			Coeff coeff;
+			for (int k = 0; k < t; k += count) {
+				int used = min(count, t - k);
+				for (int u = 0; u < used; ++u) {
+					int i = rev ? n - 1 - k - u : k + u;
+					source[u] = columns.data() + size_t(i) * n;
+					coeff[u] = Ops::neg(rev ? reduced[j][pivots[i]] : upper[size_t(j) * n + i]);
+				}
+				Engine::update(column, source.data(), coeff.data(), used, 0, n);
+			}
+			if (!rev) Ops::scale(column, n, inverses[j]);
 		}
 		vector<T> result(columns.size());
 		for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j)
