@@ -76,6 +76,10 @@ int main() {
 	for (int m : {144, 160, 176}) check(128, 128, m, 6);
 	for (int mode : {0, 1, 4, 5, 12, 13}) check(144, 148, 160, mode);
 	check(144, 149, 160, 2);
+	check(191, 190, 189, 6);
+	check(192, 192, 192, 0);
+	check(512, 128, 512, 9);
+	check(128, 512, 128, 10);
 	check(256, 256, 256, 2);
 	for (int mode = 1; mode <= 3; ++mode) check(192, 192, 384, mode);
 	for (int mode : {1, 4, 5}) check(192, 384, 192, mode);

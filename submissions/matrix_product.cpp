@@ -3182,7 +3182,7 @@ template <int K>
 
 template <bool reuse = false>
 inline void run(X *__restrict a, X *__restrict b, X *__restrict c, int n, int k, int m, int depth, X *__restrict work) {
-	if constexpr (reuse) assert(n == k && k == m);
+	if constexpr (reuse) assert(work || (n == k && k == m));
 	if (!depth) {
 		if (k == 64 && m == 64 && n == 64) return bounded_leaf<64>(a, b, c, n, k, m);
 		if (k > 32 && k <= bounded_terms) return bounded_leaf<0>(a, b, c, n, k, m);
@@ -3191,7 +3191,8 @@ inline void run(X *__restrict a, X *__restrict b, X *__restrict c, int n, int k,
 	n /= 2, m /= 2, k /= 2;
 	size_t l = size_t(n) * k / 8, r = size_t(m) * k / 8, h = size_t(n) * m / 8;
 	X *s = reuse ? a + 2 * l : work, *t = reuse ? b + r : s + l;
-	X *p = reuse ? a : t + r, *scratch = reuse ? c + h : p + h;
+	X *p = reuse ? (h <= l ? a : work) : t + r;
+	X *scratch = reuse ? (work ? work + (h > l ? h : 0) : c + h) : p + h;
 	const auto prod = [&](X *x, X *y, X *z) { run(x, y, z, n, k, m, depth - 1, scratch); };
 	for (size_t i = 0; i < l; ++i) s[i] = norm(sub(a[i], a[i + 2 * l]));
 	for (size_t i = 0; i < r; ++i) t[i] = norm(sub(b[i + 3 * r], b[i + r]));
@@ -3202,7 +3203,7 @@ inline void run(X *__restrict a, X *__restrict b, X *__restrict c, int n, int k,
 	prod(s, t, c + 3 * h);
 	for (size_t i = 0; i < l; ++i) s[i] = norm(sub(s[i], a[i]));
 	for (size_t i = 0; i < r; ++i) t[i] = norm(sub(b[i + 3 * r], t[i]));
-	if constexpr (reuse) scratch = b;
+	if constexpr (reuse) if (!work) scratch = b;
 	prod(s, t, p);
 	for (size_t i = 0; i < h; ++i) {
 		X x = plus(c[i], p[i]);
@@ -3275,10 +3276,12 @@ public:
 		depth = int(std::bit_width(unsigned(std::max({h, inner, w}) - 1) / 96));
 		d = 1 << depth;
 		n = pad(h, 4 * d), k = pad(inner, 2 * d), m = pad(w, 8 * d);
+		if (n == k && k == m && k == 96 * d) ++depth, d *= 2;
 		l = size_t(n) * k, r = size_t(k) * m, c = size_t(n) * m;
-		size_t words = n == k && k == m ? l + r + c : (l + r + c) * 4 / 3;
-		if constexpr (std::is_same_v<T, unsigned>) words = std::max(words, l + r + std::max(l, r));
-		memory = fps_detail::allocate_fps_words(words);
+		size_t tail = c;
+		if (n != k || k != m) tail += (l + r + c) / 12 + (c > l ? c / 4 : 0);
+		if constexpr (std::is_same_v<T, unsigned>) tail = std::max({tail, l, r});
+		memory = fps_detail::allocate_fps_words(l + r + tail);
 		x = reinterpret_cast<X *>(memory.get()), y = x + l / 8, z = y + r / 8;
 	}
 	std::span<unsigned> buffer(bool first) requires std::is_same_v<T, unsigned> {
@@ -3289,7 +3292,7 @@ public:
 	template <class Emit>
 	void multiply(Emit emit) {
 		if (n == k && k == m) run<true>(x, y, z, n, k, m, depth, nullptr);
-		else run(x, y, z, n, k, m, depth, z + c / 8);
+		else run<true>(x, y, z, n, k, m, depth, z + c / 8);
 		std::vector<const unsigned *> tiles(size_t(d) * d);
 		const int nr = n / d, nc = m / d;
 		auto map = [&](auto &&self, const X *src, int side, int i, int j) -> void {
