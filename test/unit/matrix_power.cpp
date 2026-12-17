@@ -101,6 +101,34 @@ void modular() {
 	}
 }
 
+template <class T>
+void irregular_pivots() {
+	using Power = matrix_detail::FrobeniusPower<T>;
+	const int n = 3 * Power::count + 3;
+	std::vector<int> order(n);
+	for (int i = 0; i < n; ++i) order[i] = i;
+	for (int i = 3; i + 2 < n; i += 4) std::swap(order[i], order[i + 2]);
+	Matrix<T> basis(n), a(n);
+	for (int i = 0; i < n; ++i) {
+		basis(i, order[i]) = 1;
+		if (i) for (int j = i + 1; j < n; ++j)
+			if (order[i] < order[j]) basis(i, order[j]) = T(i + 2 * j);
+	}
+	for (int i = n - 1; i >= 0; --i) for (int k = 0; k < n; ++k) {
+		T x = basis((i + 1) % n, k);
+		for (int j = i + 1; j < n; ++j) x -= basis(i, order[j]) * a(order[j], k);
+		a(order[i], k) = x;
+	}
+	Power power(std::span<const T>(a.data(), n * n), n);
+	power.random = 0;
+	for (std::uint64_t k : {257ULL, ~0ULL}) {
+		auto actual = power.run(k);
+		assert(actual && power.pivots == order);
+		auto expected = reference_power(a, k % n);
+		assert(std::equal(actual->begin(), actual->end(), expected.data()));
+	}
+}
+
 template<int... Sizes>
 void mixed_blocks() {
 	constexpr int n = (Sizes + ...);
@@ -190,6 +218,9 @@ int main() {
 	check_functional<mint>();
 	check_functional<RecurrenceModint<2>>();
 	check_functional<RecurrenceModint<15>>();
+	irregular_pivots<mint>();
+	irregular_pivots<RecurrenceModint<2>>();
+	irregular_pivots<RecurrenceModint<2147483647>>();
 	modular<mint>();
 	mixed_blocks<12, 9, 6, 4, 2>();
 	mixed_blocks<33, 17, 9, 6, 2>();
