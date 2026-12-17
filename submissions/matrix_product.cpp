@@ -1255,8 +1255,9 @@ namespace fast_io_detail {
 #pragma GCC push_options
 _Pragma("GCC target(\"avx2\")")
 #pragma GCC optimize("O3")
+template <std::size_t block = fps_io_fields::kBlock>
 inline void write_fields(FastOutput &output, std::span<const unsigned> values) {
-	constexpr auto block = fps_io_fields::kBlock;
+	static_assert(block > 0);
 	alignas(32) char text[11 * block];
 	while (!values.empty()) {
 		const auto n = std::min(values.size(), block);
@@ -1286,7 +1287,10 @@ inline void write_fields(FastOutput &output, std::span<const unsigned> values) {
 #endif
 inline void write_residues(FastOutput &output, std::span<const unsigned> values) {
 #if CP_GCC_LINUX64
-	if (values.size() >= 256 && __builtin_cpu_supports("avx2")) return write_fields(output, values);
+	if (values.size() >= 64 && __builtin_cpu_supports("avx2")) {
+		if (values.size() <= 1024) return write_fields<1024>(output, values);
+		return write_fields(output, values);
+	}
 #endif
 	for (std::size_t i = 0; i < values.size(); ++i) {
 		output.write(values[i]);
@@ -1935,7 +1939,7 @@ struct ModularElimination {
 			reduce(r, mod);
 			__builtin_memcpy(dst + j, &r, sizeof(r));
 		}
-		if (j < length) scalar(dst + j, src, coeff, count, first + j, length - j);
+		if (j < length) (width == 16 && j + 8 <= length ? update256 : scalar)(dst + j, src, coeff, count, first + j, length - j);
 	}
 	[[gnu::target("avx2")]] static void update256(V *dst, Rows src, const V *coeff, int count, int first, int length) {
 		panel<8>(dst, src, coeff, count, first, length);
@@ -2575,11 +2579,13 @@ struct FrobeniusPower {
 	int n;
 	Rows basis, reduced;
 	vector<int> pivots;
-	Row transpose, upper, inverses;
+	Row matrix, upper, inverses;
 	uint64_t random = 0x243f6a8885a308d3ULL;
-	explicit FrobeniusPower(std::span<const T> a, int size) : n(size), transpose(a.size()), upper(a.size()), inverses(size) {
-		for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) transpose[size_t(j) * n + i] = a[size_t(i) * n + j].val();
+	explicit FrobeniusPower(std::span<const T> a, int size)
+		: n(size), matrix(a.size()), upper((size_t(n) + 1) * (size_t(n) + 2) / 2), inverses(size) {
+		for (size_t i = 0; i < a.size(); ++i) matrix[i] = a[i].val();
 	}
+	V *upper_row(size_t i) { return upper.data() + i * (i + 1) / 2; }
 	Row seed() {
 		Row x(n);
 		for (auto &v : x) {
@@ -2601,7 +2607,8 @@ struct FrobeniusPower {
 	Row chain(Row x, int first) {
 		for (;;) {
 			const int m = int(basis.size());
-			Row y = x, factors(m);
+			Row y = x;
+			V *factors = upper_row(m);
 			Sources source;
 			Coeff coeff;
 			for (int j = 0; j < m; j += count) {
@@ -2622,21 +2629,20 @@ struct FrobeniusPower {
 			if (p == n) {
 				for (int i = m - 1; i >= first; --i) {
 					factors[i] = Ops::mul(factors[i], inverses[i]);
-					if (factors[i]) Ops::axpy(factors.data() + first, upper.data() + size_t(i) * n + first, i - first, Ops::neg(factors[i]));
+					if (factors[i]) Ops::axpy(factors + first, upper_row(i) + first, i - first, Ops::neg(factors[i]));
 				}
-				for (auto &value : factors) value = Ops::neg(value);
-				factors.push_back(1);
-				return factors;
+				for (int i = 0; i < m; ++i) factors[i] = Ops::neg(factors[i]);
+				factors[m] = 1;
+				return Row(factors, factors + m + 1);
 			}
-			std::copy_n(factors.data(), m, upper.data() + size_t(m) * n);
-			upper[size_t(m) * n + m] = y[p];
+			factors[m] = y[p];
 			inverses[m] = Ops::inv(y[p]);
 			Ops::scale(y.data() + p, n - p, inverses[m]);
 			pivots.push_back(p);
 			reduced.push_back(std::move(y));
 			basis.push_back(std::move(x));
 			x.assign(n, 0);
-			apply(x.data(), basis.back(), [&](int i) { return transpose.data() + size_t(i) * n; });
+			apply(x.data(), basis.back(), [&](int i) { return matrix.data() + size_t(i) * n; });
 		}
 	}
 	static Row power(const Row &r, uint64_t k) {
@@ -2650,18 +2656,21 @@ struct FrobeniusPower {
 		Row p((k >> bits) + 1), b(d + 2 * count - 2), ext(d + count - 1);
 		p.back() = 1;
 		std::copy(r.begin(), r.end(), ext.begin() + count - 1);
+		V *w = b.data() + count - 1;
 		Sources terms, rows;
 		for (int j = 0; j < count; ++j) {
-			terms[j] = b.data() + count - 1 - j;
+			terms[j] = w - j;
 			rows[j] = ext.data() + count - 1 - j;
 		}
 		while (bits) {
 			int m = int(p.size()), shift = (k >> --bits) & 1;
 			Row q(2 * m - 1 + shift);
-			std::copy_n(p.begin(), m, b.begin() + count - 1);
+			for (int i = count; i < m; ++i) w[i] = Ops::add(p[i], p[i]);
 			for (int i = 0; i < m; i += count) {
 				int used = min(count, m - i);
-				Engine::update(q.data() + shift + i, terms, p.data() + i, used, 0, m + used - 1);
+				std::copy_n(p.data() + i, used, w + i);
+				Engine::update(q.data() + shift + 2 * i, terms, p.data() + i, used, i, m - i + used - 1);
+				std::fill_n(w + i, used, 0);
 			}
 			for (int i = int(q.size()); i > d;) {
 				int used = min(count, i - d);
@@ -2718,7 +2727,7 @@ struct FrobeniusPower {
 							for (int k = 0; k < d; ++k) {
 								int i = j - d + k;
 								Ops::axpy(basis[start + k].data(), basis[i].data(), n, c);
-								Ops::axpy(upper.data() + size_t(start + k) * n, upper.data() + size_t(i) * n, i + 1, c);
+								Ops::axpy(upper_row(start + k), upper_row(i), i + 1, c);
 							}
 						}
 						for (int j = at; j < min(end, at + d); ++j) if (rec[j]) valid = false;
@@ -2736,15 +2745,15 @@ struct FrobeniusPower {
 		return nullopt;
 	}
 	optional<vector<T>> characteristic() {
-		bool upper_triangular = true, lower_triangular = true;
-		for (int i = 0; i < n && (upper_triangular || lower_triangular); ++i) for (int j = 0; j < i; ++j) {
-			upper_triangular &= transpose[size_t(j) * n + i] == 0;
-			lower_triangular &= transpose[size_t(i) * n + j] == 0;
+		bool up = true, low = true;
+		for (int i = 0; i < n && (up || low); ++i) for (int j = 0; j < i; ++j) {
+			up &= matrix[size_t(i) * n + j] == 0;
+			low &= matrix[size_t(j) * n + i] == 0;
 		}
 		optional<Rows> relations;
-		if (upper_triangular || lower_triangular) {
+		if (up || low) {
 			relations.emplace();
-			for (int i = 0; i < n; ++i) relations->push_back({transpose[size_t(i) * n + i]});
+			for (int i = 0; i < n; ++i) relations->push_back({matrix[size_t(i) * n + i]});
 		} else relations = decompose(false);
 		if (!relations) return nullopt;
 		Row p{1};
@@ -2790,15 +2799,15 @@ struct FrobeniusPower {
 				for (int u = 0; u < used; ++u) {
 					int i = rev ? n - 1 - k - u : k + u;
 					source[u] = columns.data() + size_t(i) * n;
-					coeff[u] = Ops::neg(rev ? reduced[j][pivots[i]] : upper[size_t(j) * n + i]);
+					coeff[u] = Ops::neg(rev ? reduced[j][pivots[i]] : upper_row(j)[i]);
 				}
 				Engine::update(column, source, coeff, used, 0, n);
 			}
 			if (!rev) Ops::scale(column, n, inverses[j]);
 		}
 		vector<T> result(columns.size());
-		for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j)
-			result[size_t(i) * n + pivots[j]] = T::raw(columns[size_t(j) * n + i]);
+		for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i)
+			result[size_t(pivots[j]) * n + i] = T::raw(columns[size_t(j) * n + i]);
 		return result;
 	}
 };
@@ -2986,11 +2995,25 @@ inline X negative_totals(const X *b, int k, int step) {
 	return _mm256_sub_epi64(X{}, s);
 }
 
+[[gnu::always_inline]] inline void accumulate(X (&s)[4][2], const X *a, const X *b, int pairs) {
+#pragma GCC unroll 1
+	for (int h = 0; h < pairs; ++h) {
+		const X *yc = b + 2 * h;
+#pragma GCC unroll 4
+		for (int u = 0; u < 4; ++u) {
+			long long value;
+			std::memcpy(&value, reinterpret_cast<const char *>(a + h) + u * 8, 8);
+			X x = _mm256_set1_epi64x(value);
+			for (int v = 0; v < 2; ++v) s[u][v] = _mm256_add_epi64(s[u][v], pair(add(x, yc[v])));
+		}
+	}
+}
+
 template <int K>
 [[gnu::noinline]] void leaf(const X *a, const X *b, X *c, int n, int k, int m) {
 	static_assert(K == 0 || K == 64);
 	if constexpr (K) n = k = m = K;
-	assert(k <= 96 && m <= 96);
+	assert(n <= 96 && k <= 96 && m <= 96);
 	constexpr int groups = K ? 2 : 3;
 	X col[2 * groups * (K ? 8 : 12)];
 	for (int j = 0; j < m / 8; ++j)
@@ -3011,17 +3034,7 @@ template <int K>
 					for (int v = 0; v < 2; ++v) s[u][v] = _mm256_add_epi64(s[u][v], _mm256_add_epi64(r, col[2 * groups * j + t / 16 + v]));
 				}
 				const int pairs = min(16, (k - t) / 2);
-#pragma GCC unroll 1
-				for (int h = 0; h < pairs; ++h) {
-					const X *yc = b + j * k + t + 2 * h;
-#pragma GCC unroll 4
-					for (int u = 0; u < 4; ++u) {
-						long long value;
-						std::memcpy(&value, reinterpret_cast<const char *>(a + t / 2 + h) + u * 8, 8);
-						X x = _mm256_set1_epi64x(value);
-						for (int v = 0; v < 2; ++v) s[u][v] = _mm256_add_epi64(s[u][v], pair(add(x, yc[v])));
-					}
-				}
+				accumulate(s, a + t / 2, b + j * k + t, pairs);
 				if (t + 32 < k) for (auto &v : s) for (auto &x : v) x = fold(x);
 			}
 #pragma GCC unroll 4
@@ -3030,24 +3043,69 @@ template <int K>
 	}
 }
 
-inline void run(const X *__restrict a, const X *__restrict b, X *__restrict c, int n, int k, int m, int depth, X *__restrict work) {
+inline X bounded_totals(const X *a, int k, int step, X &peak) {
+	X acc{}, sum{};
+#pragma GCC unroll 4
+	for (int i = 0; i < k / 2; ++i) {
+		X x = a[i * step];
+		acc = _mm256_add_epi64(acc, pair(x));
+		X q = _mm256_srli_epi32(x, 16);
+		sum = add(sum, _mm256_madd_epi16(q, q));
+	}
+	peak = _mm256_max_epu32(peak, add(sum, _mm256_shuffle_epi32(sum, 0xb1)));
+	return _mm256_sub_epi64(X{}, acc);
+}
+
+template <int K>
+[[gnu::noinline]] void bounded_leaf(const X *a, const X *b, X *c, int n, int k, int m) {
+	if constexpr (K) n = k = m = K;
+	assert(n <= 96 && k <= 64 && m <= 96);
+	alignas(32) long long row[K ? 16 : 24][4];
+	X col[K ? 8 : 12][2], peak{};
+	constexpr int hi = (H + 65535) >> 16, limit = 2 * P - 64 * (2 * hi + 1) - 1;
+	static_assert(64ULL * hi * hi <= UINT32_MAX && limit > 0);
+	for (int z = 0; z < n / 4; ++z) _mm256_store_si256(reinterpret_cast<X *>(row[z]), bounded_totals(a + z * (k / 2), k, 1, peak));
+	for (int z = 0; z < m / 4; ++z) {
+		col[z / 2][z % 2] = bounded_totals(b + (z / 2) * k + z % 2, k, 2, peak);
+		if (_mm256_movemask_epi8(_mm256_cmpeq_epi32(peak, _mm256_min_epu32(peak, splat(limit)))) != -1) [[unlikely]]
+			return leaf<K>(a, b, c, n, k, m);
+	}
+	for (int j = 0; j < m / 8; ++j) {
+		for (int i = 0; i < n / 4; ++i) {
+			X s[4][2];
+#pragma GCC unroll 4
+			for (int u = 0; u < 4; ++u)
+				for (int v = 0; v < 2; ++v) s[u][v] = _mm256_add_epi64(_mm256_set1_epi64x(row[i][u]), col[j][v]);
+			accumulate(s, a + i * (k / 2), b + j * k, k / 2);
+#pragma GCC unroll 4
+			for (int u = 0; u < 4; ++u) c[i * (m / 2) + j * 4 + u] = finish(s[u][0], s[u][1]);
+		}
+	}
+}
+
+template <bool reuse = false>
+inline void run(X *__restrict a, X *__restrict b, X *__restrict c, int n, int k, int m, int depth, X *__restrict work) {
+	if constexpr (reuse) assert(n == k && k == m);
 	if (!depth) {
-		if (k == 64 && m == 64 && n == 64) return leaf<64>(a, b, c, 64, 64, 64);
+		if (k == 64 && m == 64 && n == 64) return bounded_leaf<64>(a, b, c, n, k, m);
+		if (k > 32 && k <= 64) return bounded_leaf<0>(a, b, c, n, k, m);
 		return leaf<0>(a, b, c, n, k, m);
 	}
 	n /= 2, m /= 2, k /= 2;
 	size_t l = size_t(n) * k / 8, r = size_t(m) * k / 8, h = size_t(n) * m / 8;
-	X *s = work, *t = s + l, *p = t + r;
-	const auto prod = [&](const X *x, const X *y, X *z) { run(x, y, z, n, k, m, depth - 1, p + h); };
+	X *s = reuse ? a + 2 * l : work, *t = reuse ? b + r : s + l;
+	X *p = reuse ? a : t + r, *scratch = reuse ? c + h : p + h;
+	const auto prod = [&](X *x, X *y, X *z) { run(x, y, z, n, k, m, depth - 1, scratch); };
 	for (size_t i = 0; i < l; ++i) s[i] = norm(sub(a[i], a[i + 2 * l]));
 	for (size_t i = 0; i < r; ++i) t[i] = norm(sub(b[i + 3 * r], b[i + r]));
 	prod(s, t, c + 2 * h);
 	prod(a, b, c);
-	for (size_t i = 0; i < l; ++i) s[i] = norm(add(a[i + 2 * l], a[i + 3 * l]));
-	for (size_t i = 0; i < r; ++i) t[i] = norm(sub(b[i + r], b[i]));
+	for (size_t i = 0; i < l; ++i) s[i] = norm(add(reuse ? sub(a[i], s[i]) : a[i + 2 * l], a[i + 3 * l]));
+	for (size_t i = 0; i < r; ++i) t[i] = norm(sub(reuse ? sub(b[i + 3 * r], t[i]) : b[i + r], b[i]));
 	prod(s, t, c + 3 * h);
 	for (size_t i = 0; i < l; ++i) s[i] = norm(sub(s[i], a[i]));
 	for (size_t i = 0; i < r; ++i) t[i] = norm(sub(b[i + 3 * r], t[i]));
+	if constexpr (reuse) scratch = b;
 	prod(s, t, p);
 	for (size_t i = 0; i < h; ++i) {
 		X x = plus(c[i], p[i]);
@@ -3090,9 +3148,9 @@ void pack(X *v, int n, int m, int depth, int i0, int j0, const T *a, int rows, i
 				X x0 = _mm256_unpacklo_epi64(a0, a1), x1 = _mm256_unpackhi_epi64(a0, a1);
 				X y0 = _mm256_unpacklo_epi64(a2, a3), y1 = _mm256_unpackhi_epi64(a2, a3);
 				*v++ = _mm256_permute2x128_si256(x0, y0, 0x20);
-				*v++ = _mm256_permute2x128_si256(x1, y1, 0x20);
-				*v++ = _mm256_permute2x128_si256(x0, y0, 0x31);
-				*v++ = _mm256_permute2x128_si256(x1, y1, 0x31);
+				if (j + 2 < m) *v++ = _mm256_permute2x128_si256(x1, y1, 0x20);
+				if (j + 4 < m) *v++ = _mm256_permute2x128_si256(x0, y0, 0x31);
+				if (j + 6 < m) *v++ = _mm256_permute2x128_si256(x1, y1, 0x31);
 			}
 	} else {
 		for (int j = 0; j < m; j += 8)
@@ -3119,9 +3177,9 @@ public:
 		assert(fits(h, inner, w));
 		depth = int(std::bit_width(unsigned(std::max({h, inner, w}) - 1) / 96));
 		d = 1 << depth;
-		n = pad(h, 4 * d), k = pad(inner, 8 * d), m = pad(w, 8 * d);
+		n = pad(h, 4 * d), k = pad(inner, 2 * d), m = pad(w, 8 * d);
 		l = size_t(n) * k, r = size_t(k) * m, c = size_t(n) * m;
-		size_t words = (l + r + c) * 4 / 3;
+		size_t words = n == k && k == m ? l + r + c : (l + r + c) * 4 / 3;
 		if constexpr (std::is_same_v<T, unsigned>) words = std::max(words, l + r + std::max(l, r));
 		memory = fps_detail::allocate_fps_words(words);
 		x = reinterpret_cast<X *>(memory.get()), y = x + l / 8, z = y + r / 8;
@@ -3133,7 +3191,8 @@ public:
 	void right(const T *b) { pack<false>(y, k, m, depth, 0, 0, b, inner, w); }
 	template <class Emit>
 	void multiply(Emit emit) {
-		run(x, y, z, n, k, m, depth, z + c / 8);
+		if (n == k && k == m) run<true>(x, y, z, n, k, m, depth, nullptr);
+		else run(x, y, z, n, k, m, depth, z + c / 8);
 		std::vector<const unsigned *> tiles(size_t(d) * d);
 		const int nr = n / d, nc = m / d;
 		auto map = [&](auto &&self, const X *src, int side, int i, int j) -> void {

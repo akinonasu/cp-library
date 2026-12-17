@@ -17,6 +17,12 @@ static void check(int n, int k, int m, int mode) {
 			if (mode == 3) v = i % 2 ? 0 : p - 1;
 			if (mode == 4) v = p / 2 + (&t == &b);
 			if (mode == 5) v = &t == &b ? mint::raw(p / 2 + i % 2).v % p : p / 2;
+			if (mode == 6) v = (5584u << 16) - 1;
+			if (mode == 7) v = p - (5583u << 16);
+			if (mode == 8) v = 5584u << 16;
+			if (mode == 9) v = (&t == &a ? i / k == 63 : i % m == 63) ? p / 2 : 1;
+			if (mode == 10) v = &t == &a ? (5584u << 16) - 1 : (i % m == 63 ? p / 2 + 1 : 1);
+			if (mode == 11) v = &t == &b ? (5584u << 16) - 1 : (i / k == 63 ? p / 2 + 1 : 1);
 			t.data()[i] = mint::word(v + (rng() & 1) * p);
 			raw[i] = t.data()[i].val();
 		}
@@ -32,6 +38,14 @@ static void check(int n, int k, int m, int mode) {
 	}
 #if CP_GCC_LINUX64
 	if (matrix_detail::winograd::fits(n, k, m)) {
+		if (mode >= 6) {
+			matrix_detail::winograd::Product<mint> packed(n, k, m);
+			packed.left(a.data());
+			packed.right(b.data());
+			packed.multiply([&](int i, std::span<const unsigned> row) {
+				for (int j = 0; j < m; ++j) assert(mint::word(row[j]) == c(i, j));
+			});
+		}
 		matrix_detail::winograd::Product<unsigned> plan(n, k, m);
 		auto left = plan.buffer(true);
 		std::copy(x.begin(), x.end(), left.begin());
@@ -50,11 +64,14 @@ static void check(int n, int k, int m, int mode) {
 }
 
 int main() {
-	for (auto [n, k, m] : std::array<std::array<int, 3>, 15>{
+	for (auto [n, k, m] : std::array<std::array<int, 3>, 20>{
 		std::array{0, 2, 3}, {2, 0, 3}, {2, 3, 0}, {1, 1, 1}, {127, 129, 130}, {128, 128, 128},
 		{129, 129, 129}, {130, 191, 145}, {144, 193, 255}, {257, 128, 151}, {129, 385, 128}, {128, 129, 513},
+		{128, 129, 128}, {128, 134, 128}, {128, 139, 128}, {253, 255, 241}, {353, 199, 336},
 		{192, 192, 384}, {249, 373, 198}, {257, 257, 257}})
 		check(n, k, m, 0);
+	for (int mode = 1; mode <= 11; ++mode) check(128, 128, 128, mode);
+	check(256, 256, 256, 2);
 	for (int mode = 1; mode <= 3; ++mode) check(192, 192, 384, mode);
 	for (int mode : {1, 4, 5}) check(192, 384, 192, mode);
 	Matrix<mint> a(512);

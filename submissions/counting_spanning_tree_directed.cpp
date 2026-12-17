@@ -812,7 +812,7 @@ struct ModularElimination {
 			reduce(r, mod);
 			__builtin_memcpy(dst + j, &r, sizeof(r));
 		}
-		if (j < length) scalar(dst + j, src, coeff, count, first + j, length - j);
+		if (j < length) (width == 16 && j + 8 <= length ? update256 : scalar)(dst + j, src, coeff, count, first + j, length - j);
 	}
 	[[gnu::target("avx2")]] static void update256(V *dst, Rows src, const V *coeff, int count, int first, int length) {
 		panel<8>(dst, src, coeff, count, first, length);

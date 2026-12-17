@@ -2638,8 +2638,9 @@ namespace fast_io_detail {
 #pragma GCC push_options
 _Pragma("GCC target(\"avx2\")")
 #pragma GCC optimize("O3")
+template <std::size_t block = fps_io_fields::kBlock>
 inline void write_fields(FastOutput &output, std::span<const unsigned> values) {
-	constexpr auto block = fps_io_fields::kBlock;
+	static_assert(block > 0);
 	alignas(32) char text[11 * block];
 	while (!values.empty()) {
 		const auto n = std::min(values.size(), block);
@@ -2669,7 +2670,10 @@ inline void write_fields(FastOutput &output, std::span<const unsigned> values) {
 #endif
 inline void write_residues(FastOutput &output, std::span<const unsigned> values) {
 #if CP_GCC_LINUX64
-	if (values.size() >= 256 && __builtin_cpu_supports("avx2")) return write_fields(output, values);
+	if (values.size() >= 64 && __builtin_cpu_supports("avx2")) {
+		if (values.size() <= 1024) return write_fields<1024>(output, values);
+		return write_fields(output, values);
+	}
 #endif
 	for (std::size_t i = 0; i < values.size(); ++i) {
 		output.write(values[i]);

@@ -87,11 +87,25 @@ inline X negative_totals(const X *b, int k, int step) {
 	return _mm256_sub_epi64(X{}, s);
 }
 
+[[gnu::always_inline]] inline void accumulate(X (&s)[4][2], const X *a, const X *b, int pairs) {
+#pragma GCC unroll 1
+	for (int h = 0; h < pairs; ++h) {
+		const X *yc = b + 2 * h;
+#pragma GCC unroll 4
+		for (int u = 0; u < 4; ++u) {
+			long long value;
+			std::memcpy(&value, reinterpret_cast<const char *>(a + h) + u * 8, 8);
+			X x = _mm256_set1_epi64x(value);
+			for (int v = 0; v < 2; ++v) s[u][v] = _mm256_add_epi64(s[u][v], pair(add(x, yc[v])));
+		}
+	}
+}
+
 template <int K>
 [[gnu::noinline]] void leaf(const X *a, const X *b, X *c, int n, int k, int m) {
 	static_assert(K == 0 || K == 64);
 	if constexpr (K) n = k = m = K;
-	assert(k <= 96 && m <= 96);
+	assert(n <= 96 && k <= 96 && m <= 96);
 	constexpr int groups = K ? 2 : 3;
 	X col[2 * groups * (K ? 8 : 12)];
 	for (int j = 0; j < m / 8; ++j)
@@ -112,17 +126,7 @@ template <int K>
 					for (int v = 0; v < 2; ++v) s[u][v] = _mm256_add_epi64(s[u][v], _mm256_add_epi64(r, col[2 * groups * j + t / 16 + v]));
 				}
 				const int pairs = min(16, (k - t) / 2);
-#pragma GCC unroll 1
-				for (int h = 0; h < pairs; ++h) {
-					const X *yc = b + j * k + t + 2 * h;
-#pragma GCC unroll 4
-					for (int u = 0; u < 4; ++u) {
-						long long value;
-						std::memcpy(&value, reinterpret_cast<const char *>(a + t / 2 + h) + u * 8, 8);
-						X x = _mm256_set1_epi64x(value);
-						for (int v = 0; v < 2; ++v) s[u][v] = _mm256_add_epi64(s[u][v], pair(add(x, yc[v])));
-					}
-				}
+				accumulate(s, a + t / 2, b + j * k + t, pairs);
 				if (t + 32 < k) for (auto &v : s) for (auto &x : v) x = fold(x);
 			}
 #pragma GCC unroll 4
@@ -131,24 +135,69 @@ template <int K>
 	}
 }
 
-inline void run(const X *__restrict a, const X *__restrict b, X *__restrict c, int n, int k, int m, int depth, X *__restrict work) {
+inline X bounded_totals(const X *a, int k, int step, X &peak) {
+	X acc{}, sum{};
+#pragma GCC unroll 4
+	for (int i = 0; i < k / 2; ++i) {
+		X x = a[i * step];
+		acc = _mm256_add_epi64(acc, pair(x));
+		X q = _mm256_srli_epi32(x, 16);
+		sum = add(sum, _mm256_madd_epi16(q, q));
+	}
+	peak = _mm256_max_epu32(peak, add(sum, _mm256_shuffle_epi32(sum, 0xb1)));
+	return _mm256_sub_epi64(X{}, acc);
+}
+
+template <int K>
+[[gnu::noinline]] void bounded_leaf(const X *a, const X *b, X *c, int n, int k, int m) {
+	if constexpr (K) n = k = m = K;
+	assert(n <= 96 && k <= 64 && m <= 96);
+	alignas(32) long long row[K ? 16 : 24][4];
+	X col[K ? 8 : 12][2], peak{};
+	constexpr int hi = (H + 65535) >> 16, limit = 2 * P - 64 * (2 * hi + 1) - 1;
+	static_assert(64ULL * hi * hi <= UINT32_MAX && limit > 0);
+	for (int z = 0; z < n / 4; ++z) _mm256_store_si256(reinterpret_cast<X *>(row[z]), bounded_totals(a + z * (k / 2), k, 1, peak));
+	for (int z = 0; z < m / 4; ++z) {
+		col[z / 2][z % 2] = bounded_totals(b + (z / 2) * k + z % 2, k, 2, peak);
+		if (_mm256_movemask_epi8(_mm256_cmpeq_epi32(peak, _mm256_min_epu32(peak, splat(limit)))) != -1) [[unlikely]]
+			return leaf<K>(a, b, c, n, k, m);
+	}
+	for (int j = 0; j < m / 8; ++j) {
+		for (int i = 0; i < n / 4; ++i) {
+			X s[4][2];
+#pragma GCC unroll 4
+			for (int u = 0; u < 4; ++u)
+				for (int v = 0; v < 2; ++v) s[u][v] = _mm256_add_epi64(_mm256_set1_epi64x(row[i][u]), col[j][v]);
+			accumulate(s, a + i * (k / 2), b + j * k, k / 2);
+#pragma GCC unroll 4
+			for (int u = 0; u < 4; ++u) c[i * (m / 2) + j * 4 + u] = finish(s[u][0], s[u][1]);
+		}
+	}
+}
+
+template <bool reuse = false>
+inline void run(X *__restrict a, X *__restrict b, X *__restrict c, int n, int k, int m, int depth, X *__restrict work) {
+	if constexpr (reuse) assert(n == k && k == m);
 	if (!depth) {
-		if (k == 64 && m == 64 && n == 64) return leaf<64>(a, b, c, 64, 64, 64);
+		if (k == 64 && m == 64 && n == 64) return bounded_leaf<64>(a, b, c, n, k, m);
+		if (k > 32 && k <= 64) return bounded_leaf<0>(a, b, c, n, k, m);
 		return leaf<0>(a, b, c, n, k, m);
 	}
 	n /= 2, m /= 2, k /= 2;
 	size_t l = size_t(n) * k / 8, r = size_t(m) * k / 8, h = size_t(n) * m / 8;
-	X *s = work, *t = s + l, *p = t + r;
-	const auto prod = [&](const X *x, const X *y, X *z) { run(x, y, z, n, k, m, depth - 1, p + h); };
+	X *s = reuse ? a + 2 * l : work, *t = reuse ? b + r : s + l;
+	X *p = reuse ? a : t + r, *scratch = reuse ? c + h : p + h;
+	const auto prod = [&](X *x, X *y, X *z) { run(x, y, z, n, k, m, depth - 1, scratch); };
 	for (size_t i = 0; i < l; ++i) s[i] = norm(sub(a[i], a[i + 2 * l]));
 	for (size_t i = 0; i < r; ++i) t[i] = norm(sub(b[i + 3 * r], b[i + r]));
 	prod(s, t, c + 2 * h);
 	prod(a, b, c);
-	for (size_t i = 0; i < l; ++i) s[i] = norm(add(a[i + 2 * l], a[i + 3 * l]));
-	for (size_t i = 0; i < r; ++i) t[i] = norm(sub(b[i + r], b[i]));
+	for (size_t i = 0; i < l; ++i) s[i] = norm(add(reuse ? sub(a[i], s[i]) : a[i + 2 * l], a[i + 3 * l]));
+	for (size_t i = 0; i < r; ++i) t[i] = norm(sub(reuse ? sub(b[i + 3 * r], t[i]) : b[i + r], b[i]));
 	prod(s, t, c + 3 * h);
 	for (size_t i = 0; i < l; ++i) s[i] = norm(sub(s[i], a[i]));
 	for (size_t i = 0; i < r; ++i) t[i] = norm(sub(b[i + 3 * r], t[i]));
+	if constexpr (reuse) scratch = b;
 	prod(s, t, p);
 	for (size_t i = 0; i < h; ++i) {
 		X x = plus(c[i], p[i]);
@@ -191,9 +240,9 @@ void pack(X *v, int n, int m, int depth, int i0, int j0, const T *a, int rows, i
 				X x0 = _mm256_unpacklo_epi64(a0, a1), x1 = _mm256_unpackhi_epi64(a0, a1);
 				X y0 = _mm256_unpacklo_epi64(a2, a3), y1 = _mm256_unpackhi_epi64(a2, a3);
 				*v++ = _mm256_permute2x128_si256(x0, y0, 0x20);
-				*v++ = _mm256_permute2x128_si256(x1, y1, 0x20);
-				*v++ = _mm256_permute2x128_si256(x0, y0, 0x31);
-				*v++ = _mm256_permute2x128_si256(x1, y1, 0x31);
+				if (j + 2 < m) *v++ = _mm256_permute2x128_si256(x1, y1, 0x20);
+				if (j + 4 < m) *v++ = _mm256_permute2x128_si256(x0, y0, 0x31);
+				if (j + 6 < m) *v++ = _mm256_permute2x128_si256(x1, y1, 0x31);
 			}
 	} else {
 		for (int j = 0; j < m; j += 8)
@@ -220,9 +269,9 @@ public:
 		assert(fits(h, inner, w));
 		depth = int(std::bit_width(unsigned(std::max({h, inner, w}) - 1) / 96));
 		d = 1 << depth;
-		n = pad(h, 4 * d), k = pad(inner, 8 * d), m = pad(w, 8 * d);
+		n = pad(h, 4 * d), k = pad(inner, 2 * d), m = pad(w, 8 * d);
 		l = size_t(n) * k, r = size_t(k) * m, c = size_t(n) * m;
-		size_t words = (l + r + c) * 4 / 3;
+		size_t words = n == k && k == m ? l + r + c : (l + r + c) * 4 / 3;
 		if constexpr (std::is_same_v<T, unsigned>) words = std::max(words, l + r + std::max(l, r));
 		memory = fps_detail::allocate_fps_words(words);
 		x = reinterpret_cast<X *>(memory.get()), y = x + l / 8, z = y + r / 8;
@@ -234,7 +283,8 @@ public:
 	void right(const T *b) { pack<false>(y, k, m, depth, 0, 0, b, inner, w); }
 	template <class Emit>
 	void multiply(Emit emit) {
-		run(x, y, z, n, k, m, depth, z + c / 8);
+		if (n == k && k == m) run<true>(x, y, z, n, k, m, depth, nullptr);
+		else run(x, y, z, n, k, m, depth, z + c / 8);
 		std::vector<const unsigned *> tiles(size_t(d) * d);
 		const int nr = n / d, nc = m / d;
 		auto map = [&](auto &&self, const X *src, int side, int i, int j) -> void {

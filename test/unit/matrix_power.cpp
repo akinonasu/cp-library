@@ -36,11 +36,36 @@ void check(const Matrix<T> &a, std::uint64_t k) {
 }
 
 template <class T>
+void check_polynomial_square(int d) {
+	using Power = matrix_detail::FrobeniusPower<T>;
+	std::mt19937 random(271828);
+	std::vector<std::uint32_t> r(d);
+	for (auto &v : r) v = random() % T::mod();
+	std::vector<T> p(d);
+	p[0] = 1;
+	constexpr std::uint64_t k = 0xf9b0df722e054927ULL;
+	for (int bit = 63; bit >= 0; --bit) {
+		std::vector<T> q(2 * d);
+		const int shift = (k >> bit) & 1;
+		for (int i = 0; i < d; ++i)
+			for (int j = 0; j < d; ++j) q[i + j + shift] += p[i] * p[j];
+		for (int i = 2 * d - 1; i >= d; --i)
+			for (int j = 0; j < d; ++j) q[i - d + j] += q[i] * T::raw(r[j]);
+		std::copy_n(q.begin(), d, p.begin());
+	}
+	auto actual = Power::power(r, k);
+	assert(int(actual.size()) == d);
+	for (int i = 0; i < d; ++i) assert(actual[i] == p[i].val());
+}
+
+template <class T>
 void modular() {
 	std::mt19937_64 coefficients(7365);
 	std::mt19937_64 random(9982);
 	using Power = matrix_detail::FrobeniusPower<T>;
 	using Ops = typename Power::Ops;
+	for (int d : {Power::count - 1, Power::count, Power::count + 1, 2 * Power::count + 3, 67})
+		check_polynomial_square<T>(d);
 	for (int d : {1, 2, 4, 9, 15, 16, 17, 31, 32, 33, 64, 65}) {
 		std::vector<std::uint32_t> r(d), p(d);
 		for (int i = 0; i < d; ++i) r[i] = i % 2 ? T::mod() - 1 : coefficients() % T::mod();
@@ -97,8 +122,18 @@ void mixed_blocks() {
 	}
 	auto k = std::numeric_limits<std::uint64_t>::max();
 	auto expected = reference_power(a, k);
-	auto result = matrix_detail::FrobeniusPower<mint>({a.data(), n * n}, n).run(k);
+	matrix_detail::FrobeniusPower<mint> f({a.data(), n * n}, n);
+	auto result = f.run(k);
 	assert(result && std::equal(result->begin(), result->end(), expected.data()));
+	std::vector<mint> poly{1};
+	for (int i = 0; i < n; ++i) {
+		poly.push_back(0);
+		for (int j = i + 1; j > 0; --j) poly[j] = poly[j - 1] - 7 * poly[j];
+		poly[0] *= -7;
+	}
+	assert(f.characteristic() == poly);
+	result = f.run(1);
+	assert(result && std::equal(result->begin(), result->end(), a.data()));
 	assert(a.pow(k) == expected);
 }
 
@@ -133,8 +168,8 @@ int main() {
 	modular<RecurrenceModint<3>>();
 	modular<RecurrenceModint<1000000007>>();
 	modular<RecurrenceModint<2147483647>>();
-	std::vector<mint> jordan{1, 1, 0, 1};
-	matrix_detail::FrobeniusPower<mint> failed(jordan, 2);
+	std::vector<mint> jordan{1, 0, 1, 1, 1, 0, 0, 0, 1};
+	matrix_detail::FrobeniusPower<mint> failed(jordan, 3);
 	failed.random = 0;
 	assert(!failed.run(3));
 	check(Matrix<mint>{ {1, 1}, {0, 1} }, 3);
