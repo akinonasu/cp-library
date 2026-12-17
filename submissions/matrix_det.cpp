@@ -1546,12 +1546,13 @@ struct ModularElimination {
 		U x = U(_mm256_loadu_si256((const X *)a));
 		return X(x - ((x > mod / 2) & mod));
 	}
-	[[gnu::target("avx2")]] static int update_rows(V *a, int n, int stride, Rows src, Rows f, int first) {
+	[[gnu::target("avx2")]] static int update_rows(V *a, int n, int stride, Rows src, V **f, int first) {
 		constexpr int tile = 512;
 		const V start = first;
 		first -= (first - stride) & 7;
 		const int len = stride - first;
 		n -= n % 4;
+		for (int k = 0; k < batch; ++k) Ops::scale(f[k], n, (1ULL << 32) % mod);
 		for (int l = 0; l < len; l += tile) {
 			X b[tile / 8][batch + 2];
 			int cols = min(tile, len - l) / 8;
@@ -1573,9 +1574,9 @@ struct ModularElimination {
 				int64_t sum[4]{};
 				for (int u = 0; u < 4; ++u) {
 					for (int k = 0; k < batch; ++k) {
-						int x = (uint64_t(f[k][i + u]) << 32) % mod;
+						V x = f[k][i + u];
 						any |= x;
-						r[u][k] = x > int(mod / 2) ? x - int(mod) : x;
+						r[u][k] = center<mod>(x);
 					}
 					for (int k = 0; k < batch; k += 2) sum[u] += int64_t(r[u][k]) * r[u][k + 1];
 				}
@@ -1605,6 +1606,7 @@ struct ModularElimination {
 	}
 #endif
 	static Elimination<Ops> run(vector<V> &a, int h, int stride, int columns, bool reduced) {
+		auto at = [&](size_t i) { return a.data() + i * stride; };
 		Elimination<Ops> result;
 		result.pivots.reserve(min(h, columns));
 		vector<V> factors(size_t(h) * batch);
@@ -1617,16 +1619,16 @@ struct ModularElimination {
 			for (int col = first; col < end && rank < h; ++col) {
 				int p = rank, done = rank - start;
 				V *v = f[done] = factors.data() + size_t(done) * h;
-				for (int i = rank; i < h; ++i) v[i] = std::exchange(a[size_t(i) * stride + col], V{});
+				for (int i = rank; i < h; ++i) v[i] = std::exchange(at(i)[col], V{});
 				if (active) {
 					for (int k = 0; k < done; ++k) c[k] = source[k][col];
 					update(v + rank, f, c, done, rank, h - rank);
 				}
 				while (p < h && !v[p]) ++p;
 				if (p == h) continue;
-				V *row = a.data() + size_t(rank) * stride;
+				V *row = at(rank);
 				if (p != rank) {
-					std::swap_ranges(row + col + 1, row + stride, a.data() + size_t(p) * stride + col + 1);
+					std::swap_ranges(row + col + 1, row + stride, at(p) + col + 1);
 					result.determinant = Ops::neg(result.determinant);
 				}
 				V pivot = std::exchange(v[p], v[rank]);
@@ -1648,11 +1650,11 @@ struct ModularElimination {
 #if CP_GCC_LINUX64
 			if constexpr (mod < (1u << 30) && mod % 2)
 				if (count == batch && stride - end >= 24 && h - rank >= 16 && avx2())
-					next = update_rows(a.data() + size_t(rank) * stride, h - rank, stride, source, f, end);
+					next = update_rows(at(rank), h - rank, stride, source, f, end);
 #endif
 			for (int i = next; i < h - rank; ++i) {
 				for (int k = 0; k < count; ++k) c[k] = f[k][i];
-				update(a.data() + size_t(rank + i) * stride + end, source, c, count, end, stride - end);
+				update(at(rank + i) + end, source, c, count, end, stride - end);
 			}
 		}
 		bool full = rank == columns;
@@ -1660,17 +1662,17 @@ struct ModularElimination {
 			int start = std::max(0, end - batch);
 			for (int k = end - 1; k >= start; --k) {
 				int col = result.pivots[k], first = full ? columns : col + 1;
-				const V *row = a.data() + size_t(k) * stride;
+				const V *row = at(k);
 				for (int i = start; i < k; ++i) {
-					V *dst = a.data() + size_t(i) * stride;
+					V *dst = at(i);
 					if (V x = dst[col]) Ops::axpy(dst + first, row + first, stride - first, Ops::neg(x));
 					dst[col] = 0;
 				}
 			}
 			int first = full ? columns : result.pivots[start] + 1;
-			for (int k = start; k < end; ++k) source[k - start] = a.data() + size_t(k) * stride;
+			for (int k = start; k < end; ++k) source[k - start] = at(k);
 			for (int i = 0; i < start; ++i) {
-				V *dst = a.data() + size_t(i) * stride;
+				V *dst = at(i);
 				for (int k = start; k < end; ++k) c[k - start] = Ops::neg(dst[result.pivots[k]]);
 				update(dst + first, source, c, end - start, first, stride - first);
 				for (int k = start; k < end; ++k) dst[result.pivots[k]] = 0;

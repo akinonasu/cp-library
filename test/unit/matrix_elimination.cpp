@@ -16,10 +16,10 @@ struct Mod {
 };
 
 template <std::uint32_t P>
-void wide_panel(int width) {
+void wide_panel(int width, int n) {
 	using Ops = matrix_detail::ModularField<Mod<P>>;
 	using Engine = matrix_detail::ModularElimination<Ops>;
-	constexpr int n = 51, cols = 32;
+	constexpr int cols = 32;
 	std::vector<std::uint32_t> a(n * width);
 	const auto scale = Ops::inv((1ULL << 32) % P);
 	for (int i = 0; i < n; ++i) {
@@ -104,8 +104,8 @@ int main() {
 	check<998244353>();
 	check<1000000007>();
 	check<2147483647>();
-	for (int width = 528; width <= 535; ++width) {
-		wide_panel<998244353>(width);
-		wide_panel<1073741789>(width);
+	for (int width = 528; width <= 535; ++width) for (int n = 48; n <= 51; ++n) {
+		wide_panel<998244353>(width, n);
+		wide_panel<1073741789>(width, n);
 	}
 }
