@@ -233,6 +233,85 @@ inline void run(X *__restrict a, X *__restrict b, X *__restrict c, int n, int k,
 	for (size_t i = 0; i < h; ++i) c[i] = plus(c[i], p[i]);
 }
 
+template <bool flip>
+[[gnu::noinline]] inline void partial_product(X *a, X *b, X *c, int n, int depth) {
+	if (!depth) return run(a, b, c, n, n, n, 0, nullptr);
+	n /= 2;
+	const size_t h = size_t(n) * n / 8;
+	auto left = flip ? b : a, right = flip ? a : b;
+	const size_t q = flip ? 2 * h : h, r = flip ? h : 2 * h;
+	X *a0 = left, *a1 = left + q, *a2 = left + r, *a3 = left + 3 * h;
+	X *b0 = right, *b1 = right + q, *b2 = right + r, *b3 = right + 3 * h;
+	X *c0 = c, *c1 = c + q, *c2 = c + r, *c3 = c + 3 * h;
+	auto product = [&](X *u, X *v, X *z, X *scratch) {
+		run(flip ? v : u, flip ? u : v, z, n, n, n, depth - 1, scratch);
+	};
+	for (size_t i = 0; i < h; ++i) c3[i] = norm(sub(a0[i], a2[i]));
+	for (size_t i = 0; i < h; ++i) c1[i] = norm(sub(b3[i], b1[i]));
+	product(c3, c1, c2, c0);
+	for (size_t i = 0; i < h; ++i) b1[i] = norm(sub(b1[i], b0[i]));
+	product(a0, b0, c0, c1);
+	for (size_t i = 0; i < h; ++i) c3[i] = norm(sub(a3[i], c3[i]));
+	for (size_t i = 0; i < h; ++i) b1[i] = norm(sub(b3[i], b1[i]));
+	product(c3, b1, c1, b0);
+	product(a1, b2, b0, c3);
+	for (size_t i = 0; i < h; ++i) {
+		c1[i] = plus(c0[i], c1[i]);
+		c2[i] = plus(c2[i], c1[i]);
+		c0[i] = plus(c0[i], b0[i]);
+	}
+	for (size_t i = 0; i < h; ++i) c3[i] = norm(sub(a1[i], norm(sub(add(a2[i], a3[i]), a0[i]))));
+	for (size_t i = 0; i < h; ++i) {
+		b2[i] = norm(sub(b1[i], b2[i]));
+		b1[i] = norm(sub(b3[i], b1[i]));
+	}
+	run<true>(flip ? b3 : c3, flip ? c3 : b3, b0, n, n, n, depth - 1, nullptr);
+	for (size_t i = 0; i < h; ++i) c1[i] = plus(c1[i], b0[i]);
+	for (size_t i = 0; i < h; ++i) b3[i] = norm(add(a2[i], a3[i]));
+	product(b3, b1, c3, b0);
+	for (size_t i = 0; i < h; ++i) {
+		c1[i] = plus(c1[i], c3[i]);
+		c3[i] = plus(c2[i], c3[i]);
+	}
+	product(a3, b2, b0, b1);
+	for (size_t i = 0; i < h; ++i) c2[i] = minus(c2[i], b0[i]);
+}
+
+[[gnu::noinline]] inline void compact_product(X *a, X *b, X *z, int n, int depth) {
+	n /= 2;
+	--depth;
+	const size_t h = size_t(n) * n / 8;
+	X *a0 = a, *a1 = a + h, *a2 = a + 2 * h, *a3 = a + 3 * h;
+	X *b0 = b, *b1 = b + h, *b2 = b + 2 * h, *b3 = b + 3 * h;
+	X *c0 = z + h, *c1 = a2, *c2 = z, *c3 = b0;
+	for (size_t i = 0; i < h; ++i) a2[i] = norm(sub(a0[i], a2[i]));
+	for (size_t i = 0; i < h; ++i) b1[i] = norm(sub(b3[i], b1[i]));
+	run(a2, b1, c2, n, n, n, depth, c0);
+	for (size_t i = 0; i < h; ++i) b1[i] = norm(sub(sub(b3[i], b1[i]), b0[i]));
+	partial_product<false>(a0, b0, c0, n, depth);
+	for (size_t i = 0; i < h; ++i) {
+		a2[i] = norm(add(sub(a0[i], a2[i]), a3[i]));
+		a0[i] = norm(sub(a2[i], a0[i]));
+	}
+	partial_product<true>(a2, b1, c3, n, depth);
+	for (size_t i = 0; i < h; ++i) a1[i] = norm(sub(a1[i], a0[i]));
+	for (size_t i = 0; i < h; ++i) b1[i] = norm(sub(b3[i], b1[i]));
+	partial_product<false>(a1, b3, c1, n, depth);
+	for (size_t i = 0; i < h; ++i) a1[i] = norm(add(a1[i], a0[i]));
+	partial_product<true>(a0, b1, b3, n, depth);
+	for (size_t i = 0; i < h; ++i) {
+		X u = plus(c0[i], b3[i]);
+		c2[i] = plus(c2[i], u);
+		c1[i] = plus(plus(c1[i], u), c3[i]);
+		c3[i] = plus(c3[i], c2[i]);
+	}
+	for (size_t i = 0; i < h; ++i) b1[i] = norm(sub(b1[i], b2[i]));
+	run(a3, b1, b3, n, n, n, depth, a0);
+	for (size_t i = 0; i < h; ++i) c2[i] = minus(c2[i], b3[i]);
+	run(a1, b2, b3, n, n, n, depth, a0);
+	for (size_t i = 0; i < h; ++i) c0[i] = plus(c0[i], b3[i]);
+}
+
 template <bool left, class T>
 void pack(X *v, int n, int m, int depth, int i0, int j0, const T *a, int rows, int cols) {
 	if (depth) {
@@ -279,8 +358,18 @@ class Product {
 	int h, inner, w, depth, d, n, k, m;
 	size_t l, r, c;
 	fps_detail::FpsWords memory;
-	X *x, *y, *z;
+	X *x = nullptr, *y = nullptr, *z;
 	static int pad(int a, int unit) { return (a + unit - 1) / unit * unit; }
+	bool square() const { return n == k && k == m; }
+
+	X *input(bool left) {
+		if (!x) {
+			x = reinterpret_cast<X *>(memory.get());
+			y = x + l / 8;
+			if (!left && square()) std::swap(x, y);
+		}
+		return left ? x : y;
+	}
 
 public:
 	Product(int rows, int width, int cols) : h(rows), inner(width), w(cols) {
@@ -288,22 +377,27 @@ public:
 		depth = int(std::bit_width(unsigned(std::max({h, inner, w}) - 1) / 96));
 		d = 1 << depth;
 		n = pad(h, 4 * d), k = pad(inner, 2 * d), m = pad(w, 8 * d);
-		if (n == k && k == m && k == 96 * d) ++depth, d *= 2;
+		if (square() && k == 96 * d) ++depth, d *= 2;
 		l = size_t(n) * k, r = size_t(k) * m, c = size_t(n) * m;
-		size_t tail = c;
-		if (n != k || k != m) tail += (l + r + c) / 12 + (c > l ? c / 4 : 0);
-		if constexpr (std::is_same_v<T, unsigned>) tail = std::max({tail, l, r});
+		size_t tail = c / 2;
+		if (!square()) {
+			tail = c + (l + r + c) / 12 + (c > l ? c / 4 : 0);
+			if constexpr (std::is_same_v<T, unsigned>) tail = std::max({tail, l, r});
+		}
 		memory = fps_detail::allocate_fps_words(l + r + tail);
-		x = reinterpret_cast<X *>(memory.get()), y = x + l / 8, z = y + r / 8;
+		z = reinterpret_cast<X *>(memory.get() + l + r);
 	}
 	std::span<unsigned> buffer(bool first) requires std::is_same_v<T, unsigned> {
-		return {memory.get() + l + r, size_t(inner) * (first ? h : w)};
+		const size_t used = size_t(inner) * (first ? h : w);
+		const auto offset = square() ? l + r + c / 2 - used : l + r;
+		return {memory.get() + offset, used};
 	}
-	void left(const T *a) { pack<true>(x, n, k, depth, 0, 0, a, h, inner); }
-	void right(const T *b) { pack<false>(y, k, m, depth, 0, 0, b, inner, w); }
+	void left(const T *a) { pack<true>(input(true), n, k, depth, 0, 0, a, h, inner); }
+	void right(const T *b) { pack<false>(input(false), k, m, depth, 0, 0, b, inner, w); }
 	template <class Emit>
 	void multiply(Emit emit) {
-		if (n == k && k == m) run<true>(x, y, z, n, k, m, depth, nullptr);
+		assert(x && y);
+		if (square()) compact_product(x, y, z, n, depth);
 		else run<true>(x, y, z, n, k, m, depth, z + c / 8);
 		std::vector<const unsigned *> tiles(size_t(d) * d);
 		const int nr = n / d, nc = m / d;
@@ -315,8 +409,13 @@ public:
 			for (int q = 0; q < 4; ++q)
 				self(self, src + size_t(q) * nr * nc * side * side / 32, side / 2, i + q / 2 * (side / 2), j + q % 2 * (side / 2));
 		};
-		map(map, z, d, 0, 0);
-		unsigned *row = memory.get();
+		if (square()) {
+			map(map, z + c / 32, d / 2, 0, 0);
+			map(map, x + c / 16, d / 2, 0, d / 2);
+			map(map, z, d / 2, d / 2, 0);
+			map(map, y, d / 2, d / 2, d / 2);
+		} else map(map, z, d, 0, 0);
+		unsigned *row = reinterpret_cast<unsigned *>(x);
 		for (int i = 0; i < h; ++i) {
 			for (int j = 0; j < d; ++j) {
 				const auto *from = tiles[size_t(i / nr) * d + j];

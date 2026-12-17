@@ -49,19 +49,23 @@ static void check(int n, int k, int m, int mode) {
 				for (int j = 0; j < m; ++j) assert(row[j] < 2 * p && mint::word(row[j]) == c(i, j));
 			});
 		}
-		matrix_detail::winograd::Product<unsigned> plan(n, k, m);
-		auto left = plan.buffer(true);
-		std::copy(x.begin(), x.end(), left.begin());
-		plan.left(left.data());
-		auto right = plan.buffer(false);
-		std::copy(y.begin(), y.end(), right.begin());
-		plan.right(right.data());
-		int rows = 0;
-		plan.multiply([&](int i, std::span<const unsigned> row) {
-			assert(i == rows++ && int(row.size()) == m);
-			for (int j = 0; j < m; ++j) assert(row[j] == c(i, j).val());
-		});
-		assert(rows == n);
+		for (bool left_first : {true, false}) {
+			matrix_detail::winograd::Product<unsigned> plan(n, k, m);
+			for (bool left : {left_first, !left_first}) {
+				auto buffer = plan.buffer(left);
+				const auto &values = left ? x : y;
+				assert(buffer.size() == values.size());
+				std::copy(values.begin(), values.end(), buffer.begin());
+				if (left) plan.left(buffer.data());
+				else plan.right(buffer.data());
+			}
+			int rows = 0;
+			plan.multiply([&](int i, std::span<const unsigned> row) {
+				assert(i == rows++ && int(row.size()) == m);
+				for (int j = 0; j < m; ++j) assert(row[j] == c(i, j).val());
+			});
+			assert(rows == n);
+		}
 	}
 #endif
 }
@@ -80,6 +84,8 @@ int main() {
 	check(144, 149, 160, 2);
 	check(191, 190, 189, 6);
 	check(192, 192, 192, 0);
+	check(241, 249, 225, 0);
+	check(319, 313, 320, 6);
 	check(512, 128, 512, 9);
 	check(128, 512, 128, 10);
 	check(256, 256, 256, 2);
