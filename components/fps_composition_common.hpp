@@ -13,46 +13,6 @@ using Word = std::uint32_t;
 using Words = std::span<Word>;
 using ConstWords = std::span<const Word>;
 using std::size_t, blocked_poly::Arena, blocked_poly::Transform, blocked_poly::Half, blocked_poly::kModulus;
-namespace kernels {
-using Vec = __m256i;
-namespace column_detail = blocked_poly::detail;
-
-template<bool Inverse>
-[[gnu::noinline]] void columns(Vec *a, size_t h, size_t width,
-		const Word *x, const Word *y) {
-	using namespace column_detail;
-	const Factor wx(x[0], x[8]), wy(y[0], y[8]), wz(y[1], y[9]);
-	for (size_t c = 0; c < h; c += 2 * width)
-		for (size_t j = c; j < c + width; ++j) {
-			const Vec f0 = a[j], f1 = a[j + h], f2 = a[j + 2 * h], f3 = a[j + 3 * h];
-			if constexpr (Inverse) {
-				const Vec ab = low(add(f0, f1)), cd = low(add(f2, f3));
-				const Vec amb = times(diff(f0, f1), wy), cmd = times(diff(f2, f3), wz);
-				a[j] = low(add(ab, cd)), a[j + h] = low(add(amb, cmd));
-				a[j + 2 * h] = times(diff(ab, cd), wx), a[j + 3 * h] = times(diff(amb, cmd), wx);
-			} else {
-				const Vec lo = low(f0), hi = low(f1), xc = times(f2, wx), xd = times(f3, wx);
-				const Vec ac = low(add(lo, xc)), amc = low_difference(lo, xc);
-				const Vec bd = times(add(hi, xd), wy), bmd = times(diff(hi, xd), wz);
-				a[j] = add(ac, bd), a[j + h] = diff(ac, bd);
-				a[j + 2 * h] = add(amc, bmd), a[j + 3 * h] = diff(amc, bmd);
-			}
-		}
-}
-inline void forward_columns(Vec *a, size_t h, size_t width, const Word *x, const Word *y) {
-	columns<false>(a, h, width, x, y);
-}
-inline void inverse_columns(Vec *a, size_t h, size_t width, const Word *x, const Word *y) {
-	columns<true>(a, h, width, x, y);
-}
-inline void forward_even_columns(Vec *a, size_t h, const Word *x, const Word *y) {
-	columns<false>(a, h, 1, x, y);
-}
-inline void inverse_even_columns(Vec *a, size_t h, const Word *x, const Word *y) {
-	columns<true>(a, h, 1, x, y);
-}
-}
-
 namespace detail {
 using namespace blocked_poly::detail;
 using blocked_poly::detail::times;
@@ -198,11 +158,17 @@ template <int kParity>
 	for (int k = 0; k < 4; ++k) out[k] = low(reduce_sums(even[k], odd[k]));
 }
 
+[[gnu::always_inline]] inline void save_leaves(Word* q, const Vec (&c)[8]) {
+#pragma GCC unroll 8
+	for (int i = 0; i < 8; ++i) store(q + 16 * i, i % 2 ? _mm256_sub_epi32(broadcast(kP), c[i]) : c[i]);
+}
+
 template <bool kNumerator>
 struct FirstLevelProducts {
 	static constexpr int kOutputs = kNumerator ? 5 : 3;
 	const Tables* tables;
-	const Word *q1, *q2, *p1;
+	Word *q1, *q2;
+	const Word *p1;
 	Word* out[kOutputs];
 
 	[[gnu::flatten]] void pairs(size_t k) const {
@@ -219,6 +185,7 @@ struct FirstLevelProducts {
 		Vec c1[8], c2[8], a[8], t1[8], t2[8];
 		load_leaves(q1 + at, c1), load_leaves(q2 + at, c2);
 		if constexpr (kNumerator) load_leaves(p1 + at, a);
+		else save_leaves(q1 + at, c1), save_leaves(q2 + at, c2);
 		scaled_leaves<kNegative>(c1, s, kNumerator ? 2 : 4, t1);
 		scaled_leaves<kNegative>(c2, s, 1, t2);
 		graeffe_leaf(c1, t1, r[0]);
@@ -235,6 +202,7 @@ inline Word graeffe_scale(int lg) {
 	return blocked_ntt::detail::multiply_mod(kInverseScales[0][lg], Word((std::uint64_t(1) << 31) % kP));
 }
 
+template <bool save_transposed>
 struct LevelBottom {
 	static constexpr bool kForward = true, kInverse = false;
 	const Tables* tables;
@@ -246,7 +214,7 @@ struct LevelBottom {
 			for (size_t i = 0; i < count; i += 4) pairs(a + 32 * i, 2 * (first + i));
 	}
 
-	[[gnu::flatten]] void pairs(const Word* q, size_t k) const {
+	[[gnu::flatten]] void pairs(Word* q, size_t k) const {
 		const PairWeights weights(*tables, k);
 		Vec va[4], vb[4];
 		leaves<false>(q, weights.s, va);
@@ -255,9 +223,10 @@ struct LevelBottom {
 	}
 
 	template <bool kNegative>
-	[[gnu::noinline, gnu::flatten]] static void leaves(const Word* q, const Factors& s, Vec (&v)[4]) {
+	[[gnu::noinline, gnu::flatten]] static void leaves(Word* q, const Factors& s, Vec (&v)[4]) {
 		Vec c[8], tc[8];
 		load_leaves(q, c);
+		if constexpr (save_transposed) save_leaves(q, c);
 		scaled_leaves<kNegative>(c, s, 4, tc);
 		graeffe_leaf(c, tc, v);
 	}
@@ -271,154 +240,6 @@ void forward_with(Words a, size_t size, const Tables& tables, const Bottom& bott
 template <class Bottom>
 void inverse_with(Words a, const Tables& tables, const Bottom& bottom, Word scale, Half output) {
 	transform_with(a, Source(nullptr, 0, 0), bottom, tables.roots, tables.inverse_roots, scale, output);
-}
-
-inline void forward_columns(Word* a, size_t h, size_t b, const Word* roots, size_t k) {
-	Vec* const v = reinterpret_cast<Vec*>(a);
-	if (b == 0) return kernels::forward_even_columns(v, h, roots + slot(k), roots + slot(2 * k));
-	kernels::forward_columns(v, h, size_t(1) << b, roots + slot(k), roots + slot(2 * k));
-}
-
-inline void inverse_columns(Word* a, size_t h, size_t b, const Word* inverse_roots,
-							size_t k) {
-	Vec* const v = reinterpret_cast<Vec*>(a);
-	if (b == 0) return kernels::inverse_even_columns(v, h, inverse_roots + slot(k), inverse_roots + slot(2 * k));
-	kernels::inverse_columns(v, h, size_t(1) << b, inverse_roots + slot(k), inverse_roots + slot(2 * k));
-}
-
-inline void forward_half(Word* a, size_t h, bool high, const Group& w) {
-	for (Word* x = a; x < a + 8 * h; x += 8) {
-		const Vec u = low(load(x));
-		if (high) {
-			const Vec b = load(x + 8 * h), yb = times(b, w.y), zb = times(b, w.z);
-			store(x, add(u, yb)), store(x + 8 * h, diff(u, yb));
-			store(x + 16 * h, add(u, zb)), store(x + 24 * h, diff(u, zb));
-		} else {
-			const Vec xc = times(load(x + 16 * h), w.x), sum = low(add(u, xc)), difference = low_difference(u, xc);
-			store(x, sum), store(x + 8 * h, sum), store(x + 16 * h, difference), store(x + 24 * h, difference);
-		}
-	}
-}
-
-inline void inverse_half(Word* a, size_t h, bool high, const Group& w) {
-	for (Word* x = a; x < a + 8 * h; x += 8) {
-		const Vec f0 = load(x), f1 = load(x + 8 * h), f2 = load(x + 16 * h), f3 = load(x + 24 * h);
-		const Vec ab = low(add(f0, f1)), cd = low(add(f2, f3));
-		store(x, low(add(ab, cd)));
-		if (high) store(x + 8 * h, low(add(times(diff(f0, f1), w.y), times(diff(f2, f3), w.z))));
-		else store(x + 16 * h, times(diff(ab, cd), w.x));
-	}
-}
-
-template <class Bottom>
-class Pruned {
-public:
-	Pruned(const Tables& tables, const Bottom& bottom, size_t b)
-		: recursion_(tables.roots, tables.inverse_roots, bottom), tables_(tables), b_(b) {}
-
-	void forward(Word* a, size_t nv, size_t k) const {
-		const size_t h = nv / 4, low = size_t(std::countr_zero(h));
-		if (nv <= kForwardFull || low + 1 < b_) return recursion_.visit(a, nv, k);
-		if (low > b_) {
-			forward_columns(a, h, b_, tables_.roots, k);
-			for (size_t t = 0; t < 4; ++t) forward(a + 8 * t * h, h, 4 * k + t);
-			return;
-		}
-		forward_half(a, h, low + 1 == b_, Group(tables_.roots, k));
-		for (size_t t = 0; t < 4; ++t) recursion_.visit(a + 8 * t * h, h, 4 * k + t);
-	}
-
-	void inverse(Word* a, size_t nv, size_t k) const {
-		const size_t h = nv / 4, low = size_t(std::countr_zero(h));
-		if (nv <= kInverseFull || low + 1 < b_) return recursion_.visit(a, nv, k);
-		if (low > b_) {
-			for (size_t t = 0; t < 4; ++t) inverse(a + 8 * t * h, h, 4 * k + t);
-			return inverse_columns(a, h, b_, tables_.inverse_roots, k);
-		}
-		for (size_t t = 0; t < 4; ++t) recursion_.visit(a + 8 * t * h, h, 4 * k + t);
-		inverse_half(a, h, low + 1 == b_, Group(tables_.inverse_roots, k));
-	}
-
-	static constexpr size_t kForwardFull = 16, kInverseFull = 16;
-
-private:
-	Recursion<Bottom> recursion_;
-	const Tables& tables_;
-	size_t b_;
-};
-
-template <class Bottom>
-void forward_pruned(Words a, size_t size, size_t b, const Tables& tables,
-					const Bottom& bottom) {
-	const Pruned<Bottom> pruned(tables, bottom, b);
-	assert(size >= a.size() / 2 && size <= a.size() && size % 8 == 0);
-	const size_t tail = (size - a.size() / 2) / 8;
-	const size_t nv = a.size() / 8, width = size_t(1) << b;
-	auto* v = reinterpret_cast<Vec*>(a.data());
-	const Vec p = broadcast(kP), zero = _mm256_setzero_si256();
-	if (std::countr_zero(nv) % 2 == 0) {
-		const size_t h = nv / 4;
-		const Factor z(tables.roots[1], tables.roots[9]);
-		for (size_t c = 0; c < h; c += 2 * width) {
-			for (size_t j = c; j < c + width; ++j) {
-				const Vec x0 = v[j], x1 = v[j + h], x2 = j < tail ? v[j + 2 * h] : zero, x3 = j + h < tail ? v[j + 3 * h] : zero;
-				const Vec ac = add(x0, x2), amc = _mm256_sub_epi32(add(x0, p), x2);
-				const Vec bd = add(x1, x3), zbmd = times(_mm256_sub_epi32(add(x1, p), x3), z);
-				v[j] = add(ac, bd), v[j + h] = diff(ac, bd);
-				v[j + 2 * h] = add(amc, zbmd), v[j + 3 * h] = diff(amc, zbmd);
-			}
-			if (width < Pruned<Bottom>::kForwardFull)
-				for (size_t j = c + width; j < c + 2 * width; ++j)
-					v[j] = v[j + h] = v[j + 2 * h] = v[j + 3 * h] = zero;
-		}
-		for (size_t t = 0; t < 4; ++t) pruned.forward(a.data() + 8 * t * h, h, t);
-	} else {
-		const size_t h = nv / 2;
-		for (size_t c = 0; c < h; c += 2 * width) {
-			for (size_t j = c; j < c + width; ++j) {
-				const Vec x0 = v[j], x1 = j < tail ? v[j + h] : zero;
-				v[j] = add(x0, x1), v[j + h] = _mm256_sub_epi32(add(x0, p), x1);
-			}
-			if (width < Pruned<Bottom>::kForwardFull)
-				for (size_t j = c + width; j < c + 2 * width; ++j) v[j] = v[j + h] = zero;
-		}
-		pruned.forward(a.data(), h, 0);
-		pruned.forward(a.data() + 8 * h, h, 1);
-	}
-}
-
-template <class Bottom>
-void inverse_pruned(Words a, size_t b, const Tables& tables, const Bottom& bottom,
-					Word scale, Half output = Half::kBoth) {
-	const Pruned<Bottom> pruned(tables, bottom, b);
-	const size_t nv = a.size() / 8, width = size_t(1) << b;
-	auto* v = reinterpret_cast<Vec*>(a.data());
-	const Factor s(scale);
-	const auto scaled = [&s](Vec x) __attribute__((target("avx2"))) { return reduce(times(x, s), kP); };
-	const bool lower = output != Half::kUpper, upper = output != Half::kLower;
-	if (std::countr_zero(nv) % 2 == 0) {
-		const size_t h = nv / 4;
-		for (size_t t = 0; t < 4; ++t) pruned.inverse(a.data() + 8 * t * h, h, t);
-		const Factor z(tables.inverse_roots[1], tables.inverse_roots[9]);
-		for (size_t c = 0; c < h; c += 2 * width)
-			for (size_t j = c; j < c + width; ++j) {
-				const Vec x0 = v[j], x1 = v[j + h], x2 = v[j + 2 * h], x3 = v[j + 3 * h];
-				const Vec ab = low(add(x0, x1)), cd = low(add(x2, x3));
-				const Vec amb = low(diff(x0, x1)), cmd = times(diff(x2, x3), z);
-				if (lower) v[j] = scaled(add(ab, cd)), v[j + h] = scaled(add(amb, cmd));
-				if (upper) v[j + 2 * h] = scaled(diff(ab, cd)), v[j + 3 * h] = scaled(diff(amb, cmd));
-			}
-	} else {
-		const size_t h = nv / 2;
-		pruned.inverse(a.data(), h, 0);
-		pruned.inverse(a.data() + 8 * h, h, 1);
-		for (size_t c = 0; c < h; c += 2 * width)
-			for (size_t j = c; j < c + width; ++j) {
-				const Vec x0 = v[j], x1 = v[j + h];
-				if (lower) v[j] = scaled(add(x0, x1));
-				if (upper) v[j + h] = scaled(diff(x0, x1));
-			}
-	}
 }
 
 class Carve {
@@ -439,36 +260,12 @@ private:
 	Words rest_;
 };
 
-inline void next_level(Words a, size_t stride, size_t rows) {
-	const size_t half = stride / 2, top = rows * stride;
-	std::copy(a.begin(), a.begin() + std::ptrdiff_t(half), a.begin() + std::ptrdiff_t(top));
-	a[top] = a[top] ? a[top] - 1 : kP - 1;
-	a[0] = 1;
-	std::fill(a.begin() + 1, a.begin() + std::ptrdiff_t(half), 0);
-}
-
-template <size_t K>
-void inverse_product_sum(const Tables& tables, const Transform::Pair* pairs, Words out, Half output) {
-	InverseProductSumBottom<K> bottom{};
-	for (size_t k = 0; k < K; ++k) bottom.terms[k] = {{tables.roots, tables.inverse_roots, pairs[k].b.data()}, pairs[k].a.data()};
-	inverse_with(out, tables, bottom, kInverseScales[1][std::countr_zero(out.size())], output);
-}
-
-inline void multiply_constant(ConstWords a, Word c, Words t) {
-	const Factor f(c);
-	for (size_t i = 0; i < a.size(); i += 8) store(t.data() + i, reduce(times(load(a.data() + i), f), kP));
-}
-
 }
 
 inline unsigned coefficient_value(const mint &x) {
 	const unsigned value = x.v;
 	const unsigned reduced = (static_cast<unsigned long long>(unsigned(value * 998244351u)) * 998244353u + value) >> 32;
 	return std::min(reduced, reduced - 998244353u);
-}
-inline void append_word(std::vector<mint> &out, unsigned value) {
-	out.emplace_back();
-	out.back().v = value;
 }
 
 }

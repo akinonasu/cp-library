@@ -24,7 +24,7 @@ FormalPowerSeries<T> compose(const FormalPowerSeries<T> &outer, const FormalPowe
 		return O::export_work(compose<mint>(O::import_work(outer), O::import_work(inner), deg));
 #if CP_GCC_LINUX64
 	if constexpr (std::is_same_v<T, mint>) {
-		if (deg >= 64 && deg <= (1 << 21) && outer.size() > 8 && inner.size() > 2 &&
+		if (deg >= 64 && deg <= (1 << 22) && outer.size() > 8 && inner.size() > 2 &&
 			outer[std::min(outer.size(), std::size_t(deg)) - 1] != T(0) &&
 			inner[1] != T(0) && inner[2] != T(0) && fps_detail::NTT::vectorized()) {
 			F result;
@@ -83,7 +83,7 @@ FormalPowerSeries<T> compose(const FormalPowerSeries<T> &outer, const FormalPowe
 	}
 #if CP_GCC_LINUX64
 	if constexpr (std::is_same_v<T, mint>) {
-		if (fps_detail::NTT::vectorized() && deg <= (1 << 21)) {
+		if (fps_detail::NTT::vectorized() && deg <= (1 << 22)) {
 			F result;
 			fps_detail::composition_poly::native_compose(f.data(), f.size(), g.data(), g.size(), result, deg);
 			return result;

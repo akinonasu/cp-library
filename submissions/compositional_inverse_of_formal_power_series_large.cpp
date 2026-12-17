@@ -5512,46 +5512,6 @@ using Word = std::uint32_t;
 using Words = std::span<Word>;
 using ConstWords = std::span<const Word>;
 using std::size_t, blocked_poly::Arena, blocked_poly::Transform, blocked_poly::Half, blocked_poly::kModulus;
-namespace kernels {
-using Vec = __m256i;
-namespace column_detail = blocked_poly::detail;
-
-template<bool Inverse>
-[[gnu::noinline]] void columns(Vec *a, size_t h, size_t width,
-		const Word *x, const Word *y) {
-	using namespace column_detail;
-	const Factor wx(x[0], x[8]), wy(y[0], y[8]), wz(y[1], y[9]);
-	for (size_t c = 0; c < h; c += 2 * width)
-		for (size_t j = c; j < c + width; ++j) {
-			const Vec f0 = a[j], f1 = a[j + h], f2 = a[j + 2 * h], f3 = a[j + 3 * h];
-			if constexpr (Inverse) {
-				const Vec ab = low(add(f0, f1)), cd = low(add(f2, f3));
-				const Vec amb = times(diff(f0, f1), wy), cmd = times(diff(f2, f3), wz);
-				a[j] = low(add(ab, cd)), a[j + h] = low(add(amb, cmd));
-				a[j + 2 * h] = times(diff(ab, cd), wx), a[j + 3 * h] = times(diff(amb, cmd), wx);
-			} else {
-				const Vec lo = low(f0), hi = low(f1), xc = times(f2, wx), xd = times(f3, wx);
-				const Vec ac = low(add(lo, xc)), amc = low_difference(lo, xc);
-				const Vec bd = times(add(hi, xd), wy), bmd = times(diff(hi, xd), wz);
-				a[j] = add(ac, bd), a[j + h] = diff(ac, bd);
-				a[j + 2 * h] = add(amc, bmd), a[j + 3 * h] = diff(amc, bmd);
-			}
-		}
-}
-inline void forward_columns(Vec *a, size_t h, size_t width, const Word *x, const Word *y) {
-	columns<false>(a, h, width, x, y);
-}
-inline void inverse_columns(Vec *a, size_t h, size_t width, const Word *x, const Word *y) {
-	columns<true>(a, h, width, x, y);
-}
-inline void forward_even_columns(Vec *a, size_t h, const Word *x, const Word *y) {
-	columns<false>(a, h, 1, x, y);
-}
-inline void inverse_even_columns(Vec *a, size_t h, const Word *x, const Word *y) {
-	columns<true>(a, h, 1, x, y);
-}
-}
-
 namespace detail {
 using namespace blocked_poly::detail;
 using blocked_poly::detail::times;
@@ -5697,11 +5657,17 @@ template <int kParity>
 	for (int k = 0; k < 4; ++k) out[k] = low(reduce_sums(even[k], odd[k]));
 }
 
+[[gnu::always_inline]] inline void save_leaves(Word* q, const Vec (&c)[8]) {
+#pragma GCC unroll 8
+	for (int i = 0; i < 8; ++i) store(q + 16 * i, i % 2 ? _mm256_sub_epi32(broadcast(kP), c[i]) : c[i]);
+}
+
 template <bool kNumerator>
 struct FirstLevelProducts {
 	static constexpr int kOutputs = kNumerator ? 5 : 3;
 	const Tables* tables;
-	const Word *q1, *q2, *p1;
+	Word *q1, *q2;
+	const Word *p1;
 	Word* out[kOutputs];
 
 	[[gnu::flatten]] void pairs(size_t k) const {
@@ -5718,6 +5684,7 @@ struct FirstLevelProducts {
 		Vec c1[8], c2[8], a[8], t1[8], t2[8];
 		load_leaves(q1 + at, c1), load_leaves(q2 + at, c2);
 		if constexpr (kNumerator) load_leaves(p1 + at, a);
+		else save_leaves(q1 + at, c1), save_leaves(q2 + at, c2);
 		scaled_leaves<kNegative>(c1, s, kNumerator ? 2 : 4, t1);
 		scaled_leaves<kNegative>(c2, s, 1, t2);
 		graeffe_leaf(c1, t1, r[0]);
@@ -5734,6 +5701,7 @@ inline Word graeffe_scale(int lg) {
 	return blocked_ntt::detail::multiply_mod(kInverseScales[0][lg], Word((std::uint64_t(1) << 31) % kP));
 }
 
+template <bool save_transposed>
 struct LevelBottom {
 	static constexpr bool kForward = true, kInverse = false;
 	const Tables* tables;
@@ -5745,7 +5713,7 @@ struct LevelBottom {
 			for (size_t i = 0; i < count; i += 4) pairs(a + 32 * i, 2 * (first + i));
 	}
 
-	[[gnu::flatten]] void pairs(const Word* q, size_t k) const {
+	[[gnu::flatten]] void pairs(Word* q, size_t k) const {
 		const PairWeights weights(*tables, k);
 		Vec va[4], vb[4];
 		leaves<false>(q, weights.s, va);
@@ -5754,9 +5722,10 @@ struct LevelBottom {
 	}
 
 	template <bool kNegative>
-	[[gnu::noinline, gnu::flatten]] static void leaves(const Word* q, const Factors& s, Vec (&v)[4]) {
+	[[gnu::noinline, gnu::flatten]] static void leaves(Word* q, const Factors& s, Vec (&v)[4]) {
 		Vec c[8], tc[8];
 		load_leaves(q, c);
+		if constexpr (save_transposed) save_leaves(q, c);
 		scaled_leaves<kNegative>(c, s, 4, tc);
 		graeffe_leaf(c, tc, v);
 	}
@@ -5772,6 +5741,85 @@ void inverse_with(Words a, const Tables& tables, const Bottom& bottom, Word scal
 	transform_with(a, Source(nullptr, 0, 0), bottom, tables.roots, tables.inverse_roots, scale, output);
 }
 
+class Carve {
+public:
+	explicit Carve(Words scratch) : rest_(scratch) {}
+
+	static constexpr size_t words(size_t n) { return Arena::footprint(n) + 8; }
+
+	Words take(size_t n) {
+		const size_t skip = (0 - reinterpret_cast<std::uintptr_t>(rest_.data()) / 4) % 16;
+		if (skip + Arena::footprint(n) > rest_.size()) std::abort();
+		const Words s = rest_.subspan(skip, n);
+		rest_ = rest_.subspan(skip + Arena::footprint(n));
+		return s;
+	}
+
+private:
+	Words rest_;
+};
+
+}
+
+inline unsigned coefficient_value(const mint &x) {
+	const unsigned value = x.v;
+	const unsigned reduced = (static_cast<unsigned long long>(unsigned(value * 998244351u)) * 998244353u + value) >> 32;
+	return std::min(reduced, reduced - 998244353u);
+}
+
+}
+#pragma GCC pop_options
+#endif
+
+#line 5 "components/fps_projection_blocked.hpp"
+
+#if CP_GCC_LINUX64
+#pragma GCC push_options
+_Pragma("GCC target(\"avx2\")")
+#pragma GCC optimize("O3")
+
+namespace fps_detail::composition_poly {
+namespace kernels {
+using Vec = __m256i;
+namespace column_detail = blocked_poly::detail;
+
+template<bool Inverse>
+[[gnu::noinline]] void columns(Vec *a, size_t h, size_t width,
+		const Word *x, const Word *y) {
+	using namespace column_detail;
+	const Factor wx(x[0], x[8]), wy(y[0], y[8]), wz(y[1], y[9]);
+	for (size_t c = 0; c < h; c += 2 * width)
+		for (size_t j = c; j < c + width; ++j) {
+			const Vec f0 = a[j], f1 = a[j + h], f2 = a[j + 2 * h], f3 = a[j + 3 * h];
+			if constexpr (Inverse) {
+				const Vec ab = low(add(f0, f1)), cd = low(add(f2, f3));
+				const Vec amb = times(diff(f0, f1), wy), cmd = times(diff(f2, f3), wz);
+				a[j] = low(add(ab, cd)), a[j + h] = low(add(amb, cmd));
+				a[j + 2 * h] = times(diff(ab, cd), wx), a[j + 3 * h] = times(diff(amb, cmd), wx);
+			} else {
+				const Vec lo = low(f0), hi = low(f1), xc = times(f2, wx), xd = times(f3, wx);
+				const Vec ac = low(add(lo, xc)), amc = low_difference(lo, xc);
+				const Vec bd = times(add(hi, xd), wy), bmd = times(diff(hi, xd), wz);
+				a[j] = add(ac, bd), a[j + h] = diff(ac, bd);
+				a[j + 2 * h] = add(amc, bmd), a[j + 3 * h] = diff(amc, bmd);
+			}
+		}
+}
+inline void forward_columns(Vec *a, size_t h, size_t width, const Word *x, const Word *y) {
+	columns<false>(a, h, width, x, y);
+}
+inline void inverse_columns(Vec *a, size_t h, size_t width, const Word *x, const Word *y) {
+	columns<true>(a, h, width, x, y);
+}
+inline void forward_even_columns(Vec *a, size_t h, const Word *x, const Word *y) {
+	columns<false>(a, h, 1, x, y);
+}
+inline void inverse_even_columns(Vec *a, size_t h, const Word *x, const Word *y) {
+	columns<true>(a, h, 1, x, y);
+}
+}
+
+namespace detail {
 inline void forward_columns(Word* a, size_t h, size_t b, const Word* roots, size_t k) {
 	Vec* const v = reinterpret_cast<Vec*>(a);
 	if (b == 0) return kernels::forward_even_columns(v, h, roots + slot(k), roots + slot(2 * k));
@@ -5920,24 +5968,6 @@ void inverse_pruned(Words a, size_t b, const Tables& tables, const Bottom& botto
 	}
 }
 
-class Carve {
-public:
-	explicit Carve(Words scratch) : rest_(scratch) {}
-
-	static constexpr size_t words(size_t n) { return Arena::footprint(n) + 8; }
-
-	Words take(size_t n) {
-		const size_t skip = (0 - reinterpret_cast<std::uintptr_t>(rest_.data()) / 4) % 16;
-		if (skip + Arena::footprint(n) > rest_.size()) std::abort();
-		const Words s = rest_.subspan(skip, n);
-		rest_ = rest_.subspan(skip + Arena::footprint(n));
-		return s;
-	}
-
-private:
-	Words rest_;
-};
-
 inline void next_level(Words a, size_t stride, size_t rows) {
 	const size_t half = stride / 2, top = rows * stride;
 	std::copy(a.begin(), a.begin() + std::ptrdiff_t(half), a.begin() + std::ptrdiff_t(top));
@@ -5958,31 +5988,6 @@ inline void multiply_constant(ConstWords a, Word c, Words t) {
 	for (size_t i = 0; i < a.size(); i += 8) store(t.data() + i, reduce(times(load(a.data() + i), f), kP));
 }
 
-}
-
-inline unsigned coefficient_value(const mint &x) {
-	const unsigned value = x.v;
-	const unsigned reduced = (static_cast<unsigned long long>(unsigned(value * 998244351u)) * 998244353u + value) >> 32;
-	return std::min(reduced, reduced - 998244353u);
-}
-inline void append_word(std::vector<mint> &out, unsigned value) {
-	out.emplace_back();
-	out.back().v = value;
-}
-
-}
-#pragma GCC pop_options
-#endif
-
-#line 5 "components/fps_projection_blocked.hpp"
-
-#if CP_GCC_LINUX64
-#pragma GCC push_options
-_Pragma("GCC target(\"avx2\")")
-#pragma GCC optimize("O3")
-
-namespace fps_detail::composition_poly {
-namespace detail {
 inline size_t projection_length(size_t n) { return std::bit_ceil(std::max<size_t>(n, 512)); }
 
 inline void projection_direct(ConstWords g, Words a) {
@@ -6245,7 +6250,7 @@ inline void projection_first_levels(const Transform& t, const Tables& tables, Co
 		q[0] = 0;
 		std::copy(g.begin() + 1, g.begin() + std::ptrdiff_t(size), q.begin() + 1);
 	}
-	forward_with(q.first(2 * m), size, tables, LevelBottom{&tables, q.data()});
+	forward_with(q.first(2 * m), size, tables, LevelBottom<false>{&tables, q.data()});
 	inverse_with(q.first(m), tables, InverseBottom{tables.inverse_roots, q.data()}, graeffe_scale(std::countr_zero(m)),
 				 Half::kBoth);
 	const Words q2 = p.subspan(7 * h, h), q1 = q.subspan(7 * h, h), p1 = q.subspan(4 * h, h);

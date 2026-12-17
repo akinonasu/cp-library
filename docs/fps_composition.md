@@ -27,6 +27,6 @@ Montgomery 表現では、係数 $$c$$ を $$c\,2^{32}$$ と法 $$p=998244353$$ 
 
 通常の剰余表現の係数は $$[0,p)$$、Montgomery 係数の内部の 32 bit 整数値は $$[0,2p)$$ です。入力長を超える係数は 0 とし、出力次数以降は読みません。`uint32_t` の配列を直接渡す API の作業領域は Arena と同じアライメント・余白を持たせます。重み付きの `uint32_t` 配列を扱う API では、作業領域に `projection_scratch(n) + Arena::footprint(6*detail::projection_length(n))` 個の整数を用意し、`Transform` の大きさには `projection_log(n)+1` を使います。
 
-`native_compose` では $$n\le2^{21}$$ とします。`Tables` が `Transform` の定数表を参照する場合は、使用終了まで `Transform` とその `Arena` を破棄しないでください。作業領域には `compose_scratch`・`projection_scratch` が返す要素数を用意します。
+`native_compose` では $$n\le2^{22}$$ とします。`Tables` が `Transform` の定数表を参照する場合は、使用終了まで `Transform` とその `Arena` を破棄しないでください。作業領域には `compose_scratch`・`projection_scratch` が返す要素数を用意します。
 
 項数を $$n$$ として時間は $$O(n\log^2 n)$$、追加空間は合成が $$O(n\log n)$$、power projection が $$O(n)$$ です。

@@ -14,11 +14,11 @@ inline void solve_composition() {
 #if CP_GCC_LINUX64
 	if (n > int(fps_detail::composition_poly::detail::kComposeBase) && mint_detail::Ops::vectorized()) {
 		using namespace fps_detail::composition_poly;
-		Arena arena(workspace_words(n) + Arena::footprint(n));
-		auto f = arena.take(n), g = arena.take(n);
+		ComposeWorkspace work(n);
+		auto f = work.outer(), g = work.inner();
 		read_unsigned(input, f);
 		read_unsigned(input, g);
-		compose_inplace(arena, ConstWords(f), g, n);
+		work.run(ConstWords(f), n);
 		fps_detail::write_coefficients_native(output, g.data(), n);
 		return;
 	}
