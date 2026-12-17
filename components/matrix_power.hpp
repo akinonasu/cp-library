@@ -121,6 +121,10 @@ struct FrobeniusPower {
 			basis.push_back(std::move(x));
 			x.assign(stride + m + 2, 0);
 			if (std::exchange(unit, false)) std::copy_n(matrix.data() + size_t(pos) * n, n, x.data());
+#if CP_LIBRARY_AVX512
+			else if (n >= 96 && avx512_product())
+				product_packed_avx512<Ops::mod, 13>(basis.back().data(), matrix.data(), x.data(), stride / 16, n, 16);
+#endif
 			else for (int i = 0; i < n; i += count) {
 				int len = min(count, n - i);
 				for (int j = 0; j < len; ++j) source[j] = matrix.data() + size_t(i + j) * n;

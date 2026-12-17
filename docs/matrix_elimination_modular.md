@@ -10,9 +10,12 @@ library_category: components/math
 
 | 操作 | 内容 |
 | --- | --- |
-| `run(a,h,stride,columns,reduced)` | 行優先の配列 `a` を消去し、ピボット列と交換の符号を含むピボットの積を返す。`reduced` が真なら簡約化も行う |
+| `run(a,h,stride,columns,reduced)` | 行優先の配列 `a` を消去し、ピボット列と行交換の符号を含むピボットの積を `Elimination<Ops>` で返す。`reduced` が真なら簡約化も行う |
+| `run<true>(a,n,n,n,false)` | 正方行列の行列式だけを求め、ピボットが見つからない列で 0 と判定する。返り値の `determinant` を使う |
 | `update(dst,src,coeff,count,first,length)` | `dst[j] += sum_k coeff[k] * src[k][first+j]` を法で計算する |
 
-`run` は $$h$$ 行、各行 `stride` 要素を持つ配列の先頭 `columns` 列を対象とします。`0 <= columns <= stride` とします。`update` の `count` は `batch` 以下とし、各領域に `length` 要素を確保します。
+`run` は $$h$$ 行、各行 `stride` 要素を持つ配列の先頭 `columns` 列を対象とします。`0 <= columns <= stride` とします。既定のテンプレート引数は `det_only = false` です。`run<true>` には次数 $$n$$ の正方行列を渡します。どちらも `a` を変更します。階数や消去後の配列も必要な場合は既定の `run` を使います。
+
+`update` の `count` は `batch` 以下とし、`dst` に `length` 要素、各 `src[k]` に `first + length` 要素を確保します。
 
 消去は時間 $$O(h\cdot\mathrm{stride}\cdot\min(h,\mathrm{columns}))$$、追加空間 $$O(h+\min(h,\mathrm{columns}))$$。`update` は時間 $$O(\mathrm{count}\cdot\mathrm{length})$$、追加空間 $$O(1)$$ です。

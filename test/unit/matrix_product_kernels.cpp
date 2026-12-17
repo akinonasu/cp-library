@@ -75,6 +75,22 @@ void check() {
 #if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
 #if CP_LIBRARY_AVX512
 	if (matrix_detail::avx512_product()) {
+		for (int n : {96, 97, 191, 192, 193, 199, 200, 208, 209, 240, 401, 416, 417}) {
+			const int width = (n + 15) / 16 * 16;
+			std::vector<std::uint32_t> a(n), b(std::size_t(n) * n + width - n), c(width + 1);
+			for (int trial = 0; trial < 4; ++trial) {
+				for (auto &x : a) x = trial == 0 ? (P - 1) / 2 : trial == 1 ? (P + 1) / 2 : random() % P;
+				for (auto &x : b) x = trial < 2 ? P - 1 : random() % P;
+				c.back() = P;
+				matrix_detail::product_packed_avx512<P, 13>(a.data(), b.data(), c.data(), width / 16, n, 16);
+				assert(c.back() == P);
+				for (int j = 0; j < n; ++j) {
+					std::uint32_t sum = 0;
+					for (int i = 0; i < n; ++i) sum = (sum + std::uint64_t(a[i]) * b[std::size_t(i) * n + j]) % P;
+					assert(c[j] == sum);
+				}
+			}
+		}
 		constexpr std::int64_t radius = P / 2;
 		constexpr int step = int(std::min<std::int64_t>(32, (std::numeric_limits<std::int64_t>::max() - (P - 1)) / (radius * radius)));
 		constexpr std::uint64_t bound = std::uint64_t(step) * radius * radius;

@@ -16,6 +16,10 @@ library_category: components/math
 
 `n` は行列の次数、`k` は `std::uint64_t` の指数です。0 乗は単位行列です。分解を使う `run` と `characteristic` は分解を所定の回数で確認できない場合に `nullopt` を返します。
 
+`run(k, consume = false)` は、既定では同じオブジェクトに対して再度呼び出せます。最後の呼び出しに限り `run(k, true)` とすると、内部に保存した行列の領域を作業用に再利用します。どちらの場合も元の配列 `a` は変更しません。
+
 `functional` では合成数の法も使えます。結果を除いた追加空間は $$O(n)$$ です。その他の操作は素数法専用で、追加空間は $$O(n^2)$$ です。この部品が `nullopt` を返しても、公開側の `Matrix<T>::pow`・`pow_sum`・`characteristic_polynomial()` は別の方法で結果を計算します。
 
-[行列](matrix.md) の `pow_sum(k)` では `run<power_sum>(k)` を使います。`power_sum(r, k)` は、長さ $$d$$ の係数列 `r` が表す多項式 $$x^d-\displaystyle\sum_{i=0}^{d-1}r_i x^i$$ を法とする累乗和の剰余を、定数項から順に長さ $$d$$ の `std::vector<std::uint32_t>` で返します。時間・追加空間は `run(k)` と同じです。
+[行列](matrix.md) の `pow_sum(k)` では、`run<power_sum>(k, true)` で単位行列から $$k-1$$ 乗までの和を求めます。指数が 0 のときの和は零行列です。時間・追加空間は `run(k)` と同じです。
+
+`power_sum(r, k)` は、長さ $$d>0$$ の係数列 `r` が表す多項式 $$x^d-\displaystyle\sum_{i=0}^{d-1}r_i x^i$$ を法とする $$\sum_{i=0}^{k-1}x^i$$ の剰余を、定数項から順に長さ $$d$$ の `std::vector<std::uint32_t>` で返します。時間は $$O(d^2\log k)$$、追加空間は $$O(d)$$ です。
