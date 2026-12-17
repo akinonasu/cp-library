@@ -585,10 +585,10 @@ struct Envelope {
 	template <int step>
 	__attribute__((target("avx2"))) static int window(std::span<const std::uint32_t> a, const Entry &x, const Entry &y, int t) {
 		constexpr int shift = step == 1 ? 0 : -7;
-		auto u = _mm256_add_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(a.data() + x.offset + step * t + shift)), _mm256_set1_epi32(int(x.bias)));
-		auto v = _mm256_add_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(a.data() + y.offset + step * t + shift)), _mm256_set1_epi32(int(y.bias)));
-		auto sign = _mm256_set1_epi32(std::numeric_limits<std::int32_t>::min());
-		unsigned loses = unsigned(_mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(_mm256_xor_si256(u, sign), _mm256_xor_si256(v, sign)))));
+		auto u = _mm256_add_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(a.data() + (x.offset + step * t + shift))), _mm256_set1_epi32(int(x.bias)));
+		auto v = _mm256_add_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(a.data() + (y.offset + step * t + shift))), _mm256_set1_epi32(int(y.bias)));
+		auto wins = _mm256_cmpeq_epi32(_mm256_min_epu32(u, v), u);
+		unsigned loses = 255u ^ unsigned(_mm256_movemask_ps(_mm256_castsi256_ps(wins)));
 		if constexpr (step == 1) return std::countr_zero(loses | 0x100u);
 		else return std::countl_zero((loses << 24) | 0x800000u);
 	}
@@ -600,14 +600,22 @@ struct Envelope {
 			if (distance <= 1024 && rank.values.empty() && high - low > 64 && ++rank.calls == 1024) rank.build();
 			if (distance <= 1024 && !rank.values.empty()) {
 				std::int64_t gap = std::int64_t(x.bias) - y.bias;
-				std::int64_t threshold = gap / distance;
+				std::int64_t threshold = distance == 1 ? gap : gap / distance;
 				threshold += threshold * distance < gap;
 				auto [left, right] = rank(step == 1 ? threshold : 1 - threshold);
 				int wins = step == 1 ? left - distance - x.offset : x.offset - right - distance;
 				int loses = step == 1 ? right - x.offset : x.offset - left;
 				low = std::max(low, wins), high = std::min(high, loses);
+				if (high - low <= 1) return low;
 			}
 		}
+#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
+		if (simd && high - low > 8) {
+			int span = window<step>(a, x, y, low);
+			if (span < 8) return low + span - 1;
+			low += 7;
+		}
+#endif
 		while (high - low > 8) {
 			int mid = low + (high - low) / 2;
 			(a[x.offset + step * mid] + x.bias <= a[y.offset + step * mid] + y.bias ? low : high) = mid;
@@ -625,7 +633,9 @@ struct Envelope {
 	template <int step, bool Ranked>
 	static void sweep(std::span<const std::uint32_t> a, std::span<const std::uint32_t> b, std::vector<std::uint32_t> &c,
 		int first, int entering, int count, std::vector<Entry> &stack, bool simd, Rank &rank) {
-		int n = int(a.size());
+		int n = step == 1 ? int(a.size()) : count - 1;
+		if (!n) return;
+		if constexpr (step == -1) --count;
 		stack.clear();
 		auto value = [&](const Entry &e, int t) { return a[e.offset + step * t] + e.bias; };
 		auto take = [&] { auto e = stack.back(); stack.pop_back(); return e; };
@@ -685,6 +695,16 @@ struct Envelope {
 		return c;
 	}
 	static std::vector<std::uint32_t> run(std::span<const std::uint32_t> a, std::span<const std::uint32_t> b) {
+		if (std::min(a.size(), b.size()) <= 8) {
+			if (a.size() > b.size()) std::swap(a, b);
+			std::vector<std::uint32_t> c(a.size() + b.size() - 1);
+			for (std::size_t k = 0; k < b.size(); ++k) c[k] = a[0] + b[k];
+			for (std::size_t j = 1; j < a.size(); ++j) {
+				for (std::size_t k = 0; k + 1 < b.size(); ++k) c[j + k] = std::min(c[j + k], a[j] + b[k]);
+				c[j + b.size() - 1] = a[j] + b.back();
+			}
+			return c;
+		}
 		bool ranked = a.size() >= 4096 && b.size() >= 4096;
 		if (ranked) {
 			bool increasing = a.front() <= a[1] && a[a.size() - 2] <= a.back();

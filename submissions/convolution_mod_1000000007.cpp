@@ -2626,19 +2626,20 @@ struct ResidueParser {
 #pragma GCC pop_options
 
 class ResidueInput {
+	friend struct U64Parser;
 	std::optional<FastInput> fallback;
 	const char *p = "", *end = p;
 	void *mapping = MAP_FAILED;
 	std::size_t size = 0;
 
 public:
-	explicit ResidueInput(FILE *file = stdin) {
+	explicit ResidueInput(FILE *file = stdin, std::size_t populate_limit = 1u << 24) {
 		struct stat st;
 		const auto offset = ftello(file);
 		const int fd = fileno(file);
 		if (__builtin_cpu_supports("avx2") && fd >= 0 && offset >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > offset) {
 			size = st.st_size;
-			const int flags = offset == 0 && size <= (1u << 24) ? MAP_PRIVATE | MAP_POPULATE : MAP_PRIVATE;
+			const int flags = offset == 0 && size <= populate_limit ? MAP_PRIVATE | MAP_POPULATE : MAP_PRIVATE;
 			mapping = mmap(nullptr, size, PROT_READ, flags, fd, 0);
 			if (mapping != MAP_FAILED) {
 				p = static_cast<const char *>(mapping) + offset;

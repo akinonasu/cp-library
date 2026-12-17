@@ -40,18 +40,28 @@ void ranges() {
 		assert(missing.left == missing.right && missing.length == 2);
 		missing = index.concat(missing, index.character('a'));
 		assert(missing.left == missing.right && missing.length == 3);
+		std::vector<SuffixRangeIndex::SubstringQuery> queries;
 		for (int l = 0; l <= n; ++l) for (int r = l; r <= n; ++r) {
 			auto range = index.empty_range();
 			for (int i = l; i < r; ++i) range = index.concat(range, index.character(text[i]));
 			assert(range.length == r - l);
 			assert(range.right - range.left == int(naive(text, text.substr(l, r - l)).size()));
 			for (int k : {0, (r - l) / 2, r - l}) {
+				queries.push_back({range, k, r - l});
 				auto prefix = index.substring(range, 0, k), suffix = index.substring(range, k, r - l);
 				assert(prefix.right - prefix.left == int(naive(text, text.substr(l, k)).size()));
 				assert(suffix.right - suffix.left == int(naive(text, text.substr(l + k, r - l - k)).size()));
 				auto joined = index.concat(prefix, suffix);
 				assert(joined.left == range.left && joined.right == range.right && joined.length == range.length);
 			}
+		}
+		auto cuts = index.substring_many(queries);
+		assert(cuts.size() == queries.size());
+		for (std::size_t i = 0; i < queries.size(); ++i) {
+			auto [range, l, r] = queries[i];
+			auto pattern = std::string_view(text).substr(index.suffix_array()[range.left] + l, r - l);
+			auto expected = index.longest_prefix(pattern).first;
+			assert(cuts[i].left == expected.left && cuts[i].right == expected.right && cuts[i].length == r - l);
 		}
 		for (int query = 0; query < 100; ++query) {
 			std::string pattern(rng() % 70, '\0');
@@ -61,6 +71,15 @@ void ranges() {
 			while (expected < int(pattern.size()) && !naive(text, pattern.substr(0, expected + 1)).empty()) ++expected;
 			assert(length == expected && range.length == expected);
 		}
+	}
+	SuffixRangeIndex repeated(std::string(1024, 'x'));
+	assert(repeated.substring_many({}).empty());
+	auto full = repeated.longest_prefix(repeated.text()).first;
+	for (int q : {1, 512}) {
+		std::vector<SuffixRangeIndex::SubstringQuery> queries(q, {full, 23, 70});
+		auto cuts = repeated.substring_many(queries);
+		assert(int(cuts.size()) == q);
+		for (auto s : cuts) assert(s.left == 47 && s.right == 1025 && s.length == 47);
 	}
 }
 

@@ -125,6 +125,22 @@ int main() {
 		require(visits == static_cast<int>(queries.size()) && links == cuts && sums == values);
 		require(std::all_of(parent.begin(), parent.end(), [](int p) { return p == -1; }));
 	}
+	OfflineDynamicConnectivity sweep(5);
+	sweep.link(0, 1), sweep.link(1, 0), sweep.query_size(0);
+	sweep.link(1, 2), sweep.link(3, 4), sweep.query_size(0);
+	sweep.cut(0, 1), sweep.link(2, 3), sweep.query_size(0);
+	sweep.cut(2, 1), sweep.query_size(0), sweep.query_size(2);
+	sweep.cut(1, 0), sweep.query_size(0), sweep.query_size(2);
+	require(sweep.solve() == std::vector<int>({2, 3, 5, 2, 3, 1, 3}));
+	OfflineDynamicConnectivity collision(100000);
+	std::vector<int> neighbors;
+	for (int v = 1; int(neighbors.size()) < 32; ++v)
+		if ((v * 0x9e3779b97f4a7c15ULL >> 56) == 0) neighbors.push_back(v);
+	for (int v : neighbors) collision.link(0, v);
+	collision.query_size(0);
+	for (int v : neighbors) collision.cut(v, 0);
+	collision.query_size(0);
+	require(collision.solve() == std::vector<int>({33, 1}));
 	constexpr int n = 100000;
 	OfflineDynamicConnectivity path(n);
 	for (int v = 1; v < n; ++v) path.link(v - 1, v);

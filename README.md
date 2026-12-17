@@ -82,6 +82,8 @@
 | `convolution/multiplicative_convolution_light.hpp` | 軽量版の乗法畳み込み | [使い方](docs/multiplicative_convolution_light.md) |
 | `convolution/multivariate_convolution.hpp` | 多変数の切り捨て畳み込み | [使い方](docs/multivariate_convolution.md) |
 | `convolution/multivariate_convolution_light.hpp` | 軽量版の多変数畳み込み | [使い方](docs/multivariate_convolution_light.md) |
+| `convolution/convolution_large.hpp` | 大規模な畳み込み | [使い方](docs/convolution_large.md) |
+| `convolution/convolution_mod_2_64.hpp` | mod 2^64 の畳み込み | [使い方](docs/convolution_mod_2_64.md) |
 
 ### data_structure
 
@@ -221,6 +223,13 @@
 | `fps/multipoint_eval.hpp` | 多点評価 | [使い方](docs/multipoint_eval.md) |
 | `fps/interpolate.hpp` | 多項式補間 | [使い方](docs/interpolate.md) |
 | `fps/taylor_shift.hpp` | Taylor Shift | [使い方](docs/taylor_shift.md) |
+| `fps/interpolate_geometric.hpp` | 等比数列上の多項式補間 | [使い方](docs/interpolate_geometric.md) |
+| `fps/multipoint_eval_geometric.hpp` | 等比数列上の多点評価 | [使い方](docs/multipoint_eval_geometric.md) |
+| `fps/polynomial_factorization.hpp` | 有限体上の多項式の因数分解 | [使い方](docs/polynomial_factorization.md) |
+| `fps/polynomial_roots.hpp` | 有限体上の多項式の根 | [使い方](docs/polynomial_roots.md) |
+| `fps/prefix_sum_of_polynomial.hpp` | 多項式の不定和 | [使い方](docs/prefix_sum_of_polynomial.md) |
+| `fps/set_power_series.hpp` | 集合冪級数 | [使い方](docs/set_power_series.md) |
+| `fps/shift_of_sampling_points.hpp` | 多項式の標本点シフト | [使い方](docs/shift_of_sampling_points.md) |
 
 ### geometry
 
@@ -363,6 +372,10 @@
 | `math/subset_sum_count.hpp` | 部分和ごとの作り方の個数 | [使い方](docs/subset_sum_count.md) |
 | `math/single_subset_sum_count.hpp` | 指定した部分和の作り方の個数 | [使い方](docs/single_subset_sum_count.md) |
 | `math/sum_of_exponential_times_polynomial.hpp` | 指数関数と多項式の積の総和・整数の冪和 | [使い方](docs/sum_of_exponential_times_polynomial.md) |
+| `math/burnside.hpp` | Burnside の補題 | [使い方](docs/burnside.md) |
+| `math/count_bounded_increasing_sequences.hpp` | 各項に上下限がある広義単調増加列の個数 | [使い方](docs/count_bounded_increasing_sequences.md) |
+| `math/polya.hpp` | Pólya の数え上げ | [使い方](docs/polya.md) |
+| `math/q_binomial_mod.hpp` | q 二項係数（素数 mod） | [使い方](docs/q_binomial_mod.md) |
 
 ### math/floor_sum
 
@@ -383,6 +396,13 @@
 | `math/matrix_mod2.hpp` | mod 2 専用の行列積・階数・逆行列・連立方程式 | [使い方](docs/matrix_mod2.md) |
 | `math/matrix_light.hpp` | 軽量な行列演算 | [使い方](docs/matrix_light.md) |
 | `math/xor_basis.hpp` | XOR 基底・順序統計・共通部分・復元・ロールバック・区間クエリ | [使い方](docs/xor_basis.md) |
+| `math/integer_programming.hpp` | 整数線形計画・0–1 整数計画の最適解と復元 | [使い方](docs/integer_programming.md) |
+| `math/determinant_mod.hpp` | 任意 mod の行列式 | [使い方](docs/determinant_mod.md) |
+| `math/hafnian.hpp` | ハフニアン | [使い方](docs/hafnian.md) |
+| `math/permanent.hpp` | パーマネント | [使い方](docs/permanent.md) |
+| `math/pfaffian.hpp` | パフィアン | [使い方](docs/pfaffian.md) |
+| `math/sparse_matrix.hpp` | 疎行列（CSR） | [使い方](docs/sparse_matrix.md) |
+| `math/sparse_matrix_det.hpp` | 疎行列の行列式（Wiedemann 法） | [使い方](docs/sparse_matrix_det.md) |
 
 ### math/number_theory
 
@@ -395,17 +415,26 @@
 | `math/mod_inv.hpp` | 定数時間 mod inv | [使い方](docs/mod_inv.md) |
 | `math/mod_pow.hpp` | 定数時間 mod pow・離散対数 | [使い方](docs/mod_pow.md) |
 | `math/mod_sqrt.hpp` | 任意の素数 mod の平方根 | [使い方](docs/mod_sqrt.md) |
+| `math/primitive_root.hpp` | 素数を法とする最小原始根 | [使い方](docs/primitive_root.md) |
+| `math/kth_root_mod.hpp` | 素数 mod の k 乗根 | [使い方](docs/kth_root_mod.md) |
+| `math/tetration_mod.hpp` | テトレーションの剰余 | [使い方](docs/tetration_mod.md) |
 | `math/kth_root.hpp` | 64 bit 整数の厳密な k 乗根 | [使い方](docs/kth_root.md) |
 | `math/discrete_log.hpp` | 合成数 mod にも対応する離散対数 | [使い方](docs/discrete_log.md) |
 | `math/stern_brocot_tree.hpp` | Stern–Brocot Tree・圧縮経路・祖先・LCA・有理数二分探索 | [使い方](docs/stern_brocot_tree.md) |
 | `math/factorize.hpp` | 素因数分解・素数判定・約数列挙 | [使い方](docs/factorize.md) |
+| `math/carmichael.hpp` | Carmichael 関数 | [使い方](docs/carmichael.md) |
+| `math/multiplicative_order.hpp` | 乗法位数 | [使い方](docs/multiplicative_order.md) |
+| `math/gaussian_integer.hpp` | ガウス整数と最大公約数 | [使い方](docs/gaussian_integer.md) |
+| `math/two_square_sum.hpp` | 二平方和の列挙 | [使い方](docs/two_square_sum.md) |
 | `math/multiplicative_divisors.hpp` | 約数ごとの乗法的関数の値 | [使い方](docs/multiplicative_divisors.md) |
 | `math/divisor_transform.hpp` | 約数包除（約数・倍数のゼータ変換・メビウス変換） | [使い方](docs/divisor_transform.md) |
 | `math/is_prime.hpp` | 素数判定 | [使い方](docs/is_prime.md) |
 | `math/is_prime_light.hpp` | 軽量版の素数判定 | [使い方](docs/is_prime_light.md) |
 | `math/prime_sieve.hpp` | 素数列挙・間引き列挙 | [使い方](docs/prime_sieve.md) |
 | `math/prime_count.hpp` | 上限以下の素数の個数 | [使い方](docs/prime_count.md) |
+| `math/squarefree_count.hpp` | 無平方数の個数 | [使い方](docs/squarefree_count.md) |
 | `math/totient_sum.hpp` | Euler φ関数の先頭区間和 | [使い方](docs/totient_sum.md) |
+| `math/dirichlet_prefix_sums.hpp` | Dirichlet 積と逆元の累積和 | [使い方](docs/dirichlet_prefix_sums.md) |
 | `math/multiplicative_prefix_sum.hpp` | 乗法的関数の先頭区間和 | [使い方](docs/multiplicative_prefix_sum.md) |
 
 ### math/special_numbers
@@ -425,6 +454,8 @@
 | `math/single_stirling_first.hpp` | 第1種 Stirling 数の単項計算 | [使い方](docs/single_stirling_first.md) |
 | `math/stirling_number_second.hpp` | 第2種 Stirling 数の列挙（固定 N・固定 K） | [使い方](docs/stirling_number_second.md) |
 | `math/single_stirling_second.hpp` | 第2種 Stirling 数の単項計算 | [使い方](docs/single_stirling_second.md) |
+| `math/catalan_number.hpp` | Catalan 数と Fuss–Catalan 数 | [使い方](docs/catalan_number.md) |
+| `math/stirling_number_small_prime.hpp` | 小さな素数を法とする第1種・第2種 Stirling 数 | [使い方](docs/stirling_number_small_prime.md) |
 
 ### math/util
 
@@ -459,6 +490,7 @@
 | --- | --- | --- |
 | `string/lcs.hpp` | 最長共通部分列 | [使い方](docs/lcs.md) |
 | `string/edit_distance.hpp` | 編集距離 | [使い方](docs/edit_distance.md) |
+| `string/prefix_substring_lcs.hpp` | Prefix-Substring LCS | [使い方](docs/prefix_substring_lcs.md) |
 
 ### string/palindrome
 
@@ -466,6 +498,7 @@
 | --- | --- | --- |
 | `string/manacher.hpp` | 回文半径・全中心の最大回文長・区間の回文判定 | [使い方](docs/manacher.md) |
 | `string/eertree.hpp` | Eertree（回文木）・回文の出現回数 | [使い方](docs/eertree.md) |
+| `string/double_ended_eertree.hpp` | 両端回文木（Double-Ended Eertree） | [使い方](docs/double_ended_eertree.md) |
 
 ### string/pattern_matching
 
@@ -475,6 +508,8 @@
 | `string/wildcard_pattern_matching.hpp` | ワイルドカード付きパターンマッチング | [使い方](docs/wildcard_pattern_matching.md) |
 | `string/aho_corasick.hpp` | Aho–Corasick・複数パターン検索 | [使い方](docs/aho_corasick.md) |
 | `string/dynamic_pattern_matching.hpp` | Dynamic Pattern Matching（固定本文） | [使い方](docs/dynamic_pattern_matching.md) |
+| `string/kmp.hpp` | KMP 法（パターン検索） | [使い方](docs/kmp.md) |
+| `string/prefix_function.hpp` | Prefix Function（border・周期） | [使い方](docs/prefix_function.md) |
 
 ### string/substring
 
@@ -489,6 +524,8 @@
 | `string/suffix_automaton.hpp` | Suffix Automaton・文字追加・部分文字列検索・出現回数 | [使い方](docs/suffix_automaton.md) |
 | `string/suffix_tree.hpp` | Suffix Tree（静的文字列） | [使い方](docs/suffix_tree.md) |
 | `string/basic_substring_structure.hpp` | Basic Substring Structure・部分文字列の階段状ブロック分解 | [使い方](docs/basic_substring_structure.md) |
+| `string/lyndon_factorization.hpp` | Lyndon 分解（Duval 法） | [使い方](docs/lyndon_factorization.md) |
+| `string/minimum_cyclic_rotation.hpp` | 辞書順最小の巡回シフト | [使い方](docs/minimum_cyclic_rotation.md) |
 
 ### tree
 
@@ -546,6 +583,8 @@
 | `components/convolution_mod_mixed.hpp` | FFT と NTT を併用する畳み込み | [使い方](docs/convolution_mod_mixed.md) |
 | `components/ntt_mod_lazy.hpp` | 剰余の正規化を遅らせるブロック変換 | [使い方](docs/ntt_mod_lazy.md) |
 | `components/ntt_mod_blocked.hpp` | 任意法畳み込みのブロック変換 | [使い方](docs/ntt_mod_blocked.md) |
+| `components/ntt_mod_2_64.hpp` | mod 2^64 の畳み込み用 NTT | [使い方](docs/ntt_mod_2_64.md) |
+| `components/convolution_mod_2_64_crt.hpp` | mod 2^64 の畳み込みの係数復元 | [使い方](docs/convolution_mod_2_64_crt.md) |
 | `components/convolution_dispatch.hpp` | 畳み込みの型別振り分け | [使い方](docs/convolution_dispatch.md) |
 | `components/gcd_convolution_mint.hpp` | modint998244353 の GCD 畳み込み | [使い方](docs/gcd_convolution_mint.md) |
 | `components/lcm_convolution_mint.hpp` | modint998244353 の LCM 畳み込み | [使い方](docs/lcm_convolution_mint.md) |
@@ -574,6 +613,7 @@
 | `components/fenwick_bitset.hpp` | 更新可能ビット列の区間個数 | [使い方](docs/fenwick_bitset.md) |
 | `components/incremental_prefix_count.hpp` | 一点加算・接頭辞個数 | [使い方](docs/incremental_prefix_count.md) |
 | `components/offline_range_kth.hpp` | 区間順位の一括処理 | [使い方](docs/offline_range_kth.md) |
+| `components/line_envelope.hpp` | 初期直線集合の最小値 | [使い方](docs/line_envelope.md) |
 | `components/insert_only_prefix_count_sum.hpp` | 挿入のみの区間和・個数 | [使い方](docs/insert_only_prefix_count_sum.md) |
 | `components/static_range_min.hpp` | ブロック分割による静的 RMQ | [使い方](docs/static_range_min.md) |
 | `components/offline_time_segments.hpp` | オフラインの時間区間処理 | [使い方](docs/offline_time_segments.md) |
@@ -639,6 +679,7 @@
 | `components/fps_backend.hpp` | FPS の互換ヘッダー | [使い方](docs/fps_backend.md) |
 | `components/fps_light_backend.hpp` | 軽量 FPS の共通実装 | [使い方](docs/fps_light_backend.md) |
 | `components/fps_light_core.hpp` | 軽量 FPS の基本演算 | [使い方](docs/fps_light_core.md) |
+| `components/finite_field_polynomial.hpp` | 有限体上の多項式の除算とべき乗 | [使い方](docs/finite_field_polynomial.md) |
 
 ### components/geometry
 
@@ -682,6 +723,13 @@
 | `components/smawk.hpp` | SMAWK | [使い方](docs/smawk.md) |
 | `components/monotone_minima.hpp` | Monotone Minima | [使い方](docs/monotone_minima.md) |
 | `components/online_monge_minima.hpp` | Online Monge Minima | [使い方](docs/online_monge_minima.md) |
+| `components/integer_programming_model.hpp` | 整数線形計画のモデルと解 | [使い方](docs/integer_programming_model.md) |
+| `components/integer_presolve.hpp` | 整数線形計画の前処理と成分分解 | [使い方](docs/integer_presolve.md) |
+| `components/integer_search.hpp` | 整数線形計画の分枝限定法 | [使い方](docs/integer_search.md) |
+| `components/integer_relaxation.hpp` | 整数線形計画の LP 緩和と上界 | [使い方](docs/integer_relaxation.md) |
+| `components/integer_binary.hpp` | 0–1 整数計画の探索 | [使い方](docs/integer_binary.md) |
+| `components/integer_knapsack.hpp` | 単一制約の整数ナップサック | [使い方](docs/integer_knapsack.md) |
+| `components/integer_network.hpp` | 整数線形計画からグラフ問題への変換 | [使い方](docs/integer_network.md) |
 | `components/xor_basis_core.hpp` | XOR 基底の内部演算 | [使い方](docs/xor_basis_core.md) |
 | `components/fps_factorials.hpp` | 階乗・逆階乗生成 | [使い方](docs/fps_factorials.md) |
 | `components/barrett32.hpp` | 32 bit Barrett 演算 | [使い方](docs/barrett32.md) |
@@ -704,6 +752,7 @@
 | `components/factorial_table_generic.hpp` | 汎用 modint の階乗・逆階乗生成 | [使い方](docs/factorial_table_generic.md) |
 | `components/factorial_mod_table.hpp` | 998244353 専用の階乗定数表 | [使い方](docs/factorial_mod_table.md) |
 | `components/stern_brocot_path.hpp` | Stern–Brocot Tree の経路演算 | [使い方](docs/stern_brocot_path.md) |
+| `components/modular_power64.hpp` | 64 bit 整数の剰余累乗 | [使い方](docs/modular_power64.md) |
 | `components/montgomery.hpp` | Montgomery 64 | [使い方](docs/montgomery.md) |
 | `components/montgomery32.hpp` | Montgomery 32 | [使い方](docs/montgomery32.md) |
 | `components/mod_fast_core.hpp` | 定数時間 mod 演算の内部部品 | [使い方](docs/mod_fast_core.md) |
@@ -722,6 +771,8 @@
 | `components/mint_factorials.hpp` | modint998244353 の階乗・逆階乗生成 | [使い方](docs/mint_factorials.md) |
 | `components/mint_inner_product.hpp` | mint の積和部品 | [使い方](docs/mint_inner_product.md) |
 | `components/mint_simd.hpp` | modint998244353 の共通 SIMD 演算 | [使い方](docs/mint_simd.md) |
+| `components/prime_binomial_table.hpp` | 素数を法とする二項係数の前計算 | [使い方](docs/prime_binomial_table.md) |
+| `components/square_matrix_view.hpp` | 正方行列の入力と 2 項の線形結合 | [使い方](docs/square_matrix_view.md) |
 
 ### components/string
 
@@ -738,6 +789,7 @@
 | `components/suffix_array.hpp` | SA-IS による接尾辞配列の構築 | [使い方](docs/suffix_array.md) |
 | `components/suffix_locus.hpp` | 本文の区間から Suffix Tree の位置を検索 | [使い方](docs/suffix_locus.md) |
 | `components/suffix_range.hpp` | Suffix Range Core | [使い方](docs/suffix_range.md) |
+| `components/sequence_span.hpp` | Sequence Span | [使い方](docs/sequence_span.md) |
 
 ### components/tree
 
@@ -758,6 +810,7 @@
 | `components/binary_search.hpp` | 条件が切り替わる境界の二分探索 | [使い方](docs/binary_search.md) |
 | `components/fast_io.hpp` | Fast I/O | [使い方](docs/fast_io.md) |
 | `components/fast_io_residue_input.hpp` | 剰余列の一括入力 | [使い方](docs/fast_io_residue_input.md) |
+| `components/fast_io_u64.hpp` | 符号なし 64 bit 整数列の一括入出力 | [使い方](docs/fast_io_u64.md) |
 | `components/fast_io_residues.hpp` | 剰余列の一括出力 | [使い方](docs/fast_io_residues.md) |
 | `components/fast_io_bulk.hpp` | 整数の一括入出力 | [使い方](docs/fast_io_bulk.md) |
 | `components/fast_io_output.hpp` | 非負整数の一括出力 | [使い方](docs/fast_io_output.md) |

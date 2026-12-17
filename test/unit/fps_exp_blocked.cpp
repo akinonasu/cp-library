@@ -51,7 +51,7 @@ int main() {
 			for (int i = 0; i < n; ++i) require(out[i + 2] == (mode ? fps_mint::word(words[i]) : fps_mint::raw(words[i])));
 		}
 	}
-	for (int n : {1, 2, 31, 32, 33, 63, 64, 65, 66, 95, 96, 97, 127, 128, 129, 191, 192, 193, 255, 256, 257, 383, 384, 385, 511, 512, 513, 1023, 1024, 1025, 4097, 16385})
+	for (int n : {1, 2, 31, 32, 33, 63, 64, 65, 66, 95, 96, 97, 127, 128, 129, 191, 192, 193, 255, 256, 257, 383, 384, 385, 511, 512, 513, 1023, 1024, 1025, 4096, 4097, 4104, 4105, 6144, 6145, 6152, 6153, 16385})
 		for (int input : {0, 1, 7, 32, 63, 64, n / 3, n, n + 17}) {
 			fps a(input);
 			for (auto &x : a) x = fps_mint::word(2 * fps_mint::mod() - 1 - rng() % 1000);
@@ -76,7 +76,7 @@ int main() {
 			if (input) {
 				a[0] = rng() % (fps_mint::mod() - 1) + 1;
 				const fps saved_power = a;
-				for (long long e : {1LL, 5LL, 998244353LL, 1000000000000000000LL}) {
+				for (long long e : {1LL, 5LL, 998244352LL, 998244353LL, 1000000000000000000LL}) {
 					std::vector<fps_mint> h;
 					fps_detail::blocked_poly::native_power(a.data(), a.size(), h, n, e % fps_mint::mod(), a[0].pow(e));
 					fps f = a.pre(n);

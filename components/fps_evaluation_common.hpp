@@ -116,7 +116,12 @@ inline void multiply_lanes_any(const Word* a, size_t m, const Word* b, size_t k,
 			case 16: return multiply_lanes(a, 16, b, 16, c);
 		}
 	}
-	multiply_lanes(a, m, b, k, c);
+	for (size_t t = 0; t <= m + k; ++t) {
+		ProductSums sums{};
+		const size_t first = t > k ? t - k : 0, last = std::min(t, m);
+		for (size_t i = first; i <= last; ++i) sums.add(load(a + 8 * i), load(b + 8 * (t - i)));
+		store(c + 8 * t, sums.finish(last - first + 1));
+	}
 }
 class Stack {
 public:
@@ -143,7 +148,7 @@ public:
 	TreeTransform(Arena& arena, int lg_max) : Transform(arena, std::max(lg_max, Transform::kMinLog)), requested_log_(lg_max) {
 		if (lg_max < 3 || lg_max > Transform::kMaxLog) std::abort();
 	}
-	int lg_max() const { return requested_log_; }
+	const Transform& transform() const { return *this; }
 	void forward(ConstSpan in, size_t shift, Span out) const {
 		using namespace detail;
 		const Source src = source(in, shift, out.size());
@@ -156,11 +161,11 @@ public:
 		if (out.size() < 64) return small(src, out, 1);
 		Transform::forward_upper(in, shift, out);
 	}
-	void inverse(ConstSpan in, Span out, Word c = 1) const {
+	void inverse(ConstSpan in, Span out, Word c = 1, Half output = Half::kBoth) const {
 		using namespace detail;
 		check_length(out.size());
 		if (out.size() < 64) return inverse_small(in, out, c, 0);
-		run(out, Source(nullptr, 0, 0), InverseBottom{inverse_roots_, in.data()}, scale(out.size(), c), Half::kBoth);
+		run(out, Source(nullptr, 0, 0), InverseBottom{inverse_roots_, in.data()}, scale(out.size(), c), output);
 	}
 	void inverse_upper(ConstSpan in, Span out, Word c = 1) const {
 		using namespace detail;
@@ -322,28 +327,21 @@ struct StandardLayout {
 	static void add(Word* c, Value x) { *c = *c + x >= detail::kP ? *c + x - detail::kP : *c + x; }
 	static void put(Word* c, Value x) { *c = x; }
 };
-struct DropTransforms {
-	void operator()(size_t, size_t, ConstSpan) const {}
-};
-template <class Layout, class Leaves, class Keep = DropTransforms>
+template <class Layout, class Leaves, class Keep>
 class ProductTree {
 public:
 	using Value = typename Layout::Value;
 	using Node = typename Layout::Node;
-	static constexpr bool kPlaces = requires(Keep k, size_t i) { k.place(i, i, i, i); };
 	struct Root {
 		Span coefficients;
 		Node node;
 		size_t length;
 	};
-	static size_t scratch_words(size_t count, size_t total) {
-		return Arena::footprint(count + 1) + 8 * Arena::footprint(Layout::kWords * (Layout::length(Word(total)) + 1)) + 4096;
+	static size_t scratch_words(size_t total) {
+		return 4 * Arena::footprint(Layout::kWords * (Layout::length(Word(total)) + 1)) + 4096;
 	}
-	ProductTree(const TreeTransform& t, const Leaves& leaves, Span scratch, Keep keep = {})
-		: t_(t), leaves_(leaves), keep_(keep), stack_(scratch), count_(leaves.count()), prefix_(stack_.take(count_ + 1)) {
-		prefix_[0] = 0;
-		for (size_t k = 0; k < count_; ++k) prefix_[k + 1] = prefix_[k] + leaves.degree(k);
-	}
+	ProductTree(const TreeTransform& t, const Leaves& leaves, Span scratch, Keep keep)
+		: t_(t), leaves_(leaves), keep_(keep), stack_(scratch), count_(leaves.count()) {}
 	Root root() {
 		const size_t count = count_, length = Layout::length(degree(0, count));
 		constexpr size_t w = Layout::kWords;
@@ -354,11 +352,11 @@ public:
 		}
 		Word* const a = stack_.take(w * length);
 		const size_t mid = split(0, count);
-		Word *left_out = a, *right_out = c;
-		if constexpr (kPlaces) left_out = keep_.place(0, mid, count, w * length), right_out = left_out + Arena::footprint(w * length);
+		Word* const left_out = keep_.place(0, mid, count, w * length);
+		Word* const right_out = left_out + Arena::footprint(w * length);
 		const Node left = build(0, mid, left_out, length), right = build(mid, count, right_out, length);
 		Layout::product(t_, left_out, right_out, {a, w * length});
-		if constexpr (requires { keep_.root(ConstSpan{}); }) keep_.root(ConstSpan(a, w * length));
+		keep_.root(ConstSpan(a, w * length));
 		t_.inverse({a, w * length}, {c, w * length});
 		const Node node{Layout::sum(left.degree, right.degree), Layout::lead_product(left.lead, right.lead)};
 		const Value top = Layout::top(node.degree, node.lead, length);
@@ -367,12 +365,12 @@ public:
 		return {{c, w * (length + 1)}, node, length};
 	}
 	size_t split(size_t lo, size_t hi) const {
-		const Word target = prefix_[lo] + (prefix_[hi] - prefix_[lo]) / 2;
-		size_t mid = size_t(std::lower_bound(prefix_ + lo + 1, prefix_ + hi - 1, target) - prefix_);
-		if (mid > lo + 1 && prefix_[mid] >= target && target - prefix_[mid - 1] < prefix_[mid] - target) --mid;
-		return mid;
+		const size_t count = hi - lo;
+		if (count == 2) return lo + 1;
+		const size_t quarter = std::bit_ceil(count) / 4;
+		return lo + (count <= 3 * quarter ? quarter : 2 * quarter);
 	}
-	Word degree(size_t lo, size_t hi) const { return prefix_[hi] - prefix_[lo]; }
+	Word degree(size_t lo, size_t hi) const { return Word(hi - lo) * leaves_.degree(lo); }
 private:
 	Node coefficients(size_t lo, size_t hi, Word* c) const {
 		if (hi - lo == 1) return leaves_.load(lo, c);
@@ -415,20 +413,13 @@ private:
 		if (hi - lo == 1 || degree(lo, hi) <= Layout::kBase) {
 			const Node node = coefficients(lo, hi, out);
 			t_.forward({out, w * (degree(lo, hi) + 1)}, 0, {out, w * out_length});
-			if constexpr (!kPlaces) keep_(lo, hi, ConstSpan(out, w * out_length));
 			return node;
 		}
 		const size_t length = Layout::length(degree(lo, hi)), words = w * length, mark = stack_.mark();
-		Word *a, *b, *c;
-		size_t mid;
-		if constexpr (kPlaces) {
-			mid = split(lo, hi);
-			a = keep_.place(lo, mid, hi, words), b = a + Arena::footprint(words), c = stack_.take(words + w);
-		} else {
-			a = out_length >= 2 * length ? out + words : stack_.take(words);
-			b = c = stack_.take(words + w);
-			mid = split(lo, hi);
-		}
+		const size_t mid = split(lo, hi);
+		Word* const a = keep_.place(lo, mid, hi, words);
+		Word* const b = a + Arena::footprint(words);
+		Word* const c = stack_.take(words + w);
 		const Node left = build(lo, mid, a, length), right = build(mid, hi, b, length);
 		const Node node{Layout::sum(left.degree, right.degree), Layout::lead_product(left.lead, right.lead)};
 		Layout::product(t_, a, b, {out, words});
@@ -443,7 +434,6 @@ private:
 			for (size_t m = 2 * length; m < out_length; m *= 2) t_.forward_upper({c, words + w}, 0, {out + w * m, w * m});
 		}
 		stack_.release(mark);
-		if constexpr (!kPlaces) keep_(lo, hi, ConstSpan(out, w * out_length));
 		return node;
 	}
 	const TreeTransform& t_;
@@ -451,7 +441,6 @@ private:
 	Keep keep_;
 	detail::Stack stack_;
 	size_t count_;
-	Word* prefix_;
 };
 inline void lane_columns(const Word* c, size_t count, const Word (&size)[8],
 						Word* const (&out)[8]) {
@@ -547,12 +536,6 @@ private:
 	size_t used_ = 0;
 	Word* pair_ = nullptr;
 };
-template <class Layout, class Tree>
-size_t kept_words(const Tree& tree, size_t lo, size_t hi) {
-	if (hi - lo == 1 || tree.degree(lo, hi) <= Layout::kBase) return 0;
-	const size_t mid = tree.split(lo, hi), words = Layout::kWords * Layout::length(tree.degree(lo, hi));
-	return 2 * Arena::footprint(words) + kept_words<Layout>(tree, lo, mid) + kept_words<Layout>(tree, mid, hi);
-}
 template <size_t D>
 void product_level(const Word* children, Word* out, size_t nodes) {
 	for (size_t i = 0; i < nodes; ++i)
@@ -643,15 +626,26 @@ protected:
 }
 class PointTree {
 public:
-	static size_t words(size_t m) {
-		const size_t m8 = (m + 7) / 8 * 8, count = m8 / 8, levels = std::bit_width(count) + 1;
-		const size_t top_length = StandardLayout::length(Word(m8));
-		const size_t kept_lanes = levels * (32 * count + 64 * (count / 32 + 1));
-		const size_t kept_top = 14 * Arena::footprint(top_length);
-		return TreeTransform::words(log_length(m8)) + Arena::footprint(m8) + Arena::footprint(LaneTree::scratch_words(count, count)) +
-			Arena::footprint(kept_lanes) + Arena::footprint(count) +
-			Arena::footprint(8 * ((count + 8) / 8 * 8)) + Arena::footprint(TopTree::scratch_words(8, m8)) +
-			Arena::footprint(kept_top) + Arena::footprint(8);
+	static size_t lane_words(size_t count) {
+		size_t words = 0;
+		for (size_t d = LaneLayout::kBase; d < count; d *= 2) {
+			const size_t nodes = (count - 1) / d - (count - 1) / (2 * d);
+			words += 2 * nodes * Arena::footprint(16 * d);
+		}
+		return words;
+	}
+	static size_t top_words(size_t m8) {
+		size_t words = 0;
+		for (size_t groups = 1; groups < 8; groups *= 2)
+			words += 2 * groups * Arena::footprint(StandardLayout::length(Word(m8 / groups)));
+		return words;
+	}
+	static size_t words(size_t m, int lg) {
+		const size_t m8 = (m + 7) / 8 * 8, count = m8 / 8;
+		return TreeTransform::words(std::max(log_length(m8), lg)) + Arena::footprint(m8) + Arena::footprint(LaneTree::scratch_words(count)) +
+			Arena::footprint(lane_words(count)) + Arena::footprint(count) +
+			Arena::footprint(8 * ((count + 8) / 8 * 8)) + Arena::footprint(TopTree::scratch_words(m8)) +
+			Arena::footprint(top_words(m8)) + Arena::footprint(8);
 	}
 	static size_t descend_words(size_t m) {
 		const size_t m8 = (m + 7) / 8 * 8;
@@ -659,14 +653,17 @@ public:
 		return 2 * Arena::footprint(8 * std::max<size_t>(8, lane_length)) + 5 * Arena::footprint(top_length) +
 			4 * Arena::footprint(8 * lane_length) + 4096;
 	}
-	PointTree(Arena& arena, ConstSpan points)
-		: m8_((points.size() + 7) / 8 * 8), count_(m8_ / 8), t_(arena, log_length(m8_)) {
+	PointTree(Arena& arena, ConstSpan points, int lg)
+		: m8_((points.size() + 7) / 8 * 8), count_(m8_ / 8), t_(arena, std::max(log_length(m8_), lg)) {
 		using namespace detail;
-		Word* const padded = arena.take(m8_).data();
-		std::copy(points.begin(), points.end(), padded);
-		slots_ = {padded, count_};
-		lanes_.emplace(t_, slots_, arena.take(LaneTree::scratch_words(count_, count_)), TransformStore::Keeper{&lane_store_});
-		lane_store_.reset(arena.take(kept_words<LaneLayout>(*lanes_, 0, count_)), arena.take(count_));
+		if (points.size() == m8_ && reinterpret_cast<std::uintptr_t>(points.data()) % 32 == 0) slots_ = {points.data(), count_};
+		else {
+			Word* const padded = arena.take(m8_).data();
+			std::copy(points.begin(), points.end(), padded);
+			slots_ = {padded, count_};
+		}
+		lanes_.emplace(t_, slots_, arena.take(LaneTree::scratch_words(count_)), TransformStore::Keeper{&lane_store_});
+		lane_store_.reset(arena.take(lane_words(count_)), arena.take(count_));
 		const LaneTree::Root lane_root = lanes_->root();
 		const size_t stride = (count_ + 8) / 8 * 8;
 		Word* const columns = arena.take(8 * stride).data();
@@ -676,13 +673,14 @@ public:
 									columns + 4 * stride, columns + 5 * stride, columns + 6 * stride, columns + 7 * stride};
 		lane_columns(lane_root.coefficients.data(), lane_root.length + 1, sizes, out);
 		lane_products_ = {columns, stride, Word(count_)};
-		top_.emplace(t_, lane_products_, arena.take(TopTree::scratch_words(8, m8_)), TransformStore::Keeper{&top_store_});
-		top_store_.reset(arena.take(kept_words<StandardLayout>(*top_, 0, 8)), arena.take(8));
+		top_.emplace(t_, lane_products_, arena.take(TopTree::scratch_words(m8_)), TransformStore::Keeper{&top_store_});
+		top_store_.reset(arena.take(top_words(m8_)), arena.take(8));
 		product_ = top_->root().coefficients.first(m8_ + 1);
 	}
 	PointTree(const PointTree&) = delete;
 	PointTree& operator=(const PointTree&) = delete;
 	size_t size() const { return m8_; }
+	const Transform& transform() const { return t_.transform(); }
 	ConstSpan product() const { return product_; }
 	ConstSpan product_transform() const { return top_store_.root(); }
 
@@ -700,17 +698,12 @@ protected:
 		t_.forward({p + h, h}, 0, {p + h, h});
 		for (size_t i = 0; i < h; i += 8) store(p + i, add_mod(load(p + i), load(p + h + i)));
 	}
-	void coefficients(Word* p, size_t words, Word u) const {
-		using namespace detail;
-		if (words == 8) return t_.inverse({p, 8}, {p, 8}, u);
-		const size_t h = words / 2;
-		const Word c = half(u);
-		t_.inverse({p, h}, {p, h}, c);
-		t_.inverse_upper({p + h, h}, {p + h, h}, kP - c);
-		for (size_t i = 0; i < h; i += 8) {
-			const Vec a = load(p + i), b = load(p + h + i);
-			store(p + i, subtract_mod(a, b)), store(p + h + i, add_mod(a, b));
+	Word shrink(Word* p, size_t words, size_t inner, Word scale) const {
+		for (; words > inner; words /= 2) {
+			halve(p, words);
+			scale = half(scale);
 		}
+		return scale;
 	}
 	struct LaneState {
 		Word* state;
@@ -753,11 +746,11 @@ protected:
 			Word* const p = stack.take(words);
 			Layout::product(t_, s, store.pair(mid) + (1 - side) * Arena::footprint(words), {p, words});
 			if (leaf(xlo, xhi, degree, p, words, u)) {
-			} else if (2 * inner == words) {
-				halve(p, words);
-				descend_tree<Layout>(tree, store, xlo, xhi, p, half(u), stack, leaf);
+			} else if (inner < words) {
+				const Word scale = shrink(p, words, inner, u);
+				descend_tree<Layout>(tree, store, xlo, xhi, p, scale, stack, leaf);
 			} else {
-				coefficients(p, words, u);
+				t_.inverse({p, words}, {p, words}, u);
 				Word* const q = stack.take(inner);
 				t_.forward({p + words - inner, inner}, 0, {q, inner});
 				descend_tree<Layout>(tree, store, xlo, xhi, q, 1, stack, leaf);
@@ -775,7 +768,7 @@ protected:
 					std::copy_n(p, lane_length, columns + xlo * stride);
 					*leaf_u = half(scale);
 				} else {
-					coefficients(p, words, scale);
+					t_.inverse({p, words}, {p, words}, scale, Half::kUpper);
 					std::copy_n(p + words - lane_length, lane_length, columns + xlo * stride);
 				}
 				return true;
@@ -795,8 +788,8 @@ protected:
 namespace detail {
 struct Division {
 	size_t big, k, length;
-	Division(size_t n, size_t m8)
-		: big(std::max(n, m8)), k((big + 1) / 2), length(std::max<size_t>(64, std::bit_ceil(std::max(2 * k - 1, big)))) {}
+	explicit Division(size_t n)
+		: big(n), k((big + 1) / 2), length(std::max<size_t>(64, std::bit_ceil(std::max(2 * k - 1, big)))) {}
 	int log() const { return std::max(inverse_log(k), std::countr_zero(length)); }
 	size_t scratch_words() const {
 		return Arena::footprint(big) + Arena::footprint(k) + Arena::footprint(inverse_scratch(k)) + 3 * Arena::footprint(length);

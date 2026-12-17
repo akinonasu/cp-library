@@ -35,6 +35,14 @@ void check(const std::vector<std::string> &patterns, const std::string &text, bo
 	}
 	require(ac.size() == static_cast<int>(patterns.size()) && ac.node_count() == static_cast<int>(prefixes.size()));
 	ac.build(), ac.build();
+	auto links = aho_corasick_links<Alphabet, First>(patterns);
+	require(links.parent.size() == prefixes.size() && links.suffix_link.size() == prefixes.size());
+	require(links.terminal.size() == patterns.size());
+	for (int v = 0; v < ac.node_count(); ++v) {
+		require(links.parent[v] == ac.parent(v));
+		require(links.suffix_link[v] == ac.suffix_link(v));
+	}
+	for (int i = 0; i < ac.size(); ++i) require(links.terminal[i] == ac.terminal(i));
 	require(ac.built() && ac.empty() == patterns.empty());
 	std::vector<int> position(ac.node_count());
 	for (int i = 0; i < ac.node_count(); ++i) position[ac.bfs_order()[i]] = i;

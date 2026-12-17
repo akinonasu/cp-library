@@ -107,6 +107,33 @@ struct InverseSquareBottom {
 	}
 };
 
+inline vector<mint> small_power(span<const mint> f, unsigned e, size_t shift) {
+	assert(e == 3 || e == 4);
+	const size_t n = f.size(), len = 2 * std::bit_ceil(n);
+	const int lg = countr_zero(len);
+	Arena arena(Transform::words(lg) + (e == 3 ? 2 : 1) * Arena::footprint(len));
+	const Transform t(arena, lg);
+	auto a = arena.take(len), b = e == 3 ? arena.take(len) : a;
+	const auto square = [&](Words src) __attribute__((target("avx2"))) {
+		transform_with(b, Source(nullptr, 0, 0), InverseSquareBottom{t.roots(), t.inverse_roots(), src.data()},
+					   t.roots(), t.inverse_roots(), kInverseScales[0][lg], Half::kLower);
+	};
+	mint_forward(t, f, a);
+	square(a);
+	if (e == 3) {
+		transform_with(b, Source(b.data(), n, 0), ProductBottom{t.roots(), t.inverse_roots(), a.data()},
+					   t.roots(), t.inverse_roots(), kInverseScales[0][lg], Half::kLower);
+	} else {
+		t.forward(b.first(n), 0, b);
+		square(b);
+	}
+	vector<mint> out;
+	prepare_fps_output(out, shift + n);
+	out.resize(shift);
+	append_fps_words<true>(out, b.data(), n);
+	return out;
+}
+
 inline bool radix4(size_t nv) { return countr_zero(nv) % 2 == 0; }
 
 template <class Bottom>

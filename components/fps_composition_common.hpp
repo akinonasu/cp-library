@@ -339,9 +339,9 @@ public:
 		inverse_half(a, h, low + 1 == b_, Group(tables_.inverse_roots, k));
 	}
 
-private:
-	static constexpr size_t kForwardFull = 64, kInverseFull = 16;
+	static constexpr size_t kForwardFull = 16, kInverseFull = 16;
 
+private:
 	Recursion<Bottom> recursion_;
 	const Tables& tables_;
 	size_t b_;
@@ -351,7 +351,8 @@ template <class Bottom>
 void forward_pruned(Words a, size_t size, size_t b, const Tables& tables,
 					const Bottom& bottom) {
 	const Pruned<Bottom> pruned(tables, bottom, b);
-	const Source in(a.data(), size, 0);
+	assert(size >= a.size() / 2 && size <= a.size() && size % 8 == 0);
+	const size_t tail = (size - a.size() / 2) / 8;
 	const size_t nv = a.size() / 8, width = size_t(1) << b;
 	auto* v = reinterpret_cast<Vec*>(a.data());
 	const Vec p = broadcast(kP), zero = _mm256_setzero_si256();
@@ -360,24 +361,26 @@ void forward_pruned(Words a, size_t size, size_t b, const Tables& tables,
 		const Factor z(tables.roots[1], tables.roots[9]);
 		for (size_t c = 0; c < h; c += 2 * width) {
 			for (size_t j = c; j < c + width; ++j) {
-				const Vec x0 = in(j), x1 = in(j + h), x2 = in(j + 2 * h), x3 = in(j + 3 * h);
+				const Vec x0 = v[j], x1 = v[j + h], x2 = j < tail ? v[j + 2 * h] : zero, x3 = j + h < tail ? v[j + 3 * h] : zero;
 				const Vec ac = add(x0, x2), amc = _mm256_sub_epi32(add(x0, p), x2);
 				const Vec bd = add(x1, x3), zbmd = times(_mm256_sub_epi32(add(x1, p), x3), z);
 				v[j] = add(ac, bd), v[j + h] = diff(ac, bd);
 				v[j + 2 * h] = add(amc, zbmd), v[j + 3 * h] = diff(amc, zbmd);
 			}
-			for (size_t j = c + width; j < c + 2 * width; ++j)
-				v[j] = v[j + h] = v[j + 2 * h] = v[j + 3 * h] = zero;
+			if (width < Pruned<Bottom>::kForwardFull)
+				for (size_t j = c + width; j < c + 2 * width; ++j)
+					v[j] = v[j + h] = v[j + 2 * h] = v[j + 3 * h] = zero;
 		}
 		for (size_t t = 0; t < 4; ++t) pruned.forward(a.data() + 8 * t * h, h, t);
 	} else {
 		const size_t h = nv / 2;
 		for (size_t c = 0; c < h; c += 2 * width) {
 			for (size_t j = c; j < c + width; ++j) {
-				const Vec x0 = in(j), x1 = in(j + h);
+				const Vec x0 = v[j], x1 = j < tail ? v[j + h] : zero;
 				v[j] = add(x0, x1), v[j + h] = _mm256_sub_epi32(add(x0, p), x1);
 			}
-			for (size_t j = c + width; j < c + 2 * width; ++j) v[j] = v[j + h] = zero;
+			if (width < Pruned<Bottom>::kForwardFull)
+				for (size_t j = c + width; j < c + 2 * width; ++j) v[j] = v[j + h] = zero;
 		}
 		pruned.forward(a.data(), h, 0);
 		pruned.forward(a.data() + 8 * h, h, 1);

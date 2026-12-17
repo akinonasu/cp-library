@@ -10,7 +10,7 @@ void require(bool ok) {
 
 int main() {
 	std::mt19937 random(20261019);
-	for (int n : {33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 511, 512, 513, 1025, 4097, 16385}) {
+	for (int n : {33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 511, 512, 513, 1025, 2048, 4097, 8192, 16385}) {
 		require(power_projection(fps{}, n - 1) == fps(n));
 		for (int size : {3, 9, n - 1, n}) {
 			fps f(n), g(size), weights(n), identity(n);
@@ -44,6 +44,11 @@ int main() {
 				std::fill(scratch.begin(), scratch.end(), 0xfdfdfdfdu);
 				fps_detail::composition_poly::compose(t, a, b, c, scratch);
 				for (int i = 0; i < n; ++i) require(c[i] == h[i].val());
+				Arena packed(workspace_words(n));
+				auto result = packed.take(n);
+				std::copy_n(b.begin(), size, result.begin());
+				compose_inplace(packed, ConstWords(a), result, size);
+				for (int i = 0; i < n; ++i) require(result[i] == c[i]);
 				auto unit = power_projection(g, n - 1);
 				std::fill(scratch.begin(), scratch.end(), 0xfdfdfdfdu);
 				fps_detail::composition_poly::power_projection(t, b, c, scratch.first(projection_scratch(n)));

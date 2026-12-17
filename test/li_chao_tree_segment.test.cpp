@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <cstdint>
 #include "../components/fast_io.hpp"
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -16,53 +15,60 @@ int main() {
 	FastOutput output;
 	int n = 0, q = 0;
 	input.read(n), input.read(q);
-	struct Segment {
-		int64_t l, r, a, b;
-	};
-	vector<Segment> initial(n);
-	for (auto &[l, r, a, b] : initial) input.read(l), input.read(r), input.read(a), input.read(b);
 	struct Query {
-		int type, index;
-		Segment f;
+		int32_t l, r, a;
+		int type;
+		int64_t b;
 	};
-	vector<Query> queries(q);
+	vector<Query> queries(n + q);
 	vector<uint64_t> points;
-	points.reserve(2 * initial.size() + 2 * queries.size());
-	auto endpoint = [&](int64_t value, unsigned tag) { points.push_back((uint64_t(uint32_t(value) ^ (1U << 31)) << 32) | tag); };
-	for (int i = 0; i < n; ++i) { endpoint(initial[i].l, 4U * i); endpoint(initial[i].r, 4U * i + 1); }
-	for (auto &query : queries) {
-		input.read(query.type), input.read(query.f.l);
-		unsigned tag = 4U * unsigned(n + (&query - queries.data()));
-		if (query.type == 0) {
-			input.read(query.f.r), input.read(query.f.a), input.read(query.f.b);
-			endpoint(query.f.l, tag), endpoint(query.f.r, tag + 1);
-		} else endpoint(query.f.l, tag + 2);
+	points.reserve(2 * queries.size());
+	auto endpoint = [&](int32_t value, unsigned tag) { points.push_back((uint64_t(uint32_t(value) ^ (1U << 31)) << 32) | tag); };
+	int count = 0;
+	for (int i = 0; i < n + q; ++i) {
+		auto &[l, r, a, type, b] = queries[i];
+		if (i >= n) input.read(type);
+		input.read(l);
+		if (type == 0) {
+			input.read(r), input.read(a), input.read(b);
+			endpoint(l, 4U * i), endpoint(r, 4U * i + 1);
+		} else {
+			endpoint(l, 4U * i + 2);
+			++count;
+		}
 	}
-	if (none_of(queries.begin(), queries.end(), [](const Query &query) { return query.type == 1; })) return 0;
+	if (!count) return 0;
 	stable_radix_sort<11>(points, [](uint64_t point) { return uint32_t(point >> 32); });
 	vector<int64_t> xs;
-	xs.reserve(q);
-	for (size_t first = 0; first < points.size();) {
-		size_t last = first + 1;
-		while (last < points.size() && uint32_t(points[last] >> 32) == uint32_t(points[first] >> 32)) ++last;
-		bool queried = false;
-		for (size_t i = first; i < last; ++i) {
-			unsigned tag = uint32_t(points[i]), owner = tag / 4;
-			if ((tag & 3) == 2) { queries[owner - n].index = int(xs.size()); queried = true; }
-			else {
-				auto &segment = owner < unsigned(n) ? initial[owner] : queries[owner - n].f;
-				(tag & 1 ? segment.r : segment.l) = int(xs.size());
-			}
-		}
-		if (queried) xs.push_back(bit_cast<int32_t>(uint32_t(points[first] >> 32) ^ (1U << 31)));
-		first = last;
+	xs.reserve(count);
+	for (auto point : points) {
+		const int x = bit_cast<int32_t>(uint32_t(point >> 32) ^ (1U << 31));
+		unsigned tag = uint32_t(point);
+		auto &query = queries[tag / 4];
+		const bool seen = !xs.empty() && xs.back() == x;
+		(tag & 1 ? query.r : query.l) = int(xs.size()) - int(seen);
+		if ((tag & 2) && !seen) xs.push_back(x);
 	}
 	LiChaoTree<int64_t, false, int64_t> tree(std::move(xs));
-	for (auto [l, r, a, b] : initial) tree.add_segment_index(int(l), int(r), a, b);
-	for (auto query : queries) {
-		if (query.type == 0) tree.add_segment_index(int(query.f.l), int(query.f.r), query.f.a, query.f.b);
+	for (int i = n - 1; i >= 0; --i) {
+		auto &[l, r, a, type, b] = queries[i];
+		tree.add_segment_index(l, r, a, b);
+	}
+	if (count == q) {
+		vector<int64_t> minima(tree.size());
+		for (int i = 0; i < tree.size(); ++i) minima[i] = tree.query_index(i).value_or(INT64_MAX);
+		for (int i = n; i < n + q; ++i) {
+			const int64_t value = minima[queries[i].l];
+			if (value == INT64_MAX) output.write("INFINITY\n");
+			else output.println(value);
+		}
+		return 0;
+	}
+	for (int i = n; i < n + q; ++i) {
+		const auto &[l, r, a, type, b] = queries[i];
+		if (!type) tree.add_segment_index(l, r, a, b);
 		else {
-			auto value = tree.query_index(query.index);
+			auto value = tree.query_index(l);
 			if (value) output.println(*value);
 			else output.write("INFINITY\n");
 		}

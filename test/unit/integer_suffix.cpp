@@ -103,11 +103,17 @@ void check(const std::vector<T> &s) {
 		assert(structure.erase_last(*cell) == structure.locate(l, r - 1));
 	}
 	auto full = range_index.longest_prefix(s).first;
-	for (int l = 0; l <= n; ++l) for (int r = l; r <= n; ++r) {
+	std::vector<typename BasicSuffixRangeIndex<T>::SubstringQuery> queries;
+	for (int l = 0; l <= n; ++l) for (int r = l; r <= n; ++r) queries.push_back({full, l, r});
+	auto cuts = range_index.substring_many(queries);
+	assert(cuts.size() == queries.size());
+	for (std::size_t i = 0; i < queries.size(); ++i) {
+		int l = queries[i].l, r = queries[i].r;
 		auto cut = range_index.substring(full, l, r);
 		auto found = tree.find(std::span(s).subspan(l, r - l));
 		auto [a, b] = tree.occurrence_range(found->node);
 		assert(cut.left == a && cut.right == b && cut.length == r - l);
+		assert(cuts[i].left == a && cuts[i].right == b && cuts[i].length == r - l);
 	}
 	auto copy = tree;
 	auto moved = BasicSuffixTree<T>(std::move(copy));
