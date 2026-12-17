@@ -74,6 +74,7 @@ int main() {
 				int id = tree.add_edge(labels[p], labels[v]);
 				assert(id == v - 1);
 			}
+			check(tree, labels[0]);
 			shuffle((tree.edges).begin(), (tree.edges).end(), random);
 			check(tree, labels[0]);
 			check(tree, random() % n);

@@ -45,7 +45,7 @@ inline int exp_log(size_t n) { return countr_zero(detail::exp_length(n)) - 1; }
 namespace detail {
 
 struct QTransforms {
-	ConstWords low, block2;
+	ConstWords low, block2, tail;
 };
 struct NoQTransforms {};
 
@@ -86,18 +86,14 @@ template <class Given>
 												 Words work, const Given& given) {
 	const size_t n = g.size(), half = m / 2, rest = n - m, count = min(rest, half);
 	const bool upper = rest > half;
-	const Words g0t = gt.first(m), glt = gt.subspan(m, m), own = w.first(m), r = w.subspan(m, m);
+	const Words g0t = gt.first(m), glt = gt.subspan(m, m), own = w.subspan(m), r = w.first(m);
 	ConstWords qt = own, q2t = lo;
-	bool given_low = false, given_block2 = false;
-	if constexpr (std::is_same_v<Given, QTransforms>) {
-		given_low = !given.low.empty(), given_block2 = !given.block2.empty();
-		if (given_low) qt = given.low;
-		if (given_block2) q2t = given.block2;
-	}
+	constexpr bool power = std::is_same_v<Given, QTransforms>;
+	if constexpr (power) qt = given.low, q2t = given.block2;
 	const auto q = [g](size_t i) __attribute__((target("avx2"))) { return load_padded(g, i); };
 	if (first) t.forward(g.first(half), 0, g0t);
 	t.forward(g.first(m), 0, glt);
-	if (given_low) {
+	if constexpr (power) {
 		t.inverse_product(qt, glt, r, upper ? Half::kBoth : Half::kLower);
 	} else if (upper) {
 		t.forward(lo, 0, own);
@@ -106,17 +102,25 @@ template <class Given>
 		t.cyclic_product(lo, 0, r, glt, Half::kLower);
 	}
 
-	t.forward(r.first(half), 0, work);
-	t.inverse_product(ht, work, work, Half::kLower);
+	const auto correct = [&](ConstWords in, Words to, bool last) __attribute__((target("avx2"))) {
+		if constexpr (power) {
+			if (last) {
+				t.forward(in, 0, to);
+				t.inverse_with(SideProductBottom{{{t.roots(), t.inverse_roots(), ht.data()}, to.data()}, given.tail.data()}, to, Half::kLower);
+				return;
+			}
+		}
+		t.cyclic_product(in, 0, to, ht, Half::kLower);
+	};
+	correct(r.first(half), work, !upper);
 	detail::divide_by_index(m, r.first(count), [&](size_t i) __attribute__((target("avx2"))) {
-		const Vec x = reduce(add(load(work.data() + i), q(m + i)), kP);
+		const Vec x = power && !upper ? load(work.data() + i) : reduce(add(load(work.data() + i), q(m + i)), kP);
 		return add(x, _mm256_sub_epi32(broadcast(kP), load(lo.data() + i)));
 	});
-	if (upper && !given_block2) t.forward(g.subspan(m, half), 0, lo);
-	t.forward(r.first(count), 0, work);
+	if (upper && !power) t.forward(g.subspan(m, half), 0, lo);
 	const Word scale = kInverseScales[1][countr_zero(m)];
-	const Source none(nullptr, 0, 0);
-	product_to(t, work, none, InverseProductBottom{{t.roots(), t.inverse_roots(), work.data()}, g0t.data()}, scale,
+	const ProductBottom product{t.roots(), t.inverse_roots(), g0t.data()};
+	product_to(t, work, Source(r.data(), count, 0), product, scale,
 			   Half::kLower, g.subspan(m, count));
 	if (!upper) return;
 
@@ -129,12 +133,10 @@ template <class Given>
 		const Vec sum = add(load(r.data() + i), load(work.data() + i));
 		store(r.data() + i, canonical(_mm256_sub_epi32(add(sum, broadcast(2 * kP)), xg)));
 	}
-	t.forward(r.subspan(half, half), 0, own);
-	t.inverse_product(ht, own, own, Half::kLower);
+	correct(r.subspan(half, half), work, true);
 	detail::divide_by_index(m + half, r.first(rest - half),
-							[&](size_t i) __attribute__((target("avx2"))) { return add(load(own.data() + i), q(m + half + i)); });
-	t.forward(r.first(rest - half), 0, own);
-	product_to(t, own, none, InverseProductBottom{{t.roots(), t.inverse_roots(), own.data()}, g0t.data()}, scale,
+							[&](size_t i) __attribute__((target("avx2"))) { return power ? load(work.data() + i) : add(load(work.data() + i), q(m + half + i)); });
+	product_to(t, work, Source(r.data(), rest - half, 0), product, scale,
 			   Half::kLower, g.subspan(m + half, rest - half));
 }
 
@@ -147,7 +149,8 @@ template <class Given = NoQTransforms>
 		scratch = scratch.subspan(Arena::footprint(words));
 		return s;
 	};
-	const Words h = take(len / 2), gt = take(len), ht = take(len / 2), w = take(len);
+	const Words h = take(len / 2), gt = take(len), ht = take(len / 2);
+	const Words w = take(std::is_same_v<Given, QTransforms> ? len / 2 : len);
 	size_t m = kExpBase;
 	inverse_direct(g, h.first(m / 2));
 	t.forward(h.first(m / 2), 0, ht.first(m));
@@ -207,50 +210,11 @@ inline void exp(const Transform& t, ConstWords f, Words g,
 
 namespace blocked_poly {
 
-namespace detail {
-
-template <bool kSum>
-void times_x(const Word* roots, const Word* a, const Word* b, Word e,
-			 Word alpha, Word beta, Words out) {
-	const size_t leaves = out.size() / 8;
-	const Factor scale(e);
-	const Vec rotate = _mm256_setr_epi32(7, 0, 1, 2, 3, 4, 5, 6), odd = _mm256_setr_epi32(0, -1, 0, -1, 0, -1, 0, -1);
-	const Word constants[2] = {(alpha + beta) % kP, (alpha + kP - beta) % kP};
-	for (size_t p = 0; p < leaves; p += 8) {
-		const bool upper = p >= leaves / 2;
-
-		const Factors r = entries(roots, p / 16 * 8);
-		const Vec pick = p % 16 ? _mm256_setr_epi32(4, 4, 5, 5, 6, 6, 7, 7) : _mm256_setr_epi32(0, 0, 1, 1, 2, 2, 3, 3);
-		const Vec rw = _mm256_permutevar8x32_epi32(r.w, pick), rq = _mm256_permutevar8x32_epi32(r.q, pick);
-		const Factors w{_mm256_blend_epi32(rw, _mm256_sub_epi32(broadcast(kP), rw), 0xAA), _mm256_xor_si256(rq, odd)};
-		Vec y[8];
-#pragma GCC unroll 8
-		for (size_t i = 0; i < 8; ++i) {
-			Vec c = load(a + 8 * (p + i));
-			if constexpr (kSum) c = upper ? difference(c, load(b + 8 * (p + i))) : reduce(add(c, load(b + 8 * (p + i))), kP);
-			y[i] = reduce(times(c, scale), kP);
-		}
-
-		const Vec t01 = _mm256_unpackhi_epi32(y[0], y[1]), t23 = _mm256_unpackhi_epi32(y[2], y[3]);
-		const Vec t45 = _mm256_unpackhi_epi32(y[4], y[5]), t67 = _mm256_unpackhi_epi32(y[6], y[7]);
-		const Vec u03 = _mm256_unpackhi_epi64(t01, t23), u47 = _mm256_unpackhi_epi64(t45, t67);
-		const Vec z = canonical(add(times(_mm256_permute2x128_si256(u03, u47, 0x31), w), broadcast(constants[upper])));
-		const Vec zh = _mm256_permute2x128_si256(z, z, 0x11);
-		const Vec lane0[8] = {z,  _mm256_srli_si256(z, 4),  _mm256_srli_si256(z, 8),  _mm256_srli_si256(z, 12),
-							  zh, _mm256_srli_si256(zh, 4), _mm256_srli_si256(zh, 8), _mm256_srli_si256(zh, 12)};
-#pragma GCC unroll 8
-		for (size_t i = 0; i < 8; ++i)
-			store(out.data() + 8 * (p + i), _mm256_blend_epi32(_mm256_permutevar8x32_epi32(y[i], rotate), lane0[i], 1));
-	}
-}
-
-}
-
-inline int power_log(size_t n) { return max(detail::log_derivative_log(n), exp_log(n)); }
+inline int power_log(size_t n) { return exp_log(n); }
 
 inline size_t power_scratch(size_t n) {
-	return 3 * Arena::footprint(detail::exp_length(n) / 2) +
-		   max(detail::log_derivative_scratch(n), detail::exp_newton_scratch(n));
+	const size_t stride = Arena::footprint(detail::exp_length(n) / 2);
+	return 3 * stride + max(5 * stride, detail::log_derivative_scratch(n + 1));
 }
 
 inline void power(const Transform& t, ConstWords f, Word e, Word c,
@@ -259,51 +223,37 @@ inline void power(const Transform& t, ConstWords f, Word e, Word c,
 	const size_t n = g.size(), m = exp_length(n) / 2, k = m / 2, stride = Arena::footprint(m);
 	if (f.empty() || f[0] == 0) std::abort();
 	const Words lo = scratch.first(m), rest = scratch.subspan(3 * stride);
-	const auto q = [&](size_t i) __attribute__((target("avx2"))) { return i < m ? lo.data() + i : g.data() + i; };
-	const Factor factor(e);
-
-	const bool reuse = m >= 128 && log_block(n) == k && log_blocks(n) >= 3;
-	const bool block2 = reuse && log_blocks(n) == 4 && n - m > k;
-	const Words qt = scratch.subspan(stride, reuse ? m : 0);
-	const Words q2t = scratch.subspan(2 * stride, block2 ? m : 0);
-	const Word* d0t = nullptr;
-	lo[0] = 0;
-	if (n >= 2)
-		log_derivative(
-			t, f, n, rest,
-			[&](size_t first, ConstWords d) __attribute__((target("avx2"))) {
-				size_t i = 0;
-				for (; i + 8 <= d.size(); i += 8) {
-					const size_t at = first + 1 + i;
-					const Vec x = reduce(times(load(d.data() + i), factor), kP);
-					if (at + 8 <= m || at >= m) {
-						store_unaligned(q(at), x);
-					} else {
-						alignas(32) Word words[8];
-						store(words, x);
-						for (size_t j = 0; j < 8; ++j) *q(at + j) = words[j];
-					}
+	const Words qt = scratch.subspan(stride, n > m ? m : 0);
+	const Words tail = scratch.subspan(2 * stride, m);
+	ConstWords q0, q2t;
+	log_derivative<true>(t, f, n + 1, rest, f,
+		[&](size_t first, ConstWords d) __attribute__((target("avx2"))) {
+			std::copy_n(d.data(), d.size(), (first < m ? lo : g).data() + first);
+		},
+		[&](size_t j, ConstWords dt) __attribute__((target("avx2"))) {
+			if (j == 0) q0 = dt;
+			if (j == 1) {
+				for (size_t i = 0; i < k; i += 8) {
+					store(qt.data() + i, reduce(add(load(q0.data() + i), load(dt.data() + i)), kP));
+					store(qt.data() + k + i, difference(load(q0.data() + k + i), load(dt.data() + k + i)));
 				}
-				for (; i < d.size(); ++i) *q(first + 1 + i) = multiply_mod(d[i], e);
-			},
-			[&](size_t j, ConstWords dt) __attribute__((target("avx2"))) {
-				if (j == 0) d0t = dt.data();
-				if (j == 1 && reuse) times_x<true>(t.roots(), d0t, dt.data(), e, kP - *q(m), 0, qt);
-				if (j == 2 && block2) times_x<false>(t.roots(), dt.data(), nullptr, e, *q(m), kP - *q(m + k), q2t);
-			});
+			}
+			if (j == 2) q2t = dt;
+		}, e, tail);
 	const Words start = g.first(min(n, kExpBase));
 	exp_direct(lo, start);
 	for (Word& x : start) x = multiply_mod(x, c);
-	if (n > kExpBase) exp_newton(t, lo, g, rest, QTransforms{qt, q2t});
+	if (n > kExpBase) exp_newton(t, lo, g, rest.first(5 * stride), QTransforms{qt, q2t, tail});
 }
 
 namespace detail {
-template <bool differentiated>
-[[gnu::noinline]] mint exp_tail_coefficient(const mint* in, size_t input, const mint* g, size_t n) {
+template <bool differentiated, bool Power = false>
+[[gnu::noinline]] mint exp_tail_coefficient(const mint* in, size_t input, const mint* g, size_t n, Word e = 0) {
 	const size_t count = min(n, input ? input - 1 : 0), full = count / 8 * 8;
 	const Vec reversed = _mm256_setr_epi32(7, 6, 5, 4, 3, 2, 1, 0);
 	Vec total = _mm256_setzero_si256();
-	Indices index(1);
+	const Word step = Power ? e + 1 : 1;
+	Indices index(Power ? (step + kP - Word(n)) % kP : 1, step);
 	size_t j = 0;
 	for (; j < full;) {
 		Vec even = _mm256_setzero_si256(), odd = even;
@@ -327,7 +277,8 @@ template <bool differentiated>
 	mint result = mint::word(Word(_mm_cvtsi128_si32(_mm256_castsi256_si128(total))));
 	for (; j < count; ++j) {
 		mint value = in[j + 1] * g[n - j - 1];
-		if constexpr (!differentiated) value *= mint(j + 1);
+		if constexpr (Power) value *= mint(step) * mint(j + 1) - mint(n);
+		else if constexpr (!differentiated) value *= mint(j + 1);
 		result += value;
 	}
 	return result / mint(n);
@@ -389,19 +340,28 @@ inline void native_exp(const mint *in, size_t input, vector<mint> &out, size_t n
 	native_exp_regular(in, input, out, n, differentiated);
 }
 
+inline size_t power_prefix(size_t n) {
+	const size_t m = std::bit_floor(n);
+	const size_t prefix = n >= m + m / 2 ? m + m / 2 : m;
+	return m >= 4096 && n - prefix <= 8 ? prefix : n;
+}
+
 inline void native_power(const mint *in, size_t input, vector<mint> &out, size_t n, Word e, mint c, size_t zeros = 0) {
-	const int lg = power_log(n);
-	const size_t size = min(input, n);
-	Arena arena(Transform::words(lg) + Arena::footprint(n) + Arena::footprint(power_scratch(n)));
+	const size_t prefix = power_prefix(n), start = out.size() + zeros;
+	const int lg = power_log(prefix);
+	Arena arena(Transform::words(lg) + Arena::footprint(prefix) + Arena::footprint(power_scratch(prefix)));
 	const Transform t(arena, lg);
-	auto g = arena.take(n), scratch = arena.take(power_scratch(n));
-	copy_coefficients(in, g.first(size));
-	power(t, g.first(size), e, min(c.v, c.v - mint::mod()), g, scratch);
-	if (zeros) {
-		prepare_fps_output(out, out.size() + zeros + n);
-		out.resize(out.size() + zeros);
-	}
-	append_fps_words<true>(out, g.data(), n);
+	auto g = arena.take(prefix), scratch = arena.take(power_scratch(prefix));
+	auto f = g.first(min(input, prefix));
+	copy_coefficients(in, f);
+	power(t, f, e, min(c.v, c.v - mint::mod()), g, scratch);
+	prepare_fps_output(out, start + n);
+	if (zeros) out.resize(start);
+	append_fps_words<true>(out, g.data(), prefix);
+	if (prefix == n) return;
+	const mint inv = in[0].inv();
+	for (size_t i = prefix; i < n; ++i)
+		out.push_back(inv * detail::exp_tail_coefficient<false, true>(in, input, out.data() + start, i, e));
 }
 }
 }

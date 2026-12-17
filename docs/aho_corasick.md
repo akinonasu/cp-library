@@ -38,6 +38,7 @@ int main() {
 
 | 操作 | 内容・返り値 | 計算量 |
 | --- | --- | --- |
+| `aho_corasick_links<Alphabet, First>(patterns)` | 親・suffix link・各パターンの終端頂点を `AhoCorasickLinks` で返す。分岐する頂点の個数を $$B$$ とする | $$O(L+P+B\sigma)$$ |
 | `AhoCorasick<Alphabet, First>()` | 空の [Trie](trie.md)。既定は英小文字26文字、`First='a'` | $$O(\sigma)$$ |
 | `reserve(total_length, patterns=0)` | パターンの長さの合計と個数を目安に領域を確保。呼び出しは任意 | $$O(V\sigma+P)$$ |
 | `clear()` | パターン・構築結果を全て削除。確保済み領域は保持 | $$O(V+P)$$ |
@@ -61,6 +62,8 @@ int main() {
 | `bfs_order()` | 根からの幅優先順を `const vector<int>&` で返す。根を含み、suffix link の行き先が先に来る | $$O(1)$$ |
 | `propagate(values)` | 頂点ごとの値を suffix link の行き先へ、幅優先順の逆順で `+=` する | $$O(V)$$ |
 | `root` | 根の頂点番号 0 | $$O(1)$$ |
+
+`aho_corasick_links<Alphabet = 26, First = 'a'>(patterns)` は `const vector<string>&` または `const vector<string_view>&` を受け取ります。戻り値の `parent`、`suffix_link`、`terminal` はいずれも `vector<int>` で、入力順に `add` して `build` したときの同名の関数と同じ添字・値を使います。空の集合では前二者は `{0}`、`terminal` は空です。空文字列の終端は根で、重複するパターンは同じ終端を持ちます。各文字と頂点数の制約は `add` と同じです。検索用の遷移表が不要な場合に使えます。計算時間・作業空間はそれぞれ $$O(L+P+B\sigma)$$、返り値の要素数は $$O(V+P)$$ です。
 
 パターンを追加した順に、まだ存在しない接頭辞へ頂点番号を割り当てます。`terminal`・`length` の引数はパターン ID、それ以外の状態を取る関数の引数は頂点番号です。
 

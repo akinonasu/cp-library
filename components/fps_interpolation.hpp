@@ -2,6 +2,7 @@
 #define CP_COMPONENTS_FPS_INTERPOLATION_HPP
 
 #include "fps_evaluation_common.hpp"
+#include "ntt.hpp"
 
 #if CP_GCC_LINUX64
 #pragma GCC push_options
@@ -102,14 +103,6 @@ void cross_level(const Word* sums, const Word* products, Word* out, size_t nodes
 		else cross_lanes<D, 2>(r, r + 8 * D, q, q + 8 * (D + 1), out + 16 * D * i);
 	}
 }
-inline Vec inverse_montgomery(Vec x) {
-	Vec result = broadcast(kR), power = x;
-	for (Word e = kP - 2; e; e >>= 1) {
-		if (e & 1) result = montgomery(result, power);
-		power = montgomery(power, power);
-	}
-	return result;
-}
 class BaseInterpolation : private BaseTree {
 public:
 	BaseInterpolation(const PointSlots& slots, const Word* y, size_t m) : BaseTree(slots, storage_), y_(y), m_(m) {}
@@ -177,7 +170,7 @@ private:
 		}
 		const Vec* const last = prefix + kChains * (groups - 1);
 		const Vec p01 = montgomery(last[0], last[1]), p23 = montgomery(last[2], last[3]);
-		const Vec inverse = inverse_montgomery(montgomery(p01, p23));
+		const Vec inverse = NTT::inverse8(montgomery(p01, p23));
 		const Vec i01 = montgomery(inverse, p23), i23 = montgomery(inverse, p01);
 		Vec e[kChains] = {montgomery(i01, last[1]), montgomery(i01, last[0]), montgomery(i23, last[3]), montgomery(i23, last[2])};
 		for (size_t g = groups; g-- > 0;) {
@@ -200,7 +193,7 @@ private:
 }
 class InterpolationTree : public PointTree {
 public:
-	InterpolationTree(Arena& arena, ConstSpan points) : PointTree(arena, points), m_(points.size()) {}
+	InterpolationTree(Arena& arena, ConstSpan points) : PointTree(arena, points, 0), m_(points.size()) {}
 	static size_t scratch_words(size_t m) {
 		const size_t m8 = (m + 7) / 8 * 8, lane_length = LaneLayout::length(Word(m8 / 8));
 		const size_t stride = std::max<size_t>(8, lane_length), top_length = StandardLayout::length(Word(m8));
@@ -247,17 +240,12 @@ private:
 			Word* const p = stack.take(words);
 			TreeTransform::pointwise_products(s, stored[1 - side], {p, words});
 			if (xhi - xlo == 1 || degree <= LaneLayout::kBase) {
-				coefficients(p, words, u);
+				t_.inverse({p, words}, {p, words}, u, Half::kUpper);
 				const Word* const sum = base.run(xlo, xhi, p + words - 8 * degree);
 				t_.forward({sum, 8 * degree}, 0, {sums[side], words});
-			} else if (2 * inner == words) {
-				halve(p, words);
-				lanes(xlo, xhi, p, half(u), stack, base, sums[side], length);
 			} else {
-				coefficients(p, words, u);
-				Word* const q = stack.take(inner);
-				t_.forward({p + words - inner, inner}, 0, {q, inner});
-				lanes(xlo, xhi, q, 1, stack, base, sums[side], length);
+				const Word scale = shrink(p, words, inner, u);
+				lanes(xlo, xhi, p, scale, stack, base, sums[side], length);
 			}
 			stack.release(inner_mark);
 		}
@@ -288,8 +276,8 @@ private:
 };
 inline size_t interpolate_words(size_t m) {
 	const size_t m8 = (m + 7) / 8 * 8;
-	const detail::Division sizes(m, m8);
-	return PointTree::words(m) + Transform::words(sizes.log()) + Arena::footprint(std::max(m + 1, m8)) +
+	const detail::Division sizes(m8);
+	return PointTree::words(m, 0) + Arena::footprint(std::max(m + 1, m8)) +
 		Arena::footprint(StandardLayout::length(Word(m8))) +
 		Arena::footprint(std::max(sizes.scratch_words(), InterpolationTree::scratch_words(m)));
 }
@@ -301,11 +289,10 @@ inline void interpolate(Arena& arena, ConstSpan points, ConstSpan values,
 	const Span y = arena.take(std::max(m + 1, m8));
 	std::reverse_copy(tree.product().begin(), tree.product().begin() + std::ptrdiff_t(m + 1), y.begin());
 	derivative(y.first(m + 1), y.first(m));
-	const detail::Division sizes(m, m8);
-	const Transform t(arena, sizes.log());
+	const detail::Division sizes(m8);
 	const Span window = arena.take(length);
 	const Span scratch = arena.take(std::max(sizes.scratch_words(), InterpolationTree::scratch_words(m)));
-	detail::divide(t, sizes, y.first(m), tree.product(), tree.product_transform(), window.first(m8), scratch);
+	detail::divide(tree.transform(), sizes, y.first(m), tree.product(), tree.product_transform(), window.first(m8), scratch);
 	std::copy(values.begin(), values.end(), y.begin());
 	y[m] = 0;
 	tree.interpolate(window.first(m8), y.first(m8), window, scratch);

@@ -121,9 +121,11 @@ class FloorQuotients {
 
 
 
-#line 6 "components/multiplicative_sum_backend.hpp"
+#line 5 "components/multiplicative_sum_backend.hpp"
+#include <bit>
+#line 7 "components/multiplicative_sum_backend.hpp"
 #include <algorithm>
-#line 10 "components/multiplicative_sum_backend.hpp"
+#line 11 "components/multiplicative_sum_backend.hpp"
 
 namespace multiplicative_sum_detail {
 template<class T> struct LinearWeights {
@@ -169,30 +171,80 @@ template<class T> class Backend {
 		while (__uint128_t(result + 1) * (result + 1) * (result + 1) <= value) ++result;
 		return result;
 	}
-	static U fifth_root(U value) {
-		U result = std::pow(static_cast<long double>(value), 0.2L);
-		auto power = [](U x) { const __uint128_t square = __uint128_t(x) * x; return square * square * x; };
-		while (power(result) > value) --result;
-		while (power(result + 1) <= value) ++result;
-		return result;
-	}
 	std::size_t small(U x) const { return x - 1; }
 	std::size_t big(U d) const { return length - d; }
 	std::size_t pi(U x) const { return std::upper_bound(primes.begin(), primes.end() - 1, x) - primes.begin(); }
-	struct Tree {
-		std::vector<T> data;
-		explicit Tree(const std::vector<T>& a, std::size_t size) : data(size + 1, T(0)) {
-			T previous(0);
-			for (std::size_t i = 1; i <= size; ++i) { data[i] = a[i - 1] - previous; previous = a[i - 1]; }
-			for (std::size_t i = 1; i <= size; ++i) if (i + (i & -i) <= size) data[i + (i & -i)] += data[i];
+	template<bool SquareFree>
+	void grouped(std::vector<T>& out, std::size_t low, std::size_t high) const {
+		if (low >= high) return;
+		std::vector<T> delta(length, T(0)), tail;
+		using Weight = typename PrimeValue<T>::type;
+		std::vector<std::uint32_t> keys;
+		std::vector<T> values;
+		std::vector<bool> composite;
+		const U threshold = 3 * cube_root(root);
+		const std::size_t narrow = 2 * static_cast<U>(std::pow(n, 1.0 / 14));
+		const std::size_t wide = cube_root(square_root(root) * (5 * std::bit_width(n) / 8));
+		while (low < high) {
+			const std::size_t block = primes[high - 1] < threshold ? narrow : wide;
+			const std::size_t begin = high - std::min(block, high - low);
+			const U p = primes[begin], upper = primes[high - 1];
+			auto boundary = [&](U product, U limit) {
+				const U cut = std::sqrt(static_cast<double>(limit) * 8);
+				return std::max({root / product, upper, std::min(root, cut)});
+			};
+			const U last = boundary(p, n / p);
+			keys.clear(), values.clear();
+			if (last <= upper * upper) {
+				for (std::size_t i = high; primes[i] <= last; ++i) {
+					keys.push_back(std::uint32_t(primes[i]));
+					values.push_back(first[i]);
+				}
+			} else {
+				composite.assign(last + 1, false);
+				for (std::size_t i = 1; i < high; ++i) {
+					const U q = primes[i];
+					for (U k = q * q; k <= last; k += q * 2) composite[k] = true;
+				}
+				for (U k = upper + 2; k <= last; k += 2) if (!composite[k]) {
+					keys.push_back(std::uint32_t(k));
+					values.push_back(out[small(k)] - out[small(k - 1)]);
+				}
+			}
+			tail.clear();
+			auto apply = [&](auto&& self, std::size_t i, U product, U limit, Weight weight) -> void {
+				if (product > upper) delta[product <= root ? small(product) : big(limit)] += weight;
+				if (limit <= upper) {
+					for (; i < high && primes[i] <= limit; ++i)
+						delta[big(limit / primes[i])] += weight * first[i];
+					return;
+				}
+				const U k = boundary(product, limit), end = limit / (k + 1), split = std::min(large / product, end);
+				if (end) delta[big(end)] -= weight * out[small(k)];
+				if (tail.size() < end) tail.resize(end, T(0));
+				for (U j = 1; j <= split; ++j) tail[j - 1] += weight * out[big(j * product)];
+				for (U j = split + 1; j <= end; ++j) tail[j - 1] += weight * out[small(limit / j)];
+				const U small_end = root / product;
+				std::size_t r = 0;
+				for (; r < keys.size() && keys[r] <= small_end; ++r)
+					delta[small(product * keys[r])] += weight * values[r];
+				for (; r < keys.size() && keys[r] <= k; ++r)
+					delta[big(limit / keys[r])] += weight * values[r];
+				for (; i < high && primes[i] <= limit; ++i)
+					self(self, i + SquareFree, product * primes[i], limit / primes[i], weight * first[i]);
+			};
+			for (std::size_t i = begin; i < high; ++i)
+				apply(apply, i + SquareFree, primes[i], n / primes[i], first[i]);
+			T running(0);
+			for (std::size_t i = small(p * p); i < length; ++i) {
+				running += delta[i];
+				out[i] += running;
+				delta[i] = T(0);
+			}
+			for (std::size_t i = 0; i < tail.size(); ++i) out[big(i + 1)] += tail[i];
+			high = begin;
 		}
-		void add(std::size_t i, T value) { for (++i; i < data.size(); i += i & -i) data[i] += value; }
-		T sum(std::size_t i) const { T result(0); for (; i; i -= i & -i) result += data[i]; return result; }
-		void write(std::vector<T>& a) {
-			for (std::size_t i = data.size() - 1; i; --i) if (i + (i & -i) < data.size()) data[i + (i & -i)] -= data[i];
-			T result(0); for (std::size_t i = 1; i < data.size(); ++i) { result += data[i]; a[i - 1] = result; }
-		}
-	};
+	}
 	T powerful(const std::vector<T>& base, std::size_t begin, U product, U limit) const {
 		T answer = base[product <= large ? big(product) : small(limit)];
 		for (std::size_t i = begin; i < first.size(); ++i) {
@@ -219,25 +271,13 @@ template<class T> class Backend {
 		}
 		return answer;
 	}
-	template<bool SquareFree> void enumerate(Tree& tree, std::size_t begin, U product, T coefficient, U bound, unsigned depth = 0) const {
-		if (depth == 3) return;
-		for (std::size_t i = begin; i < first.size() && primes[i] <= bound / product; ++i) {
-			const U next = product * primes[i];
-			const T value = coefficient * first[i];
-			tree.add(next <= root ? small(next) : big(n / next), value);
-			enumerate<SquareFree>(tree, i + SquareFree, next, value, bound, depth + 1);
-		}
-	}
-
 	template<bool SquareFree> std::vector<T> build(const std::vector<T>* prefix, T inv3) const {
 		const T before = SquareFree ? (*prefix)[large] : T(0);
 		auto prime_large = [&](U d) {
 			if constexpr (SquareFree) return (*prefix)[d - 1] - before;
 			else return T(0);
 		};
-		const U tree_large = std::min<U>(std::floor(std::pow(n, 3.0 / 8)), large), tree_bound = n / (tree_large + 1);
-		const U min_cut = std::max<U>(tree_bound / (root + 1), fifth_root(tree_bound));
-		const U cut = std::max<U>(square_root(square_root(root)), min_cut);
+		const U cut = std::min(square_root(root), std::max<U>(12, 3 * square_root(square_root(root)) / 2));
 		const auto pi_cut = pi(cut), pi_fourth = pi(square_root(root));
 		std::vector<T> out(length, T(0));
 		out[0] = T(1);
@@ -274,26 +314,7 @@ template<class T> class Backend {
 			out[big(i)] += value * inv3;
 		}
 		for (U i = 1; i <= large; ++i) out[big(i)] += prime_large(i) + out[small(root)];
-		const std::size_t tree_length = length - tree_large;
-		Tree tree(out, tree_length);
-		for (std::size_t i = pi_fourth; i-- > pi_cut;) {
-			const U p = primes[i], limit = n / p, limit2 = limit / p;
-			const U split = std::min(large / p, tree_large), end = std::min(limit2, tree_large);
-			const U index2 = p * p <= root ? small(p * p) : std::min(big(limit2), tree_length);
-			auto access = [&](U index) { return index2 <= index && index < tree_length ? tree.sum(index + 1) : out[index]; };
-			if constexpr (SquareFree) {
-				const T previous = out[small(p)];
-				for (U j = 1; j <= split; ++j) out[big(j)] += first[i] * (access(big(j * p)) - previous);
-				for (U j = split + 1; j <= end; ++j) out[big(j)] += first[i] * (access(small(limit / j)) - previous);
-				enumerate<true>(tree, i + 1, p, first[i], tree_bound);
-			} else {
-				const T previous = out[small(p - 1)];
-				enumerate<false>(tree, i, p, first[i], tree_bound);
-				for (U j = end; j > split; --j) out[big(j)] += first[i] * (access(small(limit / j)) - previous);
-				for (U j = split; j; --j) out[big(j)] += first[i] * (access(big(j * p)) - previous);
-			}
-		}
-		tree.write(out);
+		grouped<SquareFree>(out, pi_cut, pi_fourth);
 		for (std::size_t i = pi_cut; i--;) {
 			const U p = primes[i], limit = n / p, split = large / p;
 			if constexpr (SquareFree) {
@@ -373,7 +394,6 @@ template<class T> class Backend {
 
 #line 5 "math/prime_sieve.hpp"
 #include <array>
-#include <bit>
 #line 10 "math/prime_sieve.hpp"
 #include <cstring>
 #line 13 "math/prime_sieve.hpp"

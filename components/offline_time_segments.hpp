@@ -1,6 +1,7 @@
 #ifndef OFFLINE_TIME_SEGMENTS_HPP
 #define OFFLINE_TIME_SEGMENTS_HPP
 
+#include <algorithm>
 #include <bit>
 #include <cassert>
 #include <cstddef>
@@ -22,9 +23,18 @@ class OfflineTimeSegments {
 		offset_.resize(base_ * 2 + 1);
 		auto cover = [&](const Interval &interval, auto &&visit) {
 			assert(0 <= interval.left && interval.left <= interval.right && interval.right <= n);
-			for (std::size_t l = base_ + interval.left, r = base_ + interval.right; l < r; l >>= 1, r >>= 1) {
-				if (l & 1) visit(l++);
-				if (r & 1) visit(--r);
+			std::size_t l = base_ + interval.left, r = base_ + interval.right;
+			if (l == r) return;
+			const int level = std::bit_width(l ^ r) - 1;
+			const auto split = (r >> level) << level;
+			while (l < split) {
+				const int h = std::min(level, std::countr_zero(l));
+				visit(l >> h);
+				l += std::size_t(1) << h;
+			}
+			while (r > split) {
+				visit((r >> std::countr_zero(r)) - 1);
+				r &= r - 1;
 			}
 		};
 		for (const auto &interval : intervals) cover(interval, [&](std::size_t v) { ++offset_[v]; });

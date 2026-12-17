@@ -60,6 +60,26 @@ class LCA {
 		parent.assign(n, 0);
 		depth.assign(n, 0);
 		if (!n) { table = {}; return; }
+		if (!edges.empty() && edges.front().first == root) {
+			depth[root] = 1;
+			int count = n - 1;
+			for (auto [p, v] : edges) {
+				if (!depth[p] || depth[v]) break;
+				depth[v] = 1;
+				order[--count] = v;
+			}
+			if (!count) {
+				for (int i = n - 2; i >= 0; --i) {
+					auto [p, v] = edges[i];
+					out[p] += out[v];
+					parent[v] = p;
+				}
+				parent[root] = -1;
+				depth[root] = 0;
+				return finish(root);
+			}
+			std::fill(depth.begin(), depth.end(), 0);
+		}
 		auto &degree = depth, &neighbors = parent;
 		for (auto [u, v] : edges) {
 			++degree[u], ++degree[v];

@@ -277,31 +277,40 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T> {
 			return res;
 		}
 	}
-	F pow(long long k) const {
+	F pow(long long k, int deg = -1) const {
 		assert(k >= 0);
-		const int n = precision(-1);
+		const int n = precision(deg), e = k % T::mod();
 		if (!n) return {};
-		if (!k) { F res(n); res[0] = 1; return res; }
-		if (k == 1) return *this;
+		if (e <= 1) {
+			F r = e ? pre(n) : F{1};
+			if (k != e) r *= coefficient(0).pow(k - e);
+			r.resize(n);
+			return r;
+		}
+		const int last = std::min<int>(size(), (n - 1) / k + 1);
 		int first = 0;
-		while (first < n && (*this)[first] == T(0)) ++first;
-		if (first == n || first > (n - 1) / k) return F(n);
+		while (first < last && (*this)[first] == T(0)) ++first;
+		if (first == last) return F(n);
 		const int shift = int(first * k), len = n - shift;
 		const T scale = (*this)[first].pow(k);
 		if constexpr (is_native) {
 			F r = sparse<Kind::power>(first, len, 12, 0, scale, T(k));
 			if (!r.empty()) { r.insert(r.begin(), shift, T(0)); return r; }
 		}
-		if (k <= 4 && first == 0) {
-			F square = multiply(*this, *this).pre(n);
-			return k == 2 ? square : multiply(square, k == 3 ? *this : square).pre(n);
+		if (k <= 4 && !first && size() <= Size(n)) {
+			F r = multiply(*this, *this);
+			if (k > 2) {
+				if (r.size() > Size(n)) r.resize(n);
+				r *= k == 3 ? *this : r;
+			}
+			r.resize(n);
+			return r;
 		}
-		F f(begin() + first, end());
-		f.resize(len);
+		F f(begin() + first, begin() + std::min<int>(size(), first + len));
 		f /= f[0];
-		F res = (f.log(len) * T(k)).exp(len) * scale;
-		res.insert(res.begin(), shift, T(0));
-		return res;
+		f = (f.log(len) * T(k)).exp() * scale;
+		f.insert(f.begin(), shift, T(0));
+		return f;
 	}
 	[[nodiscard]] std::pair<F, F> divmod(const F &divisor) const {
 		F a = *this, b = divisor;
@@ -350,8 +359,6 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T> {
 	static void zero(F &a, int first, int last = -1) {
 		std::fill(a.begin() + first, last < 0 ? a.end() : a.begin() + last, T(0));
 	}
-	static void transform(F &a, bool recip = false) { fps_light_detail::transform(a, recip); }
-	static void pointwise(F &a, const F &b) { fps_light_detail::pointwise(a, b); }
 
 	template <Kind kind>
 	F sparse(int first, int n, int limit, int budget, T initial, T exponent = T(0)) const {

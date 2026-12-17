@@ -4,7 +4,9 @@
 
 
 
+#include <algorithm>
 #include <array>
+#include <string>
 #include <bit>
 #include <cassert>
 #include <cstddef>
@@ -38,6 +40,105 @@ __attribute__((target("avx2"))) inline std::uint32_t complete(int *edges, const 
 }
 }
 #endif
+
+struct AhoCorasickLinks {
+	std::vector<int> parent, suffix_link, terminal;
+};
+
+template<int Alphabet = 26, int First = 'a', class String>
+AhoCorasickLinks aho_corasick_links(const std::vector<String> &patterns) {
+	static_assert(0 < Alphabet && Alphabet <= 256 && 0 <= First && First <= 256 - Alphabet);
+	static_assert(std::is_same_v<String, std::string> || std::is_same_v<String, std::string_view>);
+	struct Edges {
+		int child = 0;
+		unsigned char label = 0;
+	};
+	AhoCorasickLinks result;
+	std::size_t capacity = 1;
+	for (const auto &s : patterns) {
+		assert(s.size() < std::size_t(std::numeric_limits<int>::max()));
+		capacity = std::min<std::size_t>(std::numeric_limits<int>::max(), capacity + s.size());
+	}
+	std::vector<Edges> edges;
+	std::vector<std::array<int, Alphabet>> branches;
+	result.parent.reserve(capacity);
+	result.terminal.reserve(patterns.size());
+	edges.reserve(capacity);
+	edges.emplace_back();
+	result.parent.push_back(0);
+	auto symbol = [](unsigned char c) {
+		assert(unsigned(c - First) < Alphabet);
+		return static_cast<unsigned char>(c - First);
+	};
+	auto child = [&](int v, int c) {
+		const auto &e = edges[v];
+		return e.child < 0 ? branches[~e.child][c] : (e.label == c ? e.child : 0);
+	};
+	for (std::string_view s : patterns) {
+		int v = 0;
+		for (std::size_t i = 0; i < s.size(); ++i) {
+			auto c = symbol(s[i]);
+			if (int u = child(v, c)) {
+				v = u;
+				continue;
+			}
+			assert(edges.size() + (s.size() - i) <= std::size_t(std::numeric_limits<int>::max()));
+			int next = int(edges.size());
+			auto &e = edges[v];
+			if (!e.child) e = {next, c};
+			else {
+				if (e.child > 0) {
+					branches.emplace_back();
+					branches.back()[e.label] = e.child;
+					e.child = ~int(branches.size() - 1);
+				}
+				branches[~e.child][c] = next;
+			}
+			result.parent.push_back(v);
+			while (++i < s.size()) {
+				result.parent.push_back(next);
+				edges.push_back({++next, symbol(s[i])});
+			}
+			edges.emplace_back();
+			v = next;
+			break;
+		}
+		result.terminal.push_back(v);
+	}
+	result.suffix_link.resize(edges.size());
+	std::vector<int> queue;
+	queue.reserve(edges.size());
+	queue.push_back(0);
+	for (std::size_t i = 0; i < queue.size(); ++i) {
+#if defined(__GNUC__) || defined(__clang__)
+		if (i + 12 < queue.size()) {
+			int u = queue[i + 12];
+			__builtin_prefetch(&edges[u]);
+			__builtin_prefetch(&edges[result.suffix_link[u]]);
+		}
+#endif
+		int v = queue[i], f = result.suffix_link[v];
+		auto visit = [&](int u, int c) {
+			if (v) {
+				int w = f, link;
+				while (!(link = child(w, c)) && w) w = result.suffix_link[w];
+				result.suffix_link[u] = link;
+			}
+			if (edges[u].child) queue.push_back(u);
+		};
+		const auto &e = edges[v];
+		if (e.child > 0) visit(e.child, e.label);
+		else if (e.child < 0) {
+			auto &row = branches[~e.child];
+			int from = edges[f].child;
+			for (int c = 0; c < Alphabet; ++c) {
+				if (row[c]) visit(row[c], c);
+				else if (from < 0) row[c] = branches[~from][c];
+			}
+		}
+	}
+	return result;
+}
 
 template <int Alphabet = 26, int First = 'a'>
 class AhoCorasick {
@@ -359,11 +460,18 @@ class BasicAhoCorasick {
 };
 
 
+#line 1 "components/fast_io_output_values.hpp"
+
+
+
+#line 1 "components/fast_io_output.hpp"
+
+
+
 #line 1 "components/fast_io.hpp"
 
 
 
-#include <algorithm>
 #line 8 "components/fast_io.hpp"
 #include <charconv>
 #line 11 "components/fast_io.hpp"
@@ -371,7 +479,6 @@ class BasicAhoCorasick {
 #include <cstring>
 #include <memory>
 #include <stdexcept>
-#include <string>
 #line 18 "components/fast_io.hpp"
 #if defined(__unix__) || defined(__APPLE__)
 #include <sys/mman.h>
@@ -595,27 +702,154 @@ public:
 };
 
 
-#line 6 "test/aho_corasick.test.cpp"
+#line 6 "components/fast_io_output.hpp"
+#include <utility>
+
+namespace fast_io_detail {
+struct BulkOutput {
+	static char *small(char *out, std::uint32_t value) {
+		unsigned n = 1 + (value >= 10) + (value >= 100) + (value >= 1000);
+		if constexpr (std::endian::native == std::endian::little) {
+			std::uint32_t word;
+			std::memcpy(&word, FastOutput::quads[value].data(), 4);
+			word >>= (4 - n) * 8;
+			std::memcpy(out, &word, 4);
+		} else std::memcpy(out, FastOutput::quads[value].data() + 4 - n, n);
+		return out + n;
+	}
+	static char *number(char *out, std::uint32_t value) {
+		if (value >= 100000000) {
+			out = small(out, value / 100000000);
+			value %= 100000000;
+			std::memcpy(out, FastOutput::quads[value / 10000].data(), 4);
+			std::memcpy(out + 4, FastOutput::quads[value % 10000].data(), 4);
+			return out + 8;
+		}
+		if (value >= 10000) {
+			out = small(out, value / 10000);
+			std::memcpy(out, FastOutput::quads[value % 10000].data(), 4);
+			return out + 4;
+		}
+		return small(out, value);
+	}
+	template<std::size_t Fields, class Read>
+#if defined(__GNUC__) || defined(__clang__)
+	[[gnu::noinline]]
+#endif
+	static void records(FastOutput &out, std::size_t count, Read read) {
+		constexpr auto bytes = 11 * Fields;
+		constexpr auto block = std::max<std::size_t>(1, (1 << 16) / bytes);
+		for (std::size_t base = 0; base < count;) {
+			const auto n = std::min(count - base, block);
+			char *begin = out.reserve(n * bytes), *p = begin;
+			for (std::size_t i = 0; i < n; ++i) {
+				auto values = read(base + i);
+				for (std::size_t j = 0; j < Fields; ++j) {
+					p = number(p, std::uint32_t(values[j]));
+					*p++ = j + 1 == Fields ? '\n' : ' ';
+				}
+			}
+			out.length += p - begin;
+			base += n;
+		}
+	}
+	static void write(FastOutput &out, std::string_view text) {
+		if (text.size() <= (1 << 16)) return out.write(text);
+		if (out.length && !out.flush()) throw std::runtime_error("output failed");
+		std::size_t done = 0;
+		while (done < text.size()) {
+			const auto written = std::fwrite(text.data() + done, 1, text.size() - done, out.file);
+			if (!written) throw std::runtime_error("output failed");
+			done += written;
+		}
+	}
+};
+
+}
+
+template<std::size_t Fields, class Read>
+void write_unsigned_records(FastOutput &output, std::size_t count, Read read) {
+	static_assert(Fields > 0 && Fields <= std::numeric_limits<std::size_t>::max() / 11);
+	fast_io_detail::BulkOutput::records<Fields>(output, count, std::move(read));
+}
+
+
+#line 8 "components/fast_io_output_values.hpp"
+
+namespace fast_io_detail {
+struct UnsignedValues {
+	static char *padded8(char *out, std::uint32_t value) {
+		char digits[16];
+		BulkOutput::number(digits, value + 100000000);
+		std::memcpy(out, digits + 1, 8);
+		return out + 8;
+	}
+	static char *number(char *out, std::uint64_t value) {
+		constexpr std::uint64_t block = 100000000;
+		if (value >= block * block) {
+			out = BulkOutput::small(out, std::uint32_t(value / (block * block)));
+			value %= block * block;
+			out = padded8(out, std::uint32_t(value / block));
+			return padded8(out, std::uint32_t(value % block));
+		}
+		if (value >= block) {
+			out = BulkOutput::number(out, std::uint32_t(value / block));
+			return padded8(out, std::uint32_t(value % block));
+		}
+		return BulkOutput::number(out, std::uint32_t(value));
+	}
+	template<class UInt, class Read> struct Block {
+		std::size_t base, count;
+		Read &read;
+		char separator, ending;
+		std::size_t decimal_capacity() const { return count * (sizeof(UInt) <= 4 ? 11 : 21); }
+		char *to_chars(char *out) const {
+			char *p = out;
+			for (std::size_t i = 0; i < count; ++i) {
+				if constexpr (sizeof(UInt) <= 4) p = BulkOutput::number(p, std::uint32_t(read(base + i)));
+				else p = number(p, std::uint64_t(read(base + i)));
+				*p++ = separator;
+			}
+			p[-1] = ending;
+			return p;
+		}
+	};
+};
+}
+
+template<class UInt = std::uint64_t, class Read>
+void write_unsigned_values(FastOutput &output, std::size_t count, Read read, char separator = ' ', char ending = '\n') {
+	static_assert(std::is_integral_v<UInt> && std::is_unsigned_v<UInt> && sizeof(UInt) <= 8 && !std::is_same_v<UInt, bool>);
+	constexpr std::size_t block = (1 << 16) / (sizeof(UInt) <= 4 ? 11 : 21);
+	for (std::size_t base = 0; base < count;) {
+		const auto n = std::min(count - base, block);
+		output.write(fast_io_detail::UnsignedValues::Block<UInt, Read>{base, n, read, separator, base + n == count ? ending : separator});
+		base += n;
+	}
+}
+
+
+#line 7 "test/aho_corasick.test.cpp"
 
 int main() {
 	FastInput input;
 	FastOutput output;
 	int n;
 	input.read(n);
-	std::vector<std::string> patterns(n);
-	int length = 0;
-	for (auto &s : patterns) input.read(s), length += static_cast<int>(s.size());
-	AhoCorasick<> ac;
-	ac.reserve(length, n);
-	for (const auto &s : patterns) ac.add(s);
-	ac.build();
-	output.println(ac.node_count());
-	for (int v = 1; v < ac.node_count(); ++v) {
-		output.write(ac.parent(v)), output.write(' '), output.println(ac.suffix_link(v));
-	}
+	std::vector<char> storage;
+	storage.reserve(1000000);
+	std::vector<std::string_view> patterns;
+	patterns.reserve(n);
 	for (int i = 0; i < n; ++i) {
-		if (i) output.write(' ');
-		output.write(ac.terminal(i));
+		auto s = input.token();
+		auto offset = storage.size();
+		storage.insert(storage.end(), s.begin(), s.end());
+		patterns.emplace_back(storage.data() + offset, s.size());
 	}
-	output.write('\n');
+	const auto links = aho_corasick_links(patterns);
+	output.println(links.parent.size());
+	write_unsigned_records<2>(output, links.parent.size() - 1, [&](std::size_t i) {
+		return std::array{links.parent[i + 1], links.suffix_link[i + 1]};
+	});
+	write_unsigned_values<unsigned>(output, n, [&](std::size_t i) { return links.terminal[i]; });
 }

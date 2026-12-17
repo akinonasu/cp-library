@@ -1,7 +1,9 @@
 #ifndef AHO_CORASICK_HPP
 #define AHO_CORASICK_HPP
 
+#include <algorithm>
 #include <array>
+#include <string>
 #include <bit>
 #include <cassert>
 #include <cstddef>
@@ -35,6 +37,105 @@ __attribute__((target("avx2"))) inline std::uint32_t complete(int *edges, const 
 }
 }
 #endif
+
+struct AhoCorasickLinks {
+	std::vector<int> parent, suffix_link, terminal;
+};
+
+template<int Alphabet = 26, int First = 'a', class String>
+AhoCorasickLinks aho_corasick_links(const std::vector<String> &patterns) {
+	static_assert(0 < Alphabet && Alphabet <= 256 && 0 <= First && First <= 256 - Alphabet);
+	static_assert(std::is_same_v<String, std::string> || std::is_same_v<String, std::string_view>);
+	struct Edges {
+		int child = 0;
+		unsigned char label = 0;
+	};
+	AhoCorasickLinks result;
+	std::size_t capacity = 1;
+	for (const auto &s : patterns) {
+		assert(s.size() < std::size_t(std::numeric_limits<int>::max()));
+		capacity = std::min<std::size_t>(std::numeric_limits<int>::max(), capacity + s.size());
+	}
+	std::vector<Edges> edges;
+	std::vector<std::array<int, Alphabet>> branches;
+	result.parent.reserve(capacity);
+	result.terminal.reserve(patterns.size());
+	edges.reserve(capacity);
+	edges.emplace_back();
+	result.parent.push_back(0);
+	auto symbol = [](unsigned char c) {
+		assert(unsigned(c - First) < Alphabet);
+		return static_cast<unsigned char>(c - First);
+	};
+	auto child = [&](int v, int c) {
+		const auto &e = edges[v];
+		return e.child < 0 ? branches[~e.child][c] : (e.label == c ? e.child : 0);
+	};
+	for (std::string_view s : patterns) {
+		int v = 0;
+		for (std::size_t i = 0; i < s.size(); ++i) {
+			auto c = symbol(s[i]);
+			if (int u = child(v, c)) {
+				v = u;
+				continue;
+			}
+			assert(edges.size() + (s.size() - i) <= std::size_t(std::numeric_limits<int>::max()));
+			int next = int(edges.size());
+			auto &e = edges[v];
+			if (!e.child) e = {next, c};
+			else {
+				if (e.child > 0) {
+					branches.emplace_back();
+					branches.back()[e.label] = e.child;
+					e.child = ~int(branches.size() - 1);
+				}
+				branches[~e.child][c] = next;
+			}
+			result.parent.push_back(v);
+			while (++i < s.size()) {
+				result.parent.push_back(next);
+				edges.push_back({++next, symbol(s[i])});
+			}
+			edges.emplace_back();
+			v = next;
+			break;
+		}
+		result.terminal.push_back(v);
+	}
+	result.suffix_link.resize(edges.size());
+	std::vector<int> queue;
+	queue.reserve(edges.size());
+	queue.push_back(0);
+	for (std::size_t i = 0; i < queue.size(); ++i) {
+#if defined(__GNUC__) || defined(__clang__)
+		if (i + 12 < queue.size()) {
+			int u = queue[i + 12];
+			__builtin_prefetch(&edges[u]);
+			__builtin_prefetch(&edges[result.suffix_link[u]]);
+		}
+#endif
+		int v = queue[i], f = result.suffix_link[v];
+		auto visit = [&](int u, int c) {
+			if (v) {
+				int w = f, link;
+				while (!(link = child(w, c)) && w) w = result.suffix_link[w];
+				result.suffix_link[u] = link;
+			}
+			if (edges[u].child) queue.push_back(u);
+		};
+		const auto &e = edges[v];
+		if (e.child > 0) visit(e.child, e.label);
+		else if (e.child < 0) {
+			auto &row = branches[~e.child];
+			int from = edges[f].child;
+			for (int c = 0; c < Alphabet; ++c) {
+				if (row[c]) visit(row[c], c);
+				else if (from < 0) row[c] = branches[~from][c];
+			}
+		}
+	}
+	return result;
+}
 
 template <int Alphabet = 26, int First = 'a'>
 class AhoCorasick {

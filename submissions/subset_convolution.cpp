@@ -370,23 +370,21 @@ inline Vec scale(Vec a, Word factor) {
 	return low(reduce_pair(_mm256_mul_epu32(a, w), _mm256_mul_epu32(_mm256_srli_epi64(a, 32), w)));
 }
 
-inline Vec combine(Vec x0, Vec x1, Vec x2, Vec x3) {
-	const Vec a = _mm256_add_epi64(x0, _mm256_slli_si256(x1, 8));
-	const Vec b = _mm256_add_epi64(x2, _mm256_slli_si256(x3, 8));
-	return _mm256_add_epi64(a, _mm256_permute2x128_si256(b, b, 0x08));
-}
 inline Vec local(Vec a, Vec b) {
-	const Vec ax = _mm256_srli_epi64(a, 32), bx = _mm256_srli_epi64(b, 32);
-	Vec even[4], odd[4];
-#pragma GCC unroll 4
-	for (int i = 0; i < 4; ++i) {
-		const Vec c = _mm256_permute4x64_epi64(b, 0x55 * i);
-		const Vec d = _mm256_permute4x64_epi64(bx, 0x55 * i);
-		even[i] = _mm256_mul_epu32(a, c);
-		odd[i] = _mm256_add_epi64(_mm256_mul_epu32(ax, c), _mm256_mul_epu32(a, d));
-	}
-	const Vec e = combine(even[0], even[1], even[2], even[3]);
-	const Vec o = combine(odd[0], odd[1], odd[2], odd[3]);
+	const Vec ax = _mm256_srli_epi64(a, 32);
+	const Vec c = _mm256_slli_si256(a, 8), cx = _mm256_srli_epi64(c, 32);
+	const Vec b0 = _mm256_permute4x64_epi64(b, 0), b1 = _mm256_permute4x64_epi64(b, 0x55);
+	const Vec b2 = _mm256_permute4x64_epi64(b, 0xaa), b3 = _mm256_permute4x64_epi64(b, 0xff);
+	const auto pair = [a, c](Vec x, Vec y) __attribute__((target("avx2"))) {
+		return _mm256_add_epi64(_mm256_mul_epu32(a, x), _mm256_mul_epu32(c, y));
+	};
+	const auto cross = [&](Vec x, Vec y) __attribute__((target("avx2"))) {
+		return _mm256_add_epi64(pair(_mm256_srli_epi64(x, 32), _mm256_srli_epi64(y, 32)),
+			_mm256_add_epi64(_mm256_mul_epu32(ax, x), _mm256_mul_epu32(cx, y)));
+	};
+	const Vec eh = pair(b2, b3), oh = cross(b2, b3);
+	const Vec e = _mm256_add_epi64(pair(b0, b1), _mm256_permute2x128_si256(eh, eh, 0x08));
+	const Vec o = _mm256_add_epi64(cross(b0, b1), _mm256_permute2x128_si256(oh, oh, 0x08));
 	return low(low(reduce_pair(e, o), 2 * p));
 }
 
@@ -413,28 +411,21 @@ inline void stage(Vec *x, int len) {
 	}
 }
 
-inline void leaf(Vec *x, Vec *y) {
-	constexpr int Bits = 3;
-	stage<false, Bits>(x, 1);
-	stage<false, Bits>(y, 1);
-	for (int i = 0; i < (1 << Bits); ++i) x[i] = local(x[i], y[i]);
-	stage<true, Bits>(x, 1);
+template<bool Undo>
+inline void tile(Vec *x, int n) {
+	int len = n;
+	for (; len >= 8; len /= 8)
+		for (int i = 0; i < n; i += len) stage<Undo, 3>(x + i, len / 8);
+	if (len == 4) for (int i = 0; i < n; i += 4) stage<Undo, 2>(x + i, 1);
+	if (len == 2) for (int i = 0; i < n; i += 2) stage<Undo, 1>(x + i, 1);
 }
 
 inline void cover(Vec *x, Vec *y, int n) {
-	if (n == 8) return leaf(x, y);
-	if (n == 16) {
-		stage<false, 1>(x, 8);
-		stage<false, 1>(y, 8);
-		leaf(x, y);
-		leaf(x + 8, y + 8);
-		return stage<true, 1>(x, 8);
-	}
-	if (n == 32) {
-		stage<false, 2>(x, 8);
-		stage<false, 2>(y, 8);
-		for (int k = 0; k < n; k += 8) leaf(x + k, y + k);
-		return stage<true, 2>(x, 8);
+	if (n <= 512) {
+		tile<false>(x, n);
+		tile<false>(y, n);
+		for (int i = 0; i < n; ++i) x[i] = local(x[i], y[i]);
+		return tile<true>(x, n);
 	}
 	const int len = n / 8;
 	stage<false, 3>(x, len);
