@@ -2626,7 +2626,7 @@ struct FrobeniusPower {
 					coeff[u] = Ops::neg(factor);
 					source[u] = reduced[j + u].data();
 				}
-				Engine::update(y.data() + begin, source, coeff, used, begin, n - begin);
+				Engine::update(y.data() + begin, source, coeff, used, begin, stride - begin);
 			}
 			int p = 0;
 			while (p < n && !y[p]) ++p;
@@ -2661,18 +2661,22 @@ struct FrobeniusPower {
 			return {v};
 		}
 		int bits = std::bit_width(k / d);
-		Row p((k >> bits) + 1), b(d + 2 * count - 2), ext(d + count - 1);
+		Row p((k >> bits) + 1), q, b(d + 2 * count - 2), remainders(size_t(d) * min(count, d));
 		p.back() = 1;
-		std::copy(r.begin(), r.end(), ext.begin() + count - 1);
 		V *w = b.data() + count - 1;
 		Sources terms, rows;
-		for (int j = 0; j < count; ++j) {
+		for (int j = 0; j < min(d, count); ++j) {
 			terms[j] = w - j;
-			rows[j] = ext.data() + count - 1 - j;
+			V *to = remainders.data() + size_t(j) * d;
+			rows[j] = to;
+			if (j) {
+				std::copy_n(rows[j - 1], d - 1, to + 1);
+				Ops::axpy(to, r.data(), d, rows[j - 1][d - 1]);
+			} else std::copy(r.begin(), r.end(), to);
 		}
 		while (bits) {
 			int m = int(p.size()), shift = (k >> --bits) & 1;
-			Row q(2 * m - 1 + shift);
+			q.assign(2 * m - 1 + shift, 0);
 			for (int i = count; i < m; ++i) w[i] = Ops::add(p[i], p[i]);
 			for (int i = 0; i < m; i += count) {
 				int used = min(count, m - i);
@@ -2683,13 +2687,7 @@ struct FrobeniusPower {
 			for (int i = int(q.size()); i > d;) {
 				int used = min(count, i - d);
 				i -= used;
-				Coeff c;
-				for (int j = used - 1; j >= 0; --j) {
-					uint64_t x = q[i + j];
-					for (int t = j + 1; t < used; ++t) x += uint64_t(c[t]) * r[d + j - t];
-					c[j] = x % Ops::mod;
-				}
-				Engine::update(q.data() + i - d, rows, c, used, 0, d);
+				Engine::update(q.data() + i - d, rows, q.data() + i, used, 0, d);
 			}
 			q.resize(min(r.size(), q.size()));
 			p.swap(q);
@@ -2802,7 +2800,7 @@ struct FrobeniusPower {
 			for (int u = 0; u < len; ++u, ++t) {
 				int j = rev ? n - 1 - t : t;
 				for (int i = 0; i < u; ++i) c[i] = f[i][j];
-				Engine::update(at(j), src, c, u, 0, n);
+				Engine::update(at(j), src, c, u, 0, stride);
 				if (!rev) Ops::scale(at(j), n, inverses[j]);
 				src[u] = at(j);
 				f[u] = block.data() + size_t(u) * n;
