@@ -37,7 +37,21 @@ void check(const Matrix<T> &a, std::uint64_t k) {
 
 template <class T>
 void modular() {
+	std::mt19937_64 coefficients(7365);
 	std::mt19937_64 random(9982);
+	using Power = matrix_detail::FrobeniusPower<T>;
+	using Ops = typename Power::Ops;
+	for (int d : {1, 2, 4, 9, 15, 16, 17, 31, 32, 33, 64, 65}) {
+		std::vector<std::uint32_t> r(d), p(d);
+		for (int i = 0; i < d; ++i) r[i] = i % 2 ? T::mod() - 1 : coefficients() % T::mod();
+		p[0] = 1;
+		for (int k = 0; k <= 4 * d + 1; ++k) {
+			assert(Power::power(r, k) == p);
+			const auto lead = p.back();
+			for (int i = d - 1; i >= 0; --i)
+				p[i] = Ops::add(i ? p[i - 1] : 0, Ops::mul(lead, r[i]));
+		}
+	}
 	for (int n : {0, 1, 2, 3, 7, 8, 15, 16, 17, 31, 32, 33}) {
 		Matrix<T> a(n);
 		for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) a(i, j) = T(random() % T::mod());

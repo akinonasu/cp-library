@@ -15,6 +15,31 @@ struct Mod {
 };
 
 template <std::uint32_t P>
+void wide_panel() {
+	using Ops = matrix_detail::ModularField<Mod<P>>;
+	using Engine = matrix_detail::ModularElimination<Ops>;
+	constexpr int n = 51, cols = 32, width = 535;
+	std::vector<std::uint32_t> a(n * width);
+	const auto scale = Ops::inv((1ULL << 32) % P);
+	for (int i = 0; i < n; ++i) {
+		for (int j = 0; j < width; ++j) {
+			auto &x = a[i * width + j];
+			if (j < 16) {
+				if (i < 16) x = i == j;
+				else if (i >= 20) x = Ops::mul(i % 2 ? P / 2 : P / 2 + 1, scale);
+			} else if (i < 16) x = j % 2 ? P / 2 : P / 2 + 1;
+			else x = j % 3 ? P - 1 : 0;
+		}
+	}
+	for (bool reduced : {false, true}) {
+		auto b = a, c = a;
+		auto x = matrix_detail::eliminate<Ops, true>(b, n, width, cols, reduced, 0);
+		auto y = Engine::run(c, n, width, cols, reduced);
+		assert(x.pivots == y.pivots && x.determinant == y.determinant && b == c);
+	}
+}
+
+template <std::uint32_t P>
 void check() {
 	using Ops = matrix_detail::ModularField<Mod<P>>;
 	using Engine = matrix_detail::ModularElimination<Ops>;
@@ -71,4 +96,12 @@ void check() {
 		}
 	}
 }
-int main() { check<2>(); check<17>(); check<998244353>(); check<1000000007>(); check<2147483647>(); }
+int main() {
+	check<2>();
+	check<17>();
+	check<998244353>();
+	check<1000000007>();
+	check<2147483647>();
+	wide_panel<998244353>();
+	wide_panel<1073741789>();
+}
