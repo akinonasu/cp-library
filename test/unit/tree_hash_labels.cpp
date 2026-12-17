@@ -178,4 +178,9 @@ int main() {
 	RootedTreeHash distinct(star, many, 0, 123);
 	std::map<TreeHashValue, int> seen;
 	for (int v = 1; v < distinct.size(); ++v) assert(seen.emplace(distinct[v], v).second);
+	for (int v = 513; v < int(many.size()); ++v) many[v] = many[v - 512];
+	distinct.build_parents(distinct.parent, many, 123);
+	auto ids = distinct.classify();
+	assert(ids[0] == 0);
+	for (int v = 1; v < distinct.size(); ++v) assert(ids[v] == (v - 1) % 512 + 1);
 }
