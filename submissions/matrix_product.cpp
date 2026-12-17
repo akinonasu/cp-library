@@ -3078,7 +3078,7 @@ inline FpsWords allocate_fps_words(std::size_t count) {
 }
 
 
-#line 16 "components/matrix_winograd.hpp"
+#line 17 "components/matrix_winograd.hpp"
 
 namespace matrix_detail::winograd {
 using std::size_t, std::min;
@@ -3269,8 +3269,8 @@ inline void run(X *__restrict a, X *__restrict b, X *__restrict c, int n, int k,
 	n /= 2, m /= 2, k /= 2;
 	size_t l = size_t(n) * k / 8, r = size_t(m) * k / 8, h = size_t(n) * m / 8;
 	X *s = reuse ? a + 2 * l : work, *t = reuse ? b + r : s + l;
-	X *p = reuse ? (h <= l ? a : work) : t + r;
-	X *scratch = reuse ? (work ? work + (h > l ? h : 0) : c + h) : p + h;
+	X *p = reuse ? (h <= l ? a : (h <= r ? b : work)) : t + r;
+	X *scratch = reuse ? (work ? work + (h > l && h > r ? h : 0) : c + h) : p + h;
 	const auto prod = [&](X *x, X *y, X *z) { run(x, y, z, n, k, m, depth - 1, scratch); };
 	for (size_t i = 0; i < l; ++i) s[i] = norm(sub(a[i], a[i + 2 * l]));
 	for (size_t i = 0; i < r; ++i) t[i] = norm(sub(b[i + 3 * r], b[i + r]));
@@ -3378,12 +3378,13 @@ template <bool flip>
 	for (size_t i = 0; i < h; ++i) c0[i] = plus(c0[i], b3[i]);
 }
 
-template <bool left, class T>
+template <bool left, bool transpose = false, class T>
 void pack(X *v, int n, int m, int depth, int i0, int j0, const T *a, int rows, int cols) {
 	if (depth) {
 		for (int q = 0; q < 4; ++q)
-			pack<left>(
-				v + q * (size_t(n) * m / 32), n / 2, m / 2, depth - 1, i0 + q / 2 * (n / 2), j0 + q % 2 * (m / 2), a, rows, cols);
+			pack<left, transpose>(
+				v + (transpose ? q / 2 + q % 2 * 2 : q) * (size_t(n) * m / 32), n / 2, m / 2, depth - 1,
+				i0 + q / 2 * (n / 2), j0 + q % 2 * (m / 2), a, rows, cols);
 		return;
 	}
 	auto get = [&](int i, int j) __attribute__((target("avx2"))) {
@@ -3396,7 +3397,29 @@ void pack(X *v, int n, int m, int depth, int i0, int j0, const T *a, int rows, i
 		if constexpr (std::is_same_v<T, mint>) x = _mm256_min_epu32(x, sub(x, splat(P)));
 		return sub(x, _mm256_cmpgt_epi32(x, splat(H)) & splat(P));
 	};
-	if constexpr (left) {
+	if constexpr (transpose && left) {
+		const auto pack_pairs = [](X a, X b, X c, X d, X *p, int cols) __attribute__((target("avx2"))) {
+			X x0 = _mm256_unpacklo_epi64(a, b), x1 = _mm256_unpackhi_epi64(a, b);
+			X y0 = _mm256_unpacklo_epi64(c, d), y1 = _mm256_unpackhi_epi64(c, d);
+			p[0] = _mm256_shuffle_epi32(_mm256_permute2x128_si256(x0, y0, 0x20), 0xb1);
+			if (cols > 2) p[2] = _mm256_shuffle_epi32(_mm256_permute2x128_si256(x1, y1, 0x20), 0xb1);
+			if (cols > 4) p[4] = _mm256_shuffle_epi32(_mm256_permute2x128_si256(x0, y0, 0x31), 0xb1);
+			if (cols > 6) p[6] = _mm256_shuffle_epi32(_mm256_permute2x128_si256(x1, y1, 0x31), 0xb1);
+		};
+		for (int i = 0; i < n; i += 8, v += m)
+			for (int j = 0; j < m; j += 8) {
+				pack_pairs(get(i, j), get(i + 1, j), get(i + 4, j), get(i + 5, j), v + j, m - j);
+				pack_pairs(get(i + 2, j), get(i + 3, j), get(i + 6, j), get(i + 7, j), v + j + 1, m - j);
+			}
+	} else if constexpr (transpose) {
+		for (int j = 0; j < m; j += 8)
+			for (int i = 0; i < n; i += 2) {
+				X x = get(i, j), y = get(i + 1, j);
+				X lo = _mm256_unpacklo_epi32(x, y), hi = _mm256_unpackhi_epi32(x, y);
+				v[j / 8 * n + i / 2] = _mm256_permute2x128_si256(lo, hi, 0x20);
+				if (j + 4 < m) v[j / 8 * n + (n + i) / 2] = _mm256_permute2x128_si256(lo, hi, 0x31);
+			}
+	} else if constexpr (left) {
 		for (int i = 0; i < n; i += 4)
 			for (int j = 0; j < m; j += 8) {
 				X a0 = get(i, j), a1 = get(i + 1, j), a2 = get(i + 2, j), a3 = get(i + 3, j);
@@ -3422,6 +3445,7 @@ class Product {
 	static_assert(std::is_same_v<T, mint> || std::is_same_v<T, unsigned>);
 	static_assert(sizeof(T) == 4 && std::is_trivially_copyable_v<T>);
 	int h, inner, w, depth, d, n, k, m;
+	bool transpose;
 	size_t l, r, c;
 	fps_detail::FpsWords memory;
 	X *x = nullptr, *y = nullptr, *z;
@@ -3443,11 +3467,14 @@ public:
 		depth = int(std::bit_width(unsigned(std::max({h, inner, w}) - 1) / 96));
 		d = 1 << depth;
 		n = pad(h, 4 * d), k = pad(inner, 2 * d), m = pad(w, 8 * d);
+		const int tn = pad(w, 4 * d);
+		transpose = !square() && n % (8 * d) == 0 && tn < m;
+		if (transpose) m = std::exchange(n, tn);
 		if (square() && k == 96 * d) ++depth, d *= 2;
 		l = size_t(n) * k, r = size_t(k) * m, c = size_t(n) * m;
 		size_t tail = c / 2;
 		if (!square()) {
-			tail = c + (l + r + c) / 12 + (c > l ? c / 4 : 0);
+			tail = c + (l + r + c) / 12 + (c > l && c > r ? c / 4 : 0);
 			if constexpr (std::is_same_v<T, unsigned>) tail = std::max({tail, l, r});
 		}
 		memory = fps_detail::allocate_fps_words(l + r + tail);
@@ -3458,8 +3485,14 @@ public:
 		const auto offset = square() ? l + r + c / 2 - used : l + r;
 		return {memory.get() + offset, used};
 	}
-	void left(const T *a) { pack<true>(input(true), n, k, depth, 0, 0, a, h, inner); }
-	void right(const T *b) { pack<false>(input(false), k, m, depth, 0, 0, b, inner, w); }
+	void left(const T *a) {
+		if (transpose) pack<true, true>(input(false), m, k, depth, 0, 0, a, h, inner);
+		else pack<true>(input(true), n, k, depth, 0, 0, a, h, inner);
+	}
+	void right(const T *b) {
+		if (transpose) pack<false, true>(input(true), k, n, depth, 0, 0, b, inner, w);
+		else pack<false>(input(false), k, m, depth, 0, 0, b, inner, w);
+	}
 	template <class Emit>
 	void multiply(Emit emit) {
 		assert(x && y);
@@ -3482,6 +3515,33 @@ public:
 			map(map, y, d / 2, d / 2, d / 2);
 		} else map(map, z, d, 0, 0);
 		unsigned *row = reinterpret_cast<unsigned *>(x);
+		if (transpose) {
+			for (int i = 0; i < h; i += 8) {
+				for (int j = 0; j < d; ++j) {
+					const auto *from = tiles[size_t(j) * d + i / nc] + i % nc * 4;
+					for (int r = 0; r < nr; r += 4) {
+						X a[4];
+						for (int k = 0; k < 4; ++k) {
+							std::memcpy(a + k, from + r * nc + k * 8, 32);
+							if constexpr (std::is_same_v<T, unsigned>) a[k] = _mm256_min_epu32(a[k], sub(a[k], splat(P)));
+						}
+						X lo = _mm256_unpacklo_epi32(a[0], a[1]), hi = _mm256_unpackhi_epi32(a[0], a[1]);
+						X x = _mm256_unpacklo_epi32(a[2], a[3]), y = _mm256_unpackhi_epi32(a[2], a[3]);
+						X b[4] = {
+							_mm256_unpacklo_epi64(lo, x), _mm256_unpackhi_epi64(lo, x),
+							_mm256_unpacklo_epi64(hi, y), _mm256_unpackhi_epi64(hi, y)
+						};
+						for (int k = 0; k < 4; ++k) {
+							unsigned *p = row + size_t(k) * n + j * nr + r;
+							std::memcpy(p, b + k, 16);
+							std::memcpy(p + 4 * size_t(n), reinterpret_cast<const char *>(b + k) + 16, 16);
+						}
+					}
+				}
+				for (int k = 0; k < 8 && k + i < h; ++k) emit(i + k, std::span<const unsigned>(row + size_t(k) * n, w));
+			}
+			return;
+		}
 		for (int i = 0; i < h; ++i) {
 			for (int j = 0; j < d; ++j) {
 				const auto *from = tiles[size_t(i / nr) * d + j];
