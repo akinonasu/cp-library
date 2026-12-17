@@ -1,4 +1,5 @@
 #include "components/matrix_elimination_modular.hpp"
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <random>
@@ -15,10 +16,10 @@ struct Mod {
 };
 
 template <std::uint32_t P>
-void wide_panel() {
+void wide_panel(int width) {
 	using Ops = matrix_detail::ModularField<Mod<P>>;
 	using Engine = matrix_detail::ModularElimination<Ops>;
-	constexpr int n = 51, cols = 32, width = 535;
+	constexpr int n = 51, cols = 32;
 	std::vector<std::uint32_t> a(n * width);
 	const auto scale = Ops::inv((1ULL << 32) % P);
 	for (int i = 0; i < n; ++i) {
@@ -31,6 +32,7 @@ void wide_panel() {
 			else x = j % 3 ? P - 1 : 0;
 		}
 	}
+	if (!(width & 1)) std::rotate(a.begin(), a.begin() + 11 * width, a.end());
 	for (bool reduced : {false, true}) {
 		auto b = a, c = a;
 		auto x = matrix_detail::eliminate<Ops, true>(b, n, width, cols, reduced, 0);
@@ -102,6 +104,8 @@ int main() {
 	check<998244353>();
 	check<1000000007>();
 	check<2147483647>();
-	wide_panel<998244353>();
-	wide_panel<1073741789>();
+	for (int width = 528; width <= 535; ++width) {
+		wide_panel<998244353>(width);
+		wide_panel<1073741789>(width);
+	}
 }

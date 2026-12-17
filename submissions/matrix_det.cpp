@@ -1,7 +1,6 @@
 #line 1 "test/matrix_det.test.cpp"
 #define PROBLEM "https://judge.yosupo.jp/problem/matrix_det"
-#line 1 "test/fixtures/matrix_common.hpp"
-
+#line 1 "components/fast_io_residue_input.hpp"
 
 
 #line 1 "components/fast_io_bulk.hpp"
@@ -670,6 +669,207 @@ void read_signed_records(FastInput &input, std::size_t count, Emit emit) {
 }
 
 
+#line 4 "components/fast_io_residue_input.hpp"
+#include <optional>
+namespace fast_io_detail {
+#if CP_GCC_LINUX64
+#pragma GCC push_options
+_Pragma("GCC target(\"avx2\")")
+#pragma GCC optimize("O3")
+struct ResidueParser {
+	struct alignas(32) Shuffle {
+		std::array<signed char, 32> first, second;
+	};
+	static constexpr auto slot = [](std::uint64_t mask) { return mask * 10057736131028012495ULL >> 56; };
+	static inline constexpr auto table = [] {
+		struct {
+			Shuffle controls[256];
+			std::uint64_t keys[256];
+		} t{};
+		for (auto &key : t.keys) key = ~std::uint64_t(0);
+		for (int i = 0; i < 81; ++i) {
+			Shuffle row;
+			row.first.fill(-1);
+			row.second.fill(-1);
+			std::uint64_t mask = 0;
+			int start = 0, code = i;
+			for (int j = 0; j < 4; ++j, code /= 3) {
+				const int n = 7 + code % 3;
+				auto &v = j % 2 ? row.second : row.first;
+				for (int k = 0; k < n; ++k) v[16 * (1 + j / 2) - n + k] = start + k - 8 * j;
+				mask |= 1ULL << (start + n);
+				start += n + 1;
+			}
+			assert(t.keys[slot(mask)] == ~std::uint64_t(0));
+			t.keys[slot(mask)] = mask;
+			t.controls[slot(mask)] = row;
+		}
+		return t;
+	}();
+	static __m256i load(const char *p) { return _mm256_loadu_si256(reinterpret_cast<const __m256i *>(p)); }
+	static unsigned separators(__m256i bytes) {
+		return _mm256_movemask_epi8(_mm256_cmpgt_epi8(_mm256_set1_epi8(' ' + 1), bytes));
+	}
+	static __m256i groups(__m256i bytes, const std::array<signed char, 32> &row) {
+		const auto order = _mm256_load_si256(reinterpret_cast<const __m256i *>(row.data()));
+		const auto digits = _mm256_shuffle_epi8(_mm256_sub_epi8(bytes, _mm256_set1_epi8('0')), order);
+		return _mm256_madd_epi16(_mm256_maddubs_epi16(digits, _mm256_set1_epi16(0x010a)), _mm256_set1_epi32(0x00010064));
+	}
+	static __m256 halves(__m256i a, __m256i b, const Shuffle &row) {
+		const auto pairs = _mm256_packus_epi32(groups(a, row.first), groups(b, row.second));
+		return _mm256_castsi256_ps(_mm256_madd_epi16(pairs, _mm256_set1_epi32(0x00012710)));
+	}
+	static __m256i join(__m256 x, __m256 y) {
+		const auto high = _mm256_castps_si256(_mm256_shuffle_ps(x, y, 0x88));
+		const auto low = _mm256_castps_si256(_mm256_shuffle_ps(x, y, 0xdd));
+		const auto values = _mm256_add_epi32(_mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)), low);
+		return _mm256_permute4x64_epi64(values, 0xd8);
+	}
+	static bool nine(const char *p, unsigned *out) {
+		const auto a = load(p), b = load(p + 8), c = load(p + 40), d = load(p + 48);
+		constexpr unsigned m0 = (1u << 9) | (1u << 19) | (1u << 29), m1 = (m0 >> 8) | (1u << 31);
+		constexpr auto &row = table.controls[slot(m0 | (1ULL << 39))];
+		const auto bad = (separators(a) ^ m0) | (separators(b) ^ m1) | (separators(c) ^ m0) | (separators(d) ^ m1);
+		if (bad) return false;
+		_mm256_storeu_si256(reinterpret_cast<__m256i *>(out), join(halves(a, b, row), halves(c, d, row)));
+		return true;
+	}
+	static bool one(const char *p, unsigned *out) {
+		const auto bytes = load(p);
+		if (separators(bytes) != 0xaaaaaaaa) return false;
+		const auto digits = _mm256_and_si256(bytes, _mm256_set1_epi16(15));
+		_mm256_storeu_si256(reinterpret_cast<__m256i *>(out), _mm256_cvtepu16_epi32(_mm256_castsi256_si128(digits)));
+		_mm256_storeu_si256(reinterpret_cast<__m256i *>(out + 8), _mm256_cvtepu16_epi32(_mm256_extracti128_si256(digits, 1)));
+		return true;
+	}
+	[[gnu::always_inline]] static __m256 four(const char *&p, std::uint64_t &mismatch) {
+		const auto a = load(p), b = load(p + 8);
+		const unsigned low = separators(a) & 0x7fffffffu, high = separators(b) & 0xff800000u;
+		const auto mask = low | (std::uint64_t(high & -high) << 8);
+		const auto i = slot(mask);
+		mismatch |= table.keys[i] ^ mask;
+		p += std::countr_zero(high) + 9;
+		return halves(a, b, table.controls[i]);
+	}
+	[[gnu::always_inline]] static bool pair(const char *&a, const char *&b, unsigned *x, unsigned *y, unsigned &fails) {
+		std::uint64_t mismatch = 0;
+		const char *s = a, *t = b;
+		const auto v = join(four(s, mismatch), four(t, mismatch));
+		if (mismatch) [[unlikely]] {
+			if (!fails) return false;
+			--fails;
+			bool bad = false;
+			for (int k = 0; k < 4; ++k) {
+				x[k] = BulkInput::one(a, bad);
+				y[k] = BulkInput::one(b, bad);
+			}
+			return !bad;
+		}
+		_mm_storeu_si128(reinterpret_cast<__m128i *>(x), _mm256_castsi256_si128(v));
+		_mm_storeu_si128(reinterpret_cast<__m128i *>(y), _mm256_extracti128_si256(v, 1));
+		a = s;
+		b = t;
+		return true;
+	}
+	[[gnu::noinline]] static void varied(const char *&p, const char *limit, unsigned *&out, std::size_t &count) {
+		constexpr std::size_t stream = 32768;
+		alignas(32) unsigned scratch[3][stream / 2 + 32];
+		while (count >= 1024 && limit - p >= 1088) {
+			const auto len = std::min({stream, (count - 64) / 2, std::size_t(limit - p - 128) / 4});
+			const char *cur[4] = {p}, *end[4];
+			unsigned *dst[4] = {out, scratch[0], scratch[1], scratch[2]};
+			for (int i = 0; i < 4; ++i) {
+				end[i] = BulkInput::after_separator(p + (i + 1) * len);
+				if (!end[i]) return;
+				if (i != 3) cur[i + 1] = end[i];
+			}
+			unsigned done = 0, fails = len / 512 + 4;
+			for (;;) {
+				auto left = end[0] - cur[0];
+				for (int i = 1; i < 4; ++i) left = std::min(left, end[i] - cur[i]);
+				if (left < 44) break;
+				for (auto steps = left / 44; steps; --steps, done += 4) {
+					if (!pair(cur[0], cur[1], dst[0] + done, dst[1] + done, fails)) return;
+					if (!pair(cur[2], cur[3], dst[2] + done, dst[3] + done, fails)) return;
+				}
+			}
+			bool bad = false;
+			unsigned total = 0;
+			for (int i = 0; i < 4; ++i) {
+				unsigned n = done;
+				while (cur[i] < end[i] && !bad) dst[i][n++] = BulkInput::one(cur[i], bad);
+				if (bad || cur[i] != end[i] || total + n > count) return;
+				if (i) std::memcpy(out + total, dst[i], n * sizeof(unsigned));
+				total += n;
+			}
+			count -= total;
+			out += total;
+			p = end[3];
+		}
+	}
+	static std::size_t read(const char *&p, const char *limit, unsigned *out, std::size_t count) {
+		while (p != limit && static_cast<unsigned char>(*p) <= ' ') ++p;
+		while (count >= 8 && limit - p >= 80 && nine(p, out)) p += 80, out += 8, count -= 8;
+		while (count >= 16 && limit - p >= 32 && one(p, out)) p += 32, out += 16, count -= 16;
+		if (count >= 1024) varied(p, limit, out, count);
+		return count;
+	}
+};
+#pragma GCC pop_options
+
+class ResidueInput {
+	friend struct U64Parser;
+	std::optional<FastInput> fallback;
+	const char *p = "", *end = p;
+	void *mapping = MAP_FAILED;
+	std::size_t size = 0;
+
+public:
+	explicit ResidueInput(FILE *file = stdin, std::size_t populate_limit = 1u << 24) {
+		struct stat st;
+		const auto offset = ftello(file);
+		const int fd = fileno(file);
+		if (__builtin_cpu_supports("avx2") && fd >= 0 && offset >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > offset) {
+			size = st.st_size;
+			const int flags = offset == 0 && size <= populate_limit ? MAP_PRIVATE | MAP_POPULATE : MAP_PRIVATE;
+			mapping = mmap(nullptr, size, PROT_READ, flags, fd, 0);
+			if (mapping != MAP_FAILED) {
+				p = static_cast<const char *>(mapping) + offset;
+				end = static_cast<const char *>(mapping) + size;
+				return;
+			}
+		}
+		fallback.emplace(file);
+	}
+	~ResidueInput() {
+		if (mapping != MAP_FAILED) munmap(mapping, size);
+	}
+	template<class T>
+	bool read(T &value) {
+		if (fallback) return fallback->read(value);
+		while (p != end && static_cast<unsigned char>(*p) <= ' ') ++p;
+		auto r = std::from_chars(p, end, value);
+		p = r.ptr;
+		return r.ec == std::errc{};
+	}
+	friend void read_unsigned(ResidueInput &input, std::span<unsigned> values) {
+		if (!input.fallback) {
+			const auto left = ResidueParser::read(input.p, input.end, values.data(), values.size());
+			values = values.last(left);
+			if (left < 1024) {
+				for (auto &v : values) input.read(v);
+				return;
+			}
+			input.fallback.emplace(std::string_view(input.p, input.end - input.p));
+		}
+		::read_unsigned(*input.fallback, values);
+	}
+};
+#else
+using ResidueInput = FastInput;
+#endif
+}
+
 #line 1 "math/matrix.hpp"
 
 
@@ -995,8 +1195,6 @@ struct ModularField {
 
 #line 7 "components/matrix_arithmetic.hpp"
 
-#line 14 "components/matrix_arithmetic.hpp"
-#include <optional>
 #line 18 "components/matrix_arithmetic.hpp"
 #if CP_X86
 #include <immintrin.h>
@@ -1224,7 +1422,7 @@ vector<T> multiply(const vector<T> &a, const vector<T> &b, int n, int inner, int
 
 
 
-#line 7 "components/matrix_elimination_modular.hpp"
+#line 6 "components/matrix_elimination_modular.hpp"
 
 namespace matrix_detail {
 #if CP_GCC_X86
@@ -1337,7 +1535,6 @@ struct ModularElimination {
 			dst[j] = sum % mod;
 		}
 	}
-	using Factors = std::array<V, batch>;
 #if CP_GCC_LINUX64
 	using X = __m256i;
 	typedef unsigned U __attribute__((vector_size(32)));
@@ -1349,19 +1546,22 @@ struct ModularElimination {
 		U x = U(_mm256_loadu_si256((const X *)a));
 		return X(x - ((x > mod / 2) & mod));
 	}
-	[[gnu::target("avx2")]] static int update_rows(V *a, int n, int stride, Rows src, const Factors *f, int first) {
-		constexpr int tile = 256;
-		int len = stride - first;
+	[[gnu::target("avx2")]] static int update_rows(V *a, int n, int stride, Rows src, Rows f, int first) {
+		constexpr int tile = 512;
+		const V start = first;
+		first -= (first - stride) & 7;
+		const int len = stride - first;
 		n -= n % 4;
-		for (int l = 0; l + 8 <= len; l += tile) {
+		for (int l = 0; l < len; l += tile) {
 			X b[tile / 8][batch + 2];
 			int cols = min(tile, len - l) / 8;
 			for (int j = 0; j < cols; ++j) {
 				X *y = b[j];
 				y[batch] = y[batch + 1] = X{};
 				int at = first + l + 8 * j;
+				X mask = X(U{0, 1, 2, 3, 4, 5, 6, 7} + V(at) >= start);
 				for (int k = 0; k < batch; k += 2) {
-					X x = centered(src[k] + at), z = centered(src[k + 1] + at);
+					X x = centered(src[k] + at) & mask, z = centered(src[k + 1] + at) & mask;
 					y[k] = _mm256_unpacklo_epi32(z, x);
 					y[k + 1] = _mm256_unpackhi_epi32(z, x);
 					for (int v = 0; v < 2; ++v) y[batch + v] += pair(y[k + v]);
@@ -1373,7 +1573,7 @@ struct ModularElimination {
 				int64_t sum[4]{};
 				for (int u = 0; u < 4; ++u) {
 					for (int k = 0; k < batch; ++k) {
-						int x = (uint64_t(f[i + u][k]) << 32) % mod;
+						int x = (uint64_t(f[k][i + u]) << 32) % mod;
 						any |= x;
 						r[u][k] = x > int(mod / 2) ? x - int(mod) : x;
 					}
@@ -1401,15 +1601,14 @@ struct ModularElimination {
 				}
 			}
 		}
-		for (int i = 0; i < n && len % 8; ++i)
-			scalar(a + size_t(i + 1) * stride - len % 8, src, f[i].data(), batch, stride - len % 8, len % 8);
 		return n;
 	}
 #endif
 	static Elimination<Ops> run(vector<V> &a, int h, int stride, int columns, bool reduced) {
 		Elimination<Ops> result;
 		result.pivots.reserve(min(h, columns));
-		vector<Factors> factors(h);
+		vector<V> factors(size_t(h) * batch);
+		V *f[batch], c[batch];
 		const V *source[batch];
 		int rank = 0;
 		for (int first = 0; first < columns && rank < h; first += batch) {
@@ -1417,44 +1616,44 @@ struct ModularElimination {
 			V active = 0;
 			for (int col = first; col < end && rank < h; ++col) {
 				int p = rank, done = rank - start;
-				auto value = [&](int i) {
-					uint64_t v = a[size_t(i) * stride + col];
-					if (!active) return V(v);
-					for (int k = 0; k < done; ++k) v += uint64_t(source[k][col]) * factors[i][k];
-					return V(v % mod);
-				};
-				while (p < h && !value(p)) ++p;
-				if (p == h) {
-					for (int i = rank; i < h; ++i) a[size_t(i) * stride + col] = 0;
-					continue;
+				V *v = f[done] = factors.data() + size_t(done) * h;
+				for (int i = rank; i < h; ++i) v[i] = std::exchange(a[size_t(i) * stride + col], V{});
+				if (active) {
+					for (int k = 0; k < done; ++k) c[k] = source[k][col];
+					update(v + rank, f, c, done, rank, h - rank);
 				}
+				while (p < h && !v[p]) ++p;
+				if (p == h) continue;
 				V *row = a.data() + size_t(rank) * stride;
 				if (p != rank) {
-					std::swap_ranges(row, row + stride, a.data() + size_t(p) * stride);
-					std::swap(factors[p], factors[rank]);
+					std::swap_ranges(row + col + 1, row + stride, a.data() + size_t(p) * stride + col + 1);
 					result.determinant = Ops::neg(result.determinant);
 				}
-				if (active) update(row + col, source, factors[rank].data(), done, col, stride - col);
-				result.determinant = Ops::mul(result.determinant, row[col]);
-				Ops::scale(row + col + 1, stride - col - 1, Ops::inv(row[col]));
+				V pivot = std::exchange(v[p], v[rank]);
+				if (active) {
+					for (int k = 0; k < done; ++k) c[k] = std::exchange(f[k][p], f[k][rank]);
+					update(row + col + 1, source, c, done, col + 1, stride - col - 1);
+				}
+				result.determinant = Ops::mul(result.determinant, pivot);
+				Ops::scale(row + col + 1, stride - col - 1, Ops::inv(pivot));
 				row[col] = 1;
 				source[done] = row;
-				for (int i = rank + 1; i < h; ++i) {
-					V *dst = a.data() + size_t(i) * stride;
-					active |= (factors[i][done] = Ops::neg(value(i)));
-					dst[col] = 0;
-				}
+				for (int i = rank + 1; i < h; ++i) active |= (v[i] = Ops::neg(v[i]));
 				result.pivots.push_back(col);
 				++rank;
 			}
 			if (!active) continue;
-			int next = rank, count = rank - start;
+			int next = 0, count = rank - start;
+			for (int k = 0; k < count; ++k) f[k] += rank;
 #if CP_GCC_LINUX64
 			if constexpr (mod < (1u << 30) && mod % 2)
 				if (count == batch && stride - end >= 24 && h - rank >= 16 && avx2())
-					next += update_rows(a.data() + size_t(rank) * stride, h - rank, stride, source, factors.data() + rank, end);
+					next = update_rows(a.data() + size_t(rank) * stride, h - rank, stride, source, f, end);
 #endif
-			for (int i = next; i < h; ++i) update(a.data() + size_t(i) * stride + end, source, factors[i].data(), count, end, stride - end);
+			for (int i = next; i < h - rank; ++i) {
+				for (int k = 0; k < count; ++k) c[k] = f[k][i];
+				update(a.data() + size_t(rank + i) * stride + end, source, c, count, end, stride - end);
+			}
 		}
 		bool full = rank == columns;
 		if (reduced) for (int end = rank; end > 0;) {
@@ -1472,8 +1671,8 @@ struct ModularElimination {
 			for (int k = start; k < end; ++k) source[k - start] = a.data() + size_t(k) * stride;
 			for (int i = 0; i < start; ++i) {
 				V *dst = a.data() + size_t(i) * stride;
-				for (int k = start; k < end; ++k) factors[i][k - start] = Ops::neg(dst[result.pivots[k]]);
-				update(dst + first, source, factors[i].data(), end - start, first, stride - first);
+				for (int k = start; k < end; ++k) c[k - start] = Ops::neg(dst[result.pivots[k]]);
+				update(dst + first, source, c, end - start, first, stride - first);
 				for (int k = start; k < end; ++k) dst[result.pivots[k]] = 0;
 			}
 			end = start;
@@ -2369,29 +2568,22 @@ using fps_mint = mint;
 #endif
 
 
-#line 7 "test/fixtures/matrix_common.hpp"
-
-inline Matrix<mint> read_matrix(FastInput &in, int n, int m) {
-	Matrix<mint> a(n, m);
-	auto *next = a.data();
-	read_unsigned_blocks(in, std::size_t(n) * m, [&](const std::uint32_t *values, std::size_t count) {
-		for (std::size_t i = 0; i < count; ++i) next[i] = mint::raw(values[i]);
-		next += count;
-	});
-	return a;
-}
-
-inline void write_matrix(FastOutput &out, const Matrix<mint> &a) {
-	for (int i = 0; i < a.rows(); ++i) for (int j = 0; j < a.cols(); ++j) { out.write(a(i, j).val()); out.write(j + 1 == a.cols() ? '\n' : ' '); }
-}
-
-
-#line 3 "test/matrix_det.test.cpp"
+#line 5 "test/matrix_det.test.cpp"
 
 int main() {
-	FastInput in;
+	fast_io_detail::ResidueInput in;
 	FastOutput out;
 	int n = 0;
 	in.read(n);
-	out.println(read_matrix(in, n, n).det().val());
+	std::vector<unsigned> a(std::size_t(n) * n);
+	read_unsigned(in, a);
+	if (n < 32) {
+		Matrix<mint> b(n);
+		for (std::size_t i = 0; i < a.size(); ++i) b.data()[i] = mint::raw(a[i]);
+		out.println(b.det().val());
+		return 0;
+	}
+	using Ops = matrix_detail::ModularField<mint>;
+	auto r = matrix_detail::ModularElimination<Ops>::run(a, n, n, n, false);
+	out.println(int(r.pivots.size()) == n ? r.determinant : 0u);
 }

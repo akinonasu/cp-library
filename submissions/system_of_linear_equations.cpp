@@ -1224,7 +1224,7 @@ vector<T> multiply(const vector<T> &a, const vector<T> &b, int n, int inner, int
 
 
 
-#line 7 "components/matrix_elimination_modular.hpp"
+#line 6 "components/matrix_elimination_modular.hpp"
 
 namespace matrix_detail {
 #if CP_GCC_X86
@@ -1337,7 +1337,6 @@ struct ModularElimination {
 			dst[j] = sum % mod;
 		}
 	}
-	using Factors = std::array<V, batch>;
 #if CP_GCC_LINUX64
 	using X = __m256i;
 	typedef unsigned U __attribute__((vector_size(32)));
@@ -1349,19 +1348,22 @@ struct ModularElimination {
 		U x = U(_mm256_loadu_si256((const X *)a));
 		return X(x - ((x > mod / 2) & mod));
 	}
-	[[gnu::target("avx2")]] static int update_rows(V *a, int n, int stride, Rows src, const Factors *f, int first) {
-		constexpr int tile = 256;
-		int len = stride - first;
+	[[gnu::target("avx2")]] static int update_rows(V *a, int n, int stride, Rows src, Rows f, int first) {
+		constexpr int tile = 512;
+		const V start = first;
+		first -= (first - stride) & 7;
+		const int len = stride - first;
 		n -= n % 4;
-		for (int l = 0; l + 8 <= len; l += tile) {
+		for (int l = 0; l < len; l += tile) {
 			X b[tile / 8][batch + 2];
 			int cols = min(tile, len - l) / 8;
 			for (int j = 0; j < cols; ++j) {
 				X *y = b[j];
 				y[batch] = y[batch + 1] = X{};
 				int at = first + l + 8 * j;
+				X mask = X(U{0, 1, 2, 3, 4, 5, 6, 7} + V(at) >= start);
 				for (int k = 0; k < batch; k += 2) {
-					X x = centered(src[k] + at), z = centered(src[k + 1] + at);
+					X x = centered(src[k] + at) & mask, z = centered(src[k + 1] + at) & mask;
 					y[k] = _mm256_unpacklo_epi32(z, x);
 					y[k + 1] = _mm256_unpackhi_epi32(z, x);
 					for (int v = 0; v < 2; ++v) y[batch + v] += pair(y[k + v]);
@@ -1373,7 +1375,7 @@ struct ModularElimination {
 				int64_t sum[4]{};
 				for (int u = 0; u < 4; ++u) {
 					for (int k = 0; k < batch; ++k) {
-						int x = (uint64_t(f[i + u][k]) << 32) % mod;
+						int x = (uint64_t(f[k][i + u]) << 32) % mod;
 						any |= x;
 						r[u][k] = x > int(mod / 2) ? x - int(mod) : x;
 					}
@@ -1401,15 +1403,14 @@ struct ModularElimination {
 				}
 			}
 		}
-		for (int i = 0; i < n && len % 8; ++i)
-			scalar(a + size_t(i + 1) * stride - len % 8, src, f[i].data(), batch, stride - len % 8, len % 8);
 		return n;
 	}
 #endif
 	static Elimination<Ops> run(vector<V> &a, int h, int stride, int columns, bool reduced) {
 		Elimination<Ops> result;
 		result.pivots.reserve(min(h, columns));
-		vector<Factors> factors(h);
+		vector<V> factors(size_t(h) * batch);
+		V *f[batch], c[batch];
 		const V *source[batch];
 		int rank = 0;
 		for (int first = 0; first < columns && rank < h; first += batch) {
@@ -1417,44 +1418,44 @@ struct ModularElimination {
 			V active = 0;
 			for (int col = first; col < end && rank < h; ++col) {
 				int p = rank, done = rank - start;
-				auto value = [&](int i) {
-					uint64_t v = a[size_t(i) * stride + col];
-					if (!active) return V(v);
-					for (int k = 0; k < done; ++k) v += uint64_t(source[k][col]) * factors[i][k];
-					return V(v % mod);
-				};
-				while (p < h && !value(p)) ++p;
-				if (p == h) {
-					for (int i = rank; i < h; ++i) a[size_t(i) * stride + col] = 0;
-					continue;
+				V *v = f[done] = factors.data() + size_t(done) * h;
+				for (int i = rank; i < h; ++i) v[i] = std::exchange(a[size_t(i) * stride + col], V{});
+				if (active) {
+					for (int k = 0; k < done; ++k) c[k] = source[k][col];
+					update(v + rank, f, c, done, rank, h - rank);
 				}
+				while (p < h && !v[p]) ++p;
+				if (p == h) continue;
 				V *row = a.data() + size_t(rank) * stride;
 				if (p != rank) {
-					std::swap_ranges(row, row + stride, a.data() + size_t(p) * stride);
-					std::swap(factors[p], factors[rank]);
+					std::swap_ranges(row + col + 1, row + stride, a.data() + size_t(p) * stride + col + 1);
 					result.determinant = Ops::neg(result.determinant);
 				}
-				if (active) update(row + col, source, factors[rank].data(), done, col, stride - col);
-				result.determinant = Ops::mul(result.determinant, row[col]);
-				Ops::scale(row + col + 1, stride - col - 1, Ops::inv(row[col]));
+				V pivot = std::exchange(v[p], v[rank]);
+				if (active) {
+					for (int k = 0; k < done; ++k) c[k] = std::exchange(f[k][p], f[k][rank]);
+					update(row + col + 1, source, c, done, col + 1, stride - col - 1);
+				}
+				result.determinant = Ops::mul(result.determinant, pivot);
+				Ops::scale(row + col + 1, stride - col - 1, Ops::inv(pivot));
 				row[col] = 1;
 				source[done] = row;
-				for (int i = rank + 1; i < h; ++i) {
-					V *dst = a.data() + size_t(i) * stride;
-					active |= (factors[i][done] = Ops::neg(value(i)));
-					dst[col] = 0;
-				}
+				for (int i = rank + 1; i < h; ++i) active |= (v[i] = Ops::neg(v[i]));
 				result.pivots.push_back(col);
 				++rank;
 			}
 			if (!active) continue;
-			int next = rank, count = rank - start;
+			int next = 0, count = rank - start;
+			for (int k = 0; k < count; ++k) f[k] += rank;
 #if CP_GCC_LINUX64
 			if constexpr (mod < (1u << 30) && mod % 2)
 				if (count == batch && stride - end >= 24 && h - rank >= 16 && avx2())
-					next += update_rows(a.data() + size_t(rank) * stride, h - rank, stride, source, factors.data() + rank, end);
+					next = update_rows(a.data() + size_t(rank) * stride, h - rank, stride, source, f, end);
 #endif
-			for (int i = next; i < h; ++i) update(a.data() + size_t(i) * stride + end, source, factors[i].data(), count, end, stride - end);
+			for (int i = next; i < h - rank; ++i) {
+				for (int k = 0; k < count; ++k) c[k] = f[k][i];
+				update(a.data() + size_t(rank + i) * stride + end, source, c, count, end, stride - end);
+			}
 		}
 		bool full = rank == columns;
 		if (reduced) for (int end = rank; end > 0;) {
@@ -1472,8 +1473,8 @@ struct ModularElimination {
 			for (int k = start; k < end; ++k) source[k - start] = a.data() + size_t(k) * stride;
 			for (int i = 0; i < start; ++i) {
 				V *dst = a.data() + size_t(i) * stride;
-				for (int k = start; k < end; ++k) factors[i][k - start] = Ops::neg(dst[result.pivots[k]]);
-				update(dst + first, source, factors[i].data(), end - start, first, stride - first);
+				for (int k = start; k < end; ++k) c[k - start] = Ops::neg(dst[result.pivots[k]]);
+				update(dst + first, source, c, end - start, first, stride - first);
 				for (int k = start; k < end; ++k) dst[result.pivots[k]] = 0;
 			}
 			end = start;
