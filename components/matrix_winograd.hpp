@@ -1,0 +1,255 @@
+#ifndef CP_COMPONENTS_MATRIX_WINOGRAD_HPP
+#define CP_COMPONENTS_MATRIX_WINOGRAD_HPP
+
+#include "../math/mint.hpp"
+#include "field_arithmetic.hpp"
+#include "fps_workspace.hpp"
+#include <algorithm>
+#include <bit>
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <span>
+#include <type_traits>
+#include <vector>
+
+namespace matrix_detail::winograd {
+using std::size_t, std::min;
+
+inline bool fits(int n, int k, int m) {
+#if CP_GCC_LINUX64
+	const int lo = min({n, k, m}), hi = std::max({n, k, m});
+	return lo >= 128 && hi <= (1 << 29) && hi <= 4LL * lo && field_detail::avx2();
+#else
+	(void)n;
+	(void)k;
+	(void)m;
+	return false;
+#endif
+}
+
+#if CP_GCC_LINUX64
+#pragma GCC push_options
+_Pragma("GCC target(\"avx2\")")
+#pragma GCC optimize("O3")
+using X = __m256i;
+constexpr int P = mint::mod(), H = P / 2, R = (1ULL << 32) % P;
+constexpr std::uint64_t fold_limit = (1ULL << 31) * R + UINT32_MAX;
+static_assert(32ULL * H * H + fold_limit <= INT64_MAX && fold_limit < (1ULL << 31) * P);
+
+inline X splat(int v) {
+	return _mm256_set1_epi32(v);
+}
+inline X add(X a, X b) {
+	return _mm256_add_epi32(a, b);
+}
+inline X sub(X a, X b) {
+	return _mm256_sub_epi32(a, b);
+}
+inline X plus(X a, X b) {
+	X s = add(a, b);
+	return _mm256_min_epu32(s, sub(s, splat(P)));
+}
+inline X minus(X a, X b) {
+	X s = sub(a, b);
+	return _mm256_min_epu32(s, add(s, splat(P)));
+}
+inline X norm(X x) {
+	X d = _mm256_abs_epi32(x);
+	return _mm256_sign_epi32(sub(d, _mm256_cmpgt_epi32(d, splat(H)) & splat(P)), x);
+}
+inline X pair(X x) {
+	return _mm256_mul_epi32(x, _mm256_srli_epi64(x, 32));
+}
+inline X fold(X x) {
+	return _mm256_add_epi64(_mm256_mul_epi32(_mm256_srli_epi64(x, 32), splat(R)), x & _mm256_set1_epi64x(0xffffffffu));
+}
+inline X mont(X x) {
+	return _mm256_add_epi64(x, _mm256_mul_epi32(_mm256_mul_epi32(x, splat(998244351)), splat(P)));
+}
+inline X totals(const X *b, int k, int step) {
+	X s{};
+	for (int t = 0; t < k; t += 2) s = _mm256_add_epi64(s, pair(b[t / 2 * step]));
+	return s;
+}
+
+template <int K>
+[[gnu::noinline]] void leaf(const X *a, const X *b, X *c, int n, int k, int m) {
+	if constexpr (K) n = k = m = K;
+	constexpr int groups = K ? 2 : 3;
+	X col[2 * groups * (K ? 8 : 12)];
+	for (int j = 0; j < m / 8; ++j)
+		for (int t = 0; t < k; t += 32) {
+			col[2 * groups * j + t / 16] = totals(b + j * k + t, min(32, k - t), 2);
+			col[2 * groups * j + t / 16 + 1] = totals(b + j * k + t + 1, min(32, k - t), 2);
+		}
+	for (int i = 0; i < n; i += 4, a += k / 2) {
+		alignas(32) long long row[groups * 4];
+		for (int t = 0; t < k; t += 32) _mm256_store_si256(reinterpret_cast<X *>(row + t / 8), totals(a + t / 2, min(32, k - t), 1));
+		for (int j = 0; j < m / 8; ++j, c += 4) {
+			X s[4][2]{};
+#pragma GCC unroll 2
+			for (int t = 0; t < k; t += 32) {
+#pragma GCC unroll 4
+				for (int u = 0; u < 4; ++u) {
+					X r = _mm256_set1_epi64x(row[u + t / 8]);
+					for (int v = 0; v < 2; ++v) s[u][v] = _mm256_sub_epi64(s[u][v], _mm256_add_epi64(r, col[2 * groups * j + t / 16 + v]));
+				}
+				const int pairs = min(16, (k - t) / 2);
+#pragma GCC unroll 2
+				for (int h = 0; h < pairs; ++h) {
+					const X *yc = b + j * k + t + 2 * h;
+#pragma GCC unroll 4
+					for (int u = 0; u < 4; ++u) {
+						long long value;
+						std::memcpy(&value, reinterpret_cast<const char *>(a + t / 2 + h) + u * 8, 8);
+						X x = _mm256_set1_epi64x(value);
+						for (int v = 0; v < 2; ++v) s[u][v] = _mm256_add_epi64(s[u][v], pair(add(x, yc[v])));
+					}
+				}
+
+				for (auto &v : s)
+					for (auto &x : v) x = fold(x);
+			}
+#pragma GCC unroll 4
+			for (int u = 0; u < 4; ++u) {
+				X x = _mm256_castps_si256(
+					_mm256_shuffle_ps(_mm256_castsi256_ps(mont(s[u][0])), _mm256_castsi256_ps(mont(s[u][1])), 0xdd));
+				c[u] = _mm256_min_epu32(x, add(x, splat(P)));
+			}
+		}
+	}
+}
+
+inline void run(const X *__restrict a, const X *__restrict b, X *__restrict c, int n, int k, int m, int depth, X *__restrict work) {
+	if (!depth) {
+		if (k == 64 && m == 64 && n == 64) return leaf<64>(a, b, c, 64, 64, 64);
+		return leaf<0>(a, b, c, n, k, m);
+	}
+	n /= 2, m /= 2, k /= 2;
+	size_t l = size_t(n) * k / 8, r = size_t(m) * k / 8, h = size_t(n) * m / 8;
+	X *s = work, *t = s + l, *p = t + r;
+	const auto prod = [&](const X *x, const X *y, X *z) { run(x, y, z, n, k, m, depth - 1, p + h); };
+	for (size_t i = 0; i < l; ++i) s[i] = norm(sub(a[i], a[i + 2 * l]));
+	for (size_t i = 0; i < r; ++i) t[i] = norm(sub(b[i + 3 * r], b[i + r]));
+	prod(s, t, c + 2 * h);
+	prod(a, b, c);
+	for (size_t i = 0; i < l; ++i) s[i] = norm(add(a[i + 2 * l], a[i + 3 * l]));
+	for (size_t i = 0; i < r; ++i) t[i] = norm(sub(b[i + r], b[i]));
+	prod(s, t, c + 3 * h);
+	for (size_t i = 0; i < l; ++i) s[i] = norm(sub(s[i], a[i]));
+	for (size_t i = 0; i < r; ++i) t[i] = norm(sub(b[i + 3 * r], t[i]));
+	prod(s, t, p);
+	for (size_t i = 0; i < h; ++i) {
+		X x = plus(c[i], p[i]);
+		c[i + h] = plus(x, c[i + 3 * h]);
+		c[i + 2 * h] = plus(x, c[i + 2 * h]);
+		c[i + 3 * h] = plus(c[i + 2 * h], c[i + 3 * h]);
+	}
+	for (size_t i = 0; i < l; ++i) s[i] = norm(sub(a[i + l], s[i]));
+	for (size_t i = 0; i < r; ++i) t[i] = norm(sub(t[i], b[i + 2 * r]));
+	prod(s, b + 3 * r, p);
+	for (size_t i = 0; i < h; ++i) c[i + h] = plus(c[i + h], p[i]);
+	prod(a + 3 * l, t, p);
+	for (size_t i = 0; i < h; ++i) c[i + 2 * h] = minus(c[i + 2 * h], p[i]);
+	prod(a + l, b + 2 * r, p);
+	for (size_t i = 0; i < h; ++i) c[i] = plus(c[i], p[i]);
+}
+
+template <bool left, class T>
+void pack(X *v, int n, int m, int depth, int i0, int j0, const T *a, int rows, int cols) {
+	if (depth) {
+		for (int q = 0; q < 4; ++q)
+			pack<left>(
+				v + q * (size_t(n) * m / 32), n / 2, m / 2, depth - 1, i0 + q / 2 * (n / 2), j0 + q % 2 * (m / 2), a, rows, cols);
+		return;
+	}
+	auto get = [&](int i, int j) __attribute__((target("avx2"))) {
+		X x{};
+		if (i0 + i < rows && j0 + j + 8 <= cols) std::memcpy(&x, a + size_t(i0 + i) * cols + j0 + j, 32);
+		else if (i0 + i < rows && j0 + j < cols) std::memcpy(&x, a + size_t(i0 + i) * cols + j0 + j, (cols - j0 - j) * 4);
+		if constexpr (left && std::is_same_v<T, unsigned>) {
+			x = field_detail::ModularField<mint>::product8(x, splat(R), splat((std::uint64_t(R) << 32) / P));
+		}
+		if constexpr (left || std::is_same_v<T, mint>) x = _mm256_min_epu32(x, sub(x, splat(P)));
+		return sub(x, _mm256_cmpgt_epi32(x, splat(H)) & splat(P));
+	};
+	if constexpr (left) {
+		for (int i = 0; i < n; i += 4)
+			for (int j = 0; j < m; j += 8) {
+				X a0 = get(i, j), a1 = get(i + 1, j), a2 = get(i + 2, j), a3 = get(i + 3, j);
+				X x0 = _mm256_unpacklo_epi64(a0, a1), x1 = _mm256_unpackhi_epi64(a0, a1);
+				X y0 = _mm256_unpacklo_epi64(a2, a3), y1 = _mm256_unpackhi_epi64(a2, a3);
+				*v++ = _mm256_permute2x128_si256(x0, y0, 0x20);
+				*v++ = _mm256_permute2x128_si256(x1, y1, 0x20);
+				*v++ = _mm256_permute2x128_si256(x0, y0, 0x31);
+				*v++ = _mm256_permute2x128_si256(x1, y1, 0x31);
+			}
+	} else {
+		for (int j = 0; j < m; j += 8)
+			for (int i = 0; i < n; i += 2) {
+				X x = get(i, j), y = get(i + 1, j);
+				*v++ = _mm256_unpacklo_epi32(y, x);
+				*v++ = _mm256_unpackhi_epi32(y, x);
+			}
+	}
+}
+
+template <class T>
+class Product {
+	static_assert(std::is_same_v<T, mint> || std::is_same_v<T, unsigned>);
+	static_assert(sizeof(T) == 4 && std::is_trivially_copyable_v<T>);
+	int h, inner, w, depth, d, n, k, m;
+	size_t l, r, c;
+	fps_detail::FpsWords memory;
+	X *x, *y, *z;
+	static int pad(int a, int unit) { return (a + unit - 1) / unit * unit; }
+
+public:
+	Product(int rows, int width, int cols) : h(rows), inner(width), w(cols) {
+		assert(fits(h, inner, w));
+		depth = int(std::bit_width(unsigned(std::max({h, inner, w}) - 1) / 96));
+		d = 1 << depth;
+		n = pad(h, 4 * d), k = pad(inner, 8 * d), m = pad(w, 8 * d);
+		l = size_t(n) * k, r = size_t(k) * m, c = size_t(n) * m;
+		size_t words = (l + r + c) * 4 / 3;
+		if constexpr (std::is_same_v<T, unsigned>) words = std::max(words, l + r + std::max(l, r));
+		memory = fps_detail::allocate_fps_words(words);
+		x = reinterpret_cast<X *>(memory.get()), y = x + l / 8, z = y + r / 8;
+	}
+	std::span<unsigned> buffer(bool first) requires std::is_same_v<T, unsigned> {
+		return {memory.get() + l + r, size_t(inner) * (first ? h : w)};
+	}
+	void left(const T *a) { pack<true>(x, n, k, depth, 0, 0, a, h, inner); }
+	void right(const T *b) { pack<false>(y, k, m, depth, 0, 0, b, inner, w); }
+	template <class Emit>
+	void multiply(Emit emit) {
+		run(x, y, z, n, k, m, depth, z + c / 8);
+		std::vector<const unsigned *> tiles(size_t(d) * d);
+		const int nr = n / d, nc = m / d;
+		auto map = [&](auto &&self, const X *src, int side, int i, int j) -> void {
+			if (side == 1) {
+				tiles[size_t(i) * d + j] = reinterpret_cast<const unsigned *>(src);
+				return;
+			}
+			for (int q = 0; q < 4; ++q)
+				self(self, src + size_t(q) * nr * nc * side * side / 32, side / 2, i + q / 2 * (side / 2), j + q % 2 * (side / 2));
+		};
+		map(map, z, d, 0, 0);
+		unsigned *row = memory.get();
+		for (int i = 0; i < h; ++i) {
+			for (int j = 0; j < d; ++j) {
+				const auto *from = tiles[size_t(i / nr) * d + j];
+				for (int q = 0; q < nc; q += 8)
+					std::memcpy(row + j * nc + q, from + ((i % nr) / 4) * nc * 4 + q * 4 + (i % 4) * 8, 32);
+			}
+			emit(i, std::span<const unsigned>(row, w));
+		}
+	}
+};
+#pragma GCC pop_options
+#endif
+}
+
+#endif
