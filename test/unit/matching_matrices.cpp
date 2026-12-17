@@ -62,6 +62,17 @@ int main() {
 	assert(hafnian(std::vector<std::vector<int>>{ {0, -2}, {-2, 0} }) == -2);
 	using F = StaticModint<2>;
 	assert(pfaffian(std::vector<std::vector<F>>{ {0, 1}, {1, 0} }) == F(1));
+	for (int n : {6, 12, 16, 18, 24, 32, 34}) {
+		using G = StaticModint<998244353>;
+		Matrix<mint> a(n);
+		std::vector<std::vector<G>> b(n, std::vector<G>(n));
+		for (int i = 0; i < n; ++i) for (int j = 0; j <= i; ++j) {
+			mint x = mint::word(rng() % (2 * mint::mod()));
+			a[i][j] = a[j][i] = x;
+			b[i][j] = b[j][i] = x.val();
+		}
+		assert(hafnian(a).val() == hafnian(b).val());
+	}
 	for (int n : {18, 24, 28}) {
 		Matrix<mint> a(n, n, mint(1));
 		for (int i = 0; i < n; ++i) a[i][i] = 0;

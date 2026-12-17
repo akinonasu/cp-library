@@ -1,11 +1,17 @@
 #define PROBLEM "https://judge.yosupo.jp/problem/hafnian_of_matrix"
 #include "../math/hafnian.hpp"
-#include "fixtures/matrix_light_io.hpp"
+#include "math/matrix_light.hpp"
+#include "math/mint.hpp"
+#include <cstdio>
 
 int main() {
-	FastInput in;
-	FastOutput out;
-	int n = 0;
-	in.read(n);
-	out.println(hafnian(read_light_matrix(in, n, n)).val());
+	int n;
+	if (std::scanf("%d", &n) != 1) return 0;
+	Matrix<mint> a(n);
+	for (int i = 0; i < n * n; ++i) {
+		unsigned x;
+		if (std::scanf("%u", &x) != 1) return 0;
+		a.data()[i] = mint::raw(x);
+	}
+	std::printf("%u\n", hafnian(a).val());
 }
