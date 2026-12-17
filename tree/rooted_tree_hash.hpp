@@ -29,9 +29,9 @@ class RootedTreeHash {
 		seed_ = seed;
 	}
 	void build_parents(const std::vector<int> &parents, std::uint64_t seed = default_seed()) {
-		auto tree = tree_hash_detail::root_parents(parents);
+		auto tree = tree_hash_detail::root_parent_array<true>(parents);
 		hash = tree_hash_detail::hashes(tree, seed);
-		root = tree.order.empty() ? -1 : tree.order[0];
+		root = tree.order.empty() ? (parents.empty() ? -1 : 0) : tree.order.front();
 		parent = std::move(tree.parent);
 		height = std::move(tree.height);
 		subtree_size = std::move(tree.size);
@@ -53,9 +53,9 @@ class RootedTreeHash {
 	}
 	template<tree_hash_detail::LabelSequence Labels>
 	void build_parents(const std::vector<int> &parents, const Labels &labels, std::uint64_t seed = default_seed()) {
-		auto tree = tree_hash_detail::root_parents(parents);
+		auto tree = tree_hash_detail::root_parent_array<true>(parents);
 		hash = tree_hash_detail::hashes(tree, labels, seed);
-		root = tree.order.empty() ? -1 : tree.order[0];
+		root = tree.order.empty() ? (parents.empty() ? -1 : 0) : tree.order.front();
 		parent = std::move(tree.parent);
 		height = std::move(tree.height);
 		subtree_size = std::move(tree.size);
@@ -63,17 +63,41 @@ class RootedTreeHash {
 	}
 	std::vector<int> classify() const {
 		std::vector<int> result(size());
-		if (empty()) return result;
+		if (size() <= 1) return result;
 		if (std::size_t(size()) > std::numeric_limits<std::size_t>::max() / 4) throw std::length_error("RootedTreeHash classify");
-		std::size_t capacity = std::bit_ceil(std::size_t(size()) * 2);
-		std::vector<int> table(capacity, -1);
-		TreeHashValue::Hasher hasher;
+		const std::size_t full = std::bit_ceil(std::size_t(size()) * 2);
+		std::size_t capacity = size() >= 1024 && height[root] < size() / 16 ? full / 8 : full;
+		std::array<int, 64> small;
+		std::vector<int> large;
+		int *table;
+		if (capacity <= small.size()) {
+			table = small.data();
+			std::fill_n(table, capacity, 0);
+		} else {
+			large.resize(capacity);
+			table = large.data();
+		}
+		auto slot_of = [&](int v) {
+			const auto &key = hash[v].value;
+			std::size_t slot = (key[0] ^ std::rotl(key[1], 32)) & (capacity - 1);
+			while (table[slot] && hash[table[slot] - 1] != hash[v]) slot = (slot + 1) & (capacity - 1);
+			return slot;
+		};
 		int count = 0;
 		for (int v = 0; v < size(); ++v) {
-			std::size_t slot = hasher(hash[v]) & (capacity - 1);
-			while (table[slot] != -1 && hash[table[slot]] != hash[v]) slot = (slot + 1) & (capacity - 1);
-			if (table[slot] == -1) table[slot] = v, result[v] = count++;
-			else result[v] = result[table[slot]];
+			std::size_t slot = slot_of(v);
+			if (table[slot]) result[v] = result[table[slot] - 1];
+			else {
+				table[slot] = v + 1;
+				result[v] = count++;
+				if (std::size_t(count) * 2 == capacity && capacity < full) {
+					capacity = full;
+					std::vector<int> bigger(capacity);
+					table = bigger.data();
+					for (int u : large) if (u) table[slot_of(u - 1)] = u;
+					large.swap(bigger);
+				}
+			}
 		}
 		return result;
 	}
