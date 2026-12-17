@@ -8,10 +8,18 @@
 #include <vector>
 
 class RollbackUnionFind {
+	friend class OfflineDynamicConnectivity;
 	struct Change { int child, size; };
 	std::vector<int> parent_;
 	std::vector<Change> history_;
 	int components_ = 0;
+
+	void join_(int &x, int &y) {
+		if (parent_[x] > parent_[y]) std::swap(x, y);
+		history_.push_back({y, parent_[y]});
+		parent_[x] += parent_[y], parent_[y] = x;
+		--components_;
+	}
 
   public:
 	explicit RollbackUnionFind(int n = 0) { reset(n); }
@@ -38,10 +46,7 @@ class RollbackUnionFind {
 			history_.push_back({-1, 0});
 			return false;
 		}
-		if (parent_[x] > parent_[y]) std::swap(x, y);
-		history_.push_back({y, parent_[y]});
-		parent_[x] += parent_[y], parent_[y] = x;
-		--components_;
+		join_(x, y);
 		return true;
 	}
 	std::size_t snapshot() const { return history_.size(); }

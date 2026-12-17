@@ -8,6 +8,7 @@
 
 
 
+#include <algorithm>
 #include <bit>
 #include <cassert>
 #include <cstddef>
@@ -29,9 +30,18 @@ class OfflineTimeSegments {
 		offset_.resize(base_ * 2 + 1);
 		auto cover = [&](const Interval &interval, auto &&visit) {
 			assert(0 <= interval.left && interval.left <= interval.right && interval.right <= n);
-			for (std::size_t l = base_ + interval.left, r = base_ + interval.right; l < r; l >>= 1, r >>= 1) {
-				if (l & 1) visit(l++);
-				if (r & 1) visit(--r);
+			std::size_t l = base_ + interval.left, r = base_ + interval.right;
+			if (l == r) return;
+			const int level = std::bit_width(l ^ r) - 1;
+			const auto split = (r >> level) << level;
+			while (l < split) {
+				const int h = std::min(level, std::countr_zero(l));
+				visit(l >> h);
+				l += std::size_t(1) << h;
+			}
+			while (r > split) {
+				visit((r >> std::countr_zero(r)) - 1);
+				r &= r - 1;
 			}
 		};
 		for (const auto &interval : intervals) cover(interval, [&](std::size_t v) { ++offset_[v]; });
@@ -69,7 +79,7 @@ class OfflineTimeSegments {
 
 
 
-#include <algorithm>
+#line 5 "components/radix_sort.hpp"
 #include <array>
 #line 7 "components/radix_sort.hpp"
 #include <cstdint>
@@ -194,10 +204,18 @@ inline std::vector<std::vector<int>> groups(const std::vector<int> &parent, int 
 #line 9 "data_structure/rollback_union_find.hpp"
 
 class RollbackUnionFind {
+	friend class OfflineDynamicConnectivity;
 	struct Change { int child, size; };
 	std::vector<int> parent_;
 	std::vector<Change> history_;
 	int components_ = 0;
+
+	void join_(int &x, int &y) {
+		if (parent_[x] > parent_[y]) std::swap(x, y);
+		history_.push_back({y, parent_[y]});
+		parent_[x] += parent_[y], parent_[y] = x;
+		--components_;
+	}
 
   public:
 	explicit RollbackUnionFind(int n = 0) { reset(n); }
@@ -224,10 +242,7 @@ class RollbackUnionFind {
 			history_.push_back({-1, 0});
 			return false;
 		}
-		if (parent_[x] > parent_[y]) std::swap(x, y);
-		history_.push_back({y, parent_[y]});
-		parent_[x] += parent_[y], parent_[y] = x;
-		--components_;
+		join_(x, y);
 		return true;
 	}
 	std::size_t snapshot() const { return history_.size(); }
@@ -249,12 +264,12 @@ class RollbackUnionFind {
 };
 
 
-#line 11 "graph/offline_dynamic_connectivity.hpp"
+#line 12 "graph/offline_dynamic_connectivity.hpp"
 #include <limits>
-#line 14 "graph/offline_dynamic_connectivity.hpp"
+#line 15 "graph/offline_dynamic_connectivity.hpp"
 
 class OfflineDynamicConnectivity {
-	struct Event { std::uint64_t key; int time; std::uint32_t order; };
+	struct Event { std::uint64_t key; int time; bool remove; };
 	struct Query { int type, u, v; };
 	int n_;
 	std::vector<Event> events_;
@@ -266,8 +281,7 @@ class OfflineDynamicConnectivity {
 		assert(events_.size() < static_cast<std::size_t>(std::numeric_limits<int>::max()));
 		if (u > v) std::swap(u, v);
 		std::uint64_t key = (std::uint64_t(static_cast<unsigned>(u)) << 32) | static_cast<unsigned>(v);
-		std::uint32_t order = static_cast<std::uint32_t>(events_.size()) | (std::uint32_t(remove) << 31);
-		events_.push_back({key, query_count(), order});
+		events_.push_back({key, query_count(), remove});
 	}
 	int query_(int type, int u, int v) {
 		assert(queries_.size() < static_cast<std::size_t>(std::numeric_limits<int>::max()));
@@ -275,61 +289,119 @@ class OfflineDynamicConnectivity {
 		queries_.push_back({type, u, v});
 		return id;
 	}
+	template <class Append>
+	bool pair_edges_(Append append) const {
+		if (events_.empty()) return true;
+		struct Slot { int first = -1, count = 0; };
+		const auto bits = std::bit_width(events_.size());
+		std::vector<Slot> slots(std::size_t(1) << bits);
+		std::size_t budget = events_.size();
+		for (int i = 0; i < int(events_.size()); ++i) {
+			const auto &e = events_[i];
+			std::size_t id = e.key * 0x9e3779b97f4a7c15ULL >> (64 - bits);
+			while (slots[id].first >= 0 && events_[slots[id].first].key != e.key) {
+				if (!budget) return false;
+				--budget;
+				id = (id + 1) & (slots.size() - 1);
+			}
+			auto &slot = slots[id];
+			if (!e.remove) {
+				if (slot.count++ == 0) slot.first = i;
+			} else if (slot.count && --slot.count == 0) append(events_[slot.first], e.time);
+		}
+		for (const auto &slot : slots) if (slot.count) append(events_[slot.first], query_count());
+		return true;
+	}
+	template <class State, class Visit>
+	void sweep_(State &state, Visit &visit, const std::vector<OfflineTimeSegments::Interval> &intervals,
+				const std::vector<std::pair<int, int>> &edges, int first_end) const {
+		auto process = [&](int id) { visit(id, std::as_const(state.uf)); };
+		std::vector<int> head(queries_.size() + 1, -1), next(intervals.size());
+		auto add = [&](int id, int time) {
+			next[id] = head[time];
+			head[time] = id;
+		};
+		auto merge = [&](int time) {
+			for (int i = head[time]; i != -1; i = next[i]) state.merge(edges[i].first, edges[i].second);
+		};
+		for (auto [l, r, id] : intervals) add(id, l);
+		for (int i = 0; i < first_end; ++i) {
+			merge(i);
+			process(i);
+		}
+		state.rollback(0);
+		if (first_end < query_count()) {
+			std::fill(head.begin(), head.end(), -1);
+			for (auto [l, r, id] : intervals) add(id, r);
+			for (int i = query_count(); i > first_end; --i) {
+				merge(i);
+				head[i] = int(state.snapshot());
+			}
+			for (int i = first_end; i < query_count(); ++i) {
+				state.rollback(head[i + 1]);
+				process(i);
+			}
+			state.rollback(0);
+		}
+	}
 	template <bool Hooks, class Link, class Cut, class Visit>
 	void run_(Link &link, Cut &cut, Visit &visit) const {
 		if (queries_.empty()) return;
-		auto events = events_;
-		stable_radix_sort(events, [](const Event &event) { return event.key; });
 		std::vector<OfflineTimeSegments::Interval> intervals;
 		std::vector<std::pair<int, int>> edges;
-		intervals.reserve(events.size() / 2), edges.reserve(events.size() / 2);
-		for (std::size_t i = 0; i < events.size();) {
-			std::uint64_t key = events[i].key;
-			int count = 0, start = 0;
-			auto append = [&](int end) {
-				if (start == end) return;
-				intervals.push_back({start, end, static_cast<int>(edges.size())});
-				edges.emplace_back(static_cast<int>(key >> 32), static_cast<int>(key & 0xffffffffU));
-			};
-			do {
-				const auto &event = events[i++];
-				if (!(event.order >> 31)) {
-					if (count++ == 0) start = event.time;
-				} else if (count && --count == 0) append(event.time);
-			} while (i < events.size() && events[i].key == key);
-			if (count) append(query_count());
+		int first_end = query_count(), last_start = 0;
+		intervals.reserve(events_.size() / 2), edges.reserve(events_.size() / 2);
+		auto append = [&](const Event &event, int end) {
+			if (event.time == end) return;
+			first_end = std::min(first_end, end);
+			last_start = std::max(last_start, event.time);
+			intervals.push_back({event.time, end, static_cast<int>(edges.size())});
+			edges.emplace_back(static_cast<int>(event.key >> 32), static_cast<int>(event.key & 0xffffffffU));
+		};
+		if (!pair_edges_(append)) {
+			intervals.clear(), edges.clear();
+			first_end = query_count(), last_start = 0;
+			auto events = events_;
+			stable_radix_sort<10>(events, [](const Event &event) { return event.key; });
+			for (std::size_t i = 0; i < events.size();) {
+				int count = 0;
+				std::size_t start = i;
+				do {
+					if (!events[i].remove) {
+						if (count++ == 0) start = i;
+					} else if (count && --count == 0) append(events[start], events[i].time);
+					++i;
+				} while (i < events.size() && events[i].key == events[start].key);
+				if (count) append(events[start], query_count());
+			}
 		}
-		OfflineTimeSegments timeline(query_count(), intervals);
 		struct State {
 			RollbackUnionFind uf;
-			std::vector<std::pair<int, int>> history;
 			Link &link;
 			Cut &cut;
 			std::size_t snapshot() const { return uf.snapshot(); }
 			void merge(int u, int v) {
+				if (uf.component_count() == 1) return;
 				int a = uf.leader(u), b = uf.leader(v);
 				if (a == b) return;
-				if (uf.size(a) < uf.size(b)) std::swap(a, b);
-				uf.merge(a, b);
-				if constexpr (Hooks) {
-					history.emplace_back(a, b);
-					link(a, b);
-				}
+				uf.join_(a, b);
+				if constexpr (Hooks) link(a, b);
 			}
 			void rollback(std::size_t saved) {
 				if constexpr (Hooks) {
 					while (uf.snapshot() > saved) {
-						auto [a, b] = history.back();
+						int b = uf.history_.back().child, a = uf.parent_[b];
 						cut(a, b);
-						history.pop_back(), uf.undo();
+						uf.undo();
 					}
 				} else uf.rollback(saved);
 			}
 		};
-		State state{RollbackUnionFind(n_), {}, link, cut};
+		State state{RollbackUnionFind(n_), link, cut};
 		std::size_t capacity = std::min<std::size_t>(n_ ? n_ - 1 : 0, edges.size());
 		state.uf.reserve(capacity);
-		if constexpr (Hooks) state.history.reserve(capacity);
+		if (!intervals.empty() && last_start <= first_end) return sweep_(state, visit, intervals, edges, first_end);
+		OfflineTimeSegments timeline(query_count(), intervals);
 		timeline.run(state, [&](State &s, int id) { s.merge(edges[id].first, edges[id].second); },
 			[&](int id, const State &s) { visit(id, s.uf); });
 	}
@@ -367,6 +439,42 @@ class OfflineDynamicConnectivity {
 		return answers;
 	}
 };
+
+
+#line 1 "components/fast_io_bulk.hpp"
+
+
+
+#line 1 "components/compiler_features.hpp"
+
+
+
+#if defined(__x86_64__) || defined(__i386__)
+#define CP_X86 1
+#else
+#define CP_X86 0
+#endif
+#if CP_X86 && defined(__GNUC__) && !defined(__clang__)
+#define CP_GCC_X86 1
+#else
+#define CP_GCC_X86 0
+#endif
+#if CP_X86 && (defined(__GNUC__) || defined(__clang__))
+#define CP_GNU_X86 1
+#else
+#define CP_GNU_X86 0
+#endif
+#if CP_GCC_X86 && defined(__linux__) && defined(__x86_64__)
+#define CP_GCC_LINUX64 1
+#else
+#define CP_GCC_LINUX64 0
+#endif
+
+
+#line 5 "components/fast_io_bulk.hpp"
+
+#line 1 "components/fast_io_output.hpp"
+
 
 
 #line 1 "components/fast_io.hpp"
@@ -605,43 +713,434 @@ public:
 };
 
 
+#line 7 "components/fast_io_output.hpp"
+
+namespace fast_io_detail {
+struct BulkOutput {
+	static char *small(char *out, std::uint32_t value) {
+		unsigned n = 1 + (value >= 10) + (value >= 100) + (value >= 1000);
+		if constexpr (std::endian::native == std::endian::little) {
+			std::uint32_t word;
+			std::memcpy(&word, FastOutput::quads[value].data(), 4);
+			word >>= (4 - n) * 8;
+			std::memcpy(out, &word, 4);
+		} else std::memcpy(out, FastOutput::quads[value].data() + 4 - n, n);
+		return out + n;
+	}
+	static char *number(char *out, std::uint32_t value) {
+		if (value >= 100000000) {
+			out = small(out, value / 100000000);
+			value %= 100000000;
+			std::memcpy(out, FastOutput::quads[value / 10000].data(), 4);
+			std::memcpy(out + 4, FastOutput::quads[value % 10000].data(), 4);
+			return out + 8;
+		}
+		if (value >= 10000) {
+			out = small(out, value / 10000);
+			std::memcpy(out, FastOutput::quads[value % 10000].data(), 4);
+			return out + 4;
+		}
+		return small(out, value);
+	}
+	template<std::size_t Fields, class Read>
+#if defined(__GNUC__) || defined(__clang__)
+	[[gnu::noinline]]
+#endif
+	static void records(FastOutput &out, std::size_t count, Read read) {
+		constexpr auto bytes = 11 * Fields;
+		constexpr auto block = std::max<std::size_t>(1, (1 << 16) / bytes);
+		for (std::size_t base = 0; base < count;) {
+			const auto n = std::min(count - base, block);
+			char *begin = out.reserve(n * bytes), *p = begin;
+			for (std::size_t i = 0; i < n; ++i) {
+				auto values = read(base + i);
+				for (std::size_t j = 0; j < Fields; ++j) {
+					p = number(p, std::uint32_t(values[j]));
+					*p++ = j + 1 == Fields ? '\n' : ' ';
+				}
+			}
+			out.length += p - begin;
+			base += n;
+		}
+	}
+	static void write(FastOutput &out, std::string_view text) {
+		if (text.size() <= (1 << 16)) return out.write(text);
+		if (out.length && !out.flush()) throw std::runtime_error("output failed");
+		std::size_t done = 0;
+		while (done < text.size()) {
+			const auto written = std::fwrite(text.data() + done, 1, text.size() - done, out.file);
+			if (!written) throw std::runtime_error("output failed");
+			done += written;
+		}
+	}
+};
+
+}
+
+template<std::size_t Fields, class Read>
+void write_unsigned_records(FastOutput &output, std::size_t count, Read read) {
+	static_assert(Fields > 0 && Fields <= std::numeric_limits<std::size_t>::max() / 11);
+	fast_io_detail::BulkOutput::records<Fields>(output, count, std::move(read));
+}
+
+
+#line 8 "components/fast_io_bulk.hpp"
+#include <span>
+#line 10 "components/fast_io_bulk.hpp"
+
+#if CP_GCC_LINUX64
+#include <immintrin.h>
+#pragma GCC push_options
+_Pragma("GCC target(\"avx2\")")
+#pragma GCC optimize("O3")
+namespace fast_io_detail {
+struct BulkInput {
+	alignas(32) static inline constexpr auto rows = [] {
+		std::array<std::array<unsigned char, 16>, 11> r{};
+		for (int n = 0; n <= 10; ++n)
+			for (int i = 0; i < 16; ++i) r[n][i] = i < 16 - n ? 128 : i - (16 - n);
+		return r;
+	}();
+	static constexpr std::size_t kChunk = 1 << 17, kCapacity = kChunk / 4 + 66;
+
+	static unsigned separators(__m256i bytes) {
+		return unsigned(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_max_epu8(bytes, _mm256_set1_epi8(' ')), _mm256_set1_epi8(' '))));
+	}
+
+	template <bool Signed = false>
+	[[gnu::always_inline]] static __m256i two(const char *&p, __m256i &invalid, unsigned *signs = nullptr) {
+		const auto bytes = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(p));
+		const unsigned sep = separators(bytes), a = std::countr_zero(sep), b = std::countr_zero(sep & (sep - 1));
+		unsigned n0 = 0, n1 = 0;
+		if constexpr (Signed) {
+			if (a < 1 || a > 11 || b <= a + 1 || b - a - 1 > 11) [[unlikely]] {
+				invalid = _mm256_set1_epi32(-1);
+				p += std::min(b + 1, 32u);
+				*signs = 0;
+				return _mm256_setzero_si256();
+			}
+			n0 = p[0] == '-', n1 = p[a + 1] == '-';
+			*signs = n0 | (n1 << 1);
+		}
+		if (a < n0 + 1 || a - n0 > 10 || b <= a + n1 + 1 || b - a - n1 - 1 > 10) [[unlikely]] {
+			invalid = _mm256_set1_epi32(-1);
+			p += std::min(b + 1, 32u);
+			return _mm256_setzero_si256();
+		}
+		auto window = bytes;
+		if constexpr (Signed) window = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i *>(p + a + 1 + n1)), _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + n0)));
+		else window = _mm256_inserti128_si256(bytes, _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + a + 1)), 1);
+		const auto control = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[b - a - n1 - 1].data())),
+			_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[a - n0].data())));
+		const auto digits = _mm256_shuffle_epi8(_mm256_sub_epi8(window, _mm256_set1_epi8('0')), control);
+		invalid = _mm256_or_si256(invalid, _mm256_subs_epu8(digits, _mm256_set1_epi8(9)));
+		p += b + 1;
+		return _mm256_madd_epi16(_mm256_maddubs_epi16(digits, _mm256_set1_epi16(0x010a)), _mm256_set1_epi32(0x00010064));
+	}
+
+	template <bool Signed = false>
+	static std::uint32_t one(const char *&p, bool &bad) {
+		bool negative = false;
+		if constexpr (Signed) negative = *p == '-', p += negative;
+		const auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p));
+		const auto spaces = _mm_cmpeq_epi8(_mm_max_epu8(bytes, _mm_set1_epi8(' ')), _mm_set1_epi8(' '));
+		const unsigned n = std::countr_zero(unsigned(_mm_movemask_epi8(spaces)) | 0x10000u);
+		if (n < 1 || n > 10) [[unlikely]] {
+			bad = true;
+			p += std::min(n + 1, 16u);
+			return 0;
+		}
+		const auto digits = _mm_shuffle_epi8(_mm_sub_epi8(bytes, _mm_set1_epi8('0')),
+			_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[n].data())));
+		const auto invalid = _mm_subs_epu8(digits, _mm_set1_epi8(9));
+		bad |= !_mm_testz_si128(invalid, invalid);
+		const auto groups = _mm_madd_epi16(_mm_maddubs_epi16(digits, _mm_set1_epi16(0x010a)), _mm_set1_epi32(0x00010064));
+		const auto halves = _mm_madd_epi16(_mm_packus_epi32(groups, groups), _mm_set1_epi32(0x00012710));
+		const std::uint64_t value = std::uint64_t(unsigned(_mm_cvtsi128_si32(halves))) * 100000000 + unsigned(_mm_extract_epi32(halves, 1));
+		if constexpr (Signed) bad |= value > 2147483647ULL + negative;
+		else bad |= value > 0xffffffffULL;
+		p += n + 1;
+		return negative ? 0u - std::uint32_t(value) : std::uint32_t(value);
+	}
+
+	static const char *after_separator(const char *p) {
+		const unsigned mask = separators(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(p)));
+		return mask ? p + std::countr_zero(mask) + 1 : nullptr;
+	}
+
+	template <bool Signed = false>
+	static std::size_t lockstep(const char *(&streams)[4], const char *const (&end)[4], unsigned *const (&out)[4], __m256i &invalid) {
+		const char *p[4] = {streams[0], streams[1], streams[2], streams[3]};
+		std::size_t done = 0;
+		for (;;) {
+			std::ptrdiff_t left = end[0] - p[0];
+			for (int k = 1; k < 4; ++k) left = std::min(left, end[k] - p[k]);
+			const auto steps = std::min(left / 33, std::ptrdiff_t((kCapacity - done) / 2));
+			if (steps <= 0) break;
+			for (auto j = steps; j; --j, done += 2) {
+				unsigned signs0 = 0, signs1 = 0, signs2 = 0, signs3 = 0;
+				const auto g0 = two<Signed>(p[0], invalid, &signs0), g1 = two<Signed>(p[1], invalid, &signs1), g2 = two<Signed>(p[2], invalid, &signs2), g3 = two<Signed>(p[3], invalid, &signs3);
+				const auto k = _mm256_set1_epi32(0x00012710);
+				const auto h01 = _mm256_castsi256_ps(_mm256_madd_epi16(_mm256_packus_epi32(g0, g1), k));
+				const auto h23 = _mm256_castsi256_ps(_mm256_madd_epi16(_mm256_packus_epi32(g2, g3), k));
+				const auto high = _mm256_castps_si256(_mm256_shuffle_ps(h01, h23, 0x88));
+				const auto low = _mm256_castps_si256(_mm256_shuffle_ps(h01, h23, 0xdd));
+				auto max_high = _mm256_set1_epi32(42), max_low = _mm256_set1_epi32(94967295);
+				auto signs = _mm256_setzero_si256();
+				if constexpr (Signed) {
+					signs = _mm256_setr_epi32(signs0 & 1, signs1 & 1, signs2 & 1, signs3 & 1, signs0 >> 1, signs1 >> 1, signs2 >> 1, signs3 >> 1);
+					max_high = _mm256_set1_epi32(21), max_low = _mm256_add_epi32(_mm256_set1_epi32(47483647), signs);
+				}
+				const auto overflow = _mm256_or_si256(_mm256_cmpgt_epi32(high, max_high),
+					_mm256_and_si256(_mm256_cmpeq_epi32(high, max_high), _mm256_cmpgt_epi32(low, max_low)));
+				invalid = _mm256_or_si256(invalid, overflow);
+				auto value = _mm256_add_epi32(_mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)), low);
+				if constexpr (Signed) {
+					const auto mask = _mm256_sub_epi32(_mm256_setzero_si256(), signs);
+					value = _mm256_sub_epi32(_mm256_xor_si256(value, mask), mask);
+				}
+				const auto q = _mm256_permutevar8x32_epi32(value, _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7));
+				const auto q01 = _mm256_castsi256_si128(q), q23 = _mm256_extracti128_si256(q, 1);
+				_mm_storel_epi64(reinterpret_cast<__m128i *>(out[0] + done), q01);
+				_mm_storeh_pd(reinterpret_cast<double *>(out[1] + done), _mm_castsi128_pd(q01));
+				_mm_storel_epi64(reinterpret_cast<__m128i *>(out[2] + done), q23);
+				_mm_storeh_pd(reinterpret_cast<double *>(out[3] + done), _mm_castsi128_pd(q23));
+			}
+		}
+		for (int k = 0; k < 4; ++k) streams[k] = p[k];
+		return done;
+	}
+
+	template <bool Signed = false, class Emit>
+	static std::size_t chunk_blocks(const char *&p, const char *limit, std::size_t count, unsigned *const (&out)[4], Emit &&emit) {
+		const auto bytes = std::min({kChunk, 2 * (count - 32), std::size_t(limit - p) - 64}) & ~std::size_t(3);
+		const std::size_t stream = bytes / 4;
+		const char *p1 = after_separator(p + stream), *p2 = after_separator(p + 2 * stream);
+		const char *p3 = after_separator(p + 3 * stream), *last = after_separator(p + bytes);
+		if (!p1 || !p2 || !p3 || !last) return 0;
+		const char *s[4] = {p, p1, p2, p3}, *const end[4] = {p1, p2, p3, last};
+		auto invalid = _mm256_setzero_si256();
+		const auto done = lockstep<Signed>(s, end, out, invalid);
+		bool bad = !_mm256_testz_si256(invalid, invalid);
+		std::size_t n[4];
+		for (int k = 0; k < 4; ++k) {
+			n[k] = done;
+			while (s[k] < end[k] && n[k] < kCapacity) out[k][n[k]++] = one<Signed>(s[k], bad);
+			bad |= s[k] != end[k];
+		}
+		const auto parsed = n[0] + n[1] + n[2] + n[3];
+		if (bad || parsed > count) return 0;
+		for (int k = 0; k < 4; ++k) emit(out[k], n[k]);
+		p = last;
+		return parsed;
+	}
+
+	static std::size_t chunk(const char *&p, const char *limit, unsigned *dst, std::size_t count, unsigned *scratch) {
+		unsigned *const out[4] = {dst, scratch, scratch + kCapacity, scratch + 2 * kCapacity};
+		bool first = true;
+		unsigned *next = dst;
+		return chunk_blocks(p, limit, count, out, [&](const unsigned *values, std::size_t n) {
+			if (!first) std::memcpy(next, values, n * sizeof(unsigned));
+			first = false;
+			next += n;
+		});
+	}
+
+	template <bool Signed = false, class Emit>
+	static void read_blocks(FastInput &in, std::size_t count, Emit emit) {
+		std::unique_ptr<unsigned[]> scratch;
+		std::size_t done = 0;
+		bool chunks = true;
+		while (done < count) {
+			const char *p = in.current;
+			while (p != in.end && static_cast<unsigned char>(*p) <= ' ') ++p;
+			while (chunks && count - done >= 1024 && in.end - p >= 1088) {
+				if (!scratch) scratch = std::make_unique_for_overwrite<unsigned[]>(4 * kCapacity);
+				unsigned *const out[4] = {scratch.get(), scratch.get() + kCapacity, scratch.get() + 2 * kCapacity, scratch.get() + 3 * kCapacity};
+				const auto parsed = chunk_blocks<Signed>(p, in.end, count - done, out, emit);
+				if (!parsed) {
+					chunks = false;
+					break;
+				}
+				done += parsed;
+			}
+			unsigned tail[64];
+			std::size_t used = 0;
+			while (!Signed && done + 2 <= count && in.end - p >= 32) {
+				const char *next = p;
+				auto invalid = _mm256_setzero_si256();
+				const auto groups = two(next, invalid);
+				if (!_mm256_testz_si256(invalid, invalid)) break;
+				const auto halves = _mm256_madd_epi16(_mm256_packus_epi32(groups, groups), _mm256_set1_epi32(0x00012710));
+				const unsigned h0 = _mm256_extract_epi32(halves, 0), l0 = _mm256_extract_epi32(halves, 1);
+				const unsigned h1 = _mm256_extract_epi32(halves, 4), l1 = _mm256_extract_epi32(halves, 5);
+				if (h0 > 42 || (h0 == 42 && l0 > 94967295) || h1 > 42 || (h1 == 42 && l1 > 94967295)) break;
+				tail[used++] = h0 * 100000000 + l0;
+				tail[used++] = h1 * 100000000 + l1;
+				if (used == 64) {
+					emit(tail, used);
+					used = 0;
+				}
+				done += 2;
+				p = next;
+			}
+			if (used) emit(tail, used);
+			in.current = p;
+			if (done < count) {
+				std::conditional_t<Signed, std::int32_t, unsigned> value = 0;
+				in.read(value);
+				emit(reinterpret_cast<unsigned *>(&value), 1);
+				++done;
+			}
+		}
+	}
+
+	static void read(FastInput &in, unsigned *out, std::size_t count) {
+		read_blocks(in, count, [&](const unsigned *values, std::size_t n) {
+			std::memcpy(out, values, n * sizeof(unsigned));
+			out += n;
+		});
+	}
+
+};
+}
+#pragma GCC pop_options
+#endif
+
+
+namespace fast_io_detail {
+template <class Emit, class T, std::size_t... I>
+void emit_record(Emit &emit, const T *values, std::index_sequence<I...>) {
+	emit(values[I]...);
+}
+}
+
+template <class Emit>
+void read_unsigned_blocks(FastInput &input, std::size_t count, Emit emit) {
+#if CP_GCC_LINUX64
+	if (__builtin_cpu_supports("avx2")) {
+		fast_io_detail::BulkInput::read_blocks(input, count, emit);
+		return;
+	}
+#endif
+	std::uint32_t values[64];
+	while (count) {
+		const auto n = std::min<std::size_t>(count, 64);
+		for (std::size_t i = 0; i < n; ++i) input.read(values[i]);
+		emit(values, n);
+		count -= n;
+	}
+}
+
+inline void read_unsigned(FastInput &input, std::span<std::uint32_t> out) {
+	read_unsigned_blocks(input, out.size(), [&](const std::uint32_t *values, std::size_t count) {
+		std::memcpy(out.data(), values, count * sizeof(std::uint32_t));
+		out = out.subspan(count);
+	});
+}
+
+template <std::size_t Fields, class Emit>
+void read_unsigned_records(FastInput &input, std::size_t count, Emit emit) {
+	static_assert(Fields > 0);
+	if (count > std::numeric_limits<std::size_t>::max() / Fields) throw std::length_error("input size");
+	std::array<std::uint32_t, Fields> pending;
+	std::size_t used = 0;
+	constexpr auto indices = std::make_index_sequence<Fields>();
+	read_unsigned_blocks(input, count * Fields, [&](const std::uint32_t *values, std::size_t n) {
+		std::size_t i = 0;
+		if (used) {
+			while (used < Fields && i < n) pending[used++] = values[i++];
+			if (used == Fields) {
+				fast_io_detail::emit_record(emit, pending.data(), indices);
+				used = 0;
+			}
+		}
+		for (; i < n && n - i >= Fields; i += Fields) fast_io_detail::emit_record(emit, values + i, indices);
+		while (i < n) pending[used++] = values[i++];
+	});
+}
+
+template <class Emit>
+void read_signed_blocks(FastInput &input, std::size_t count, Emit emit) {
+#if CP_GCC_LINUX64
+	if (__builtin_cpu_supports("avx2")) {
+		fast_io_detail::BulkInput::read_blocks<true>(input, count, [&](const unsigned *values, std::size_t n) {
+			emit(reinterpret_cast<const std::int32_t *>(values), n);
+		});
+		return;
+	}
+#endif
+	std::int32_t values[64];
+	while (count) {
+		const auto n = std::min<std::size_t>(count, 64);
+		for (std::size_t i = 0; i < n; ++i) input.read(values[i]);
+		emit(values, n);
+		count -= n;
+	}
+}
+
+template <std::size_t Fields, class Emit>
+void read_signed_records(FastInput &input, std::size_t count, Emit emit) {
+	static_assert(Fields > 0);
+	if (count > std::numeric_limits<std::size_t>::max() / Fields) throw std::length_error("input size");
+	std::array<std::int32_t, Fields> pending;
+	std::size_t used = 0;
+	constexpr auto indices = std::make_index_sequence<Fields>();
+	read_signed_blocks(input, count * Fields, [&](const std::int32_t *values, std::size_t n) {
+		std::size_t i = 0;
+		if (used) {
+			while (used < Fields && i < n) pending[used++] = values[i++];
+			if (used == Fields) {
+				fast_io_detail::emit_record(emit, pending.data(), indices);
+				used = 0;
+			}
+		}
+		for (; i < n && n - i >= Fields; i += Fields) fast_io_detail::emit_record(emit, values + i, indices);
+		while (i < n) pending[used++] = values[i++];
+	});
+}
+
+
 #line 6 "test/offline_dynamic_connectivity.test.cpp"
 
 int main() {
 	FastInput input;
 	FastOutput output;
-	int n, q;
+	int n = 0, q = 0;
 	input.read(n), input.read(q);
-	std::vector<std::int64_t> sum(n);
-	for (auto &x : sum) input.read(x);
+	std::vector<std::int64_t> sum;
+	sum.reserve(n);
+	read_unsigned_blocks(input, n, [&](const std::uint32_t *block, std::size_t count) {
+		sum.insert(sum.end(), block, block + count);
+	});
 	OfflineDynamicConnectivity graph(n);
 	graph.reserve(q, q);
-	struct Query { int type, vertex; std::int64_t delta; };
+	struct Query { int vertex, delta; };
 	std::vector<Query> queries;
 	queries.reserve(q);
 	for (int i = 0; i < q; ++i) {
-		int type, u;
+		int type = 0, u = 0, v = -1;
 		input.read(type), input.read(u);
-		if (type < 2) {
-			int v;
-			input.read(v);
-			if (type == 0) graph.link(u, v);
-			else graph.cut(u, v);
-		} else {
-			std::int64_t delta = 0;
-			if (type == 2) input.read(delta);
-			graph.query(), queries.push_back({type, u, delta});
+		if (type < 3) input.read(v);
+		if (type == 0) graph.link(u, v);
+		else if (type == 1) graph.cut(u, v);
+		else {
+			if (type == 3) graph.query();
+			queries.push_back({u, v});
 		}
 	}
 	std::vector<int> parent(n, -1);
+	auto next = queries.begin();
 	graph.run([&](int root, int child) {
 		parent[child] = root, sum[root] += sum[child];
 	}, [&](int root, int child) {
 		sum[root] -= sum[child], parent[child] = -1;
-	}, [&](int id, const RollbackUnionFind &uf) {
-		auto [type, vertex, delta] = queries[id];
-		if (type == 2) {
-			for (int v = vertex; v != -1; v = parent[v]) sum[v] += delta;
-		} else output.println(sum[uf.leader(vertex)]);
+	}, [&](int, const RollbackUnionFind &uf) {
+		while (next->delta != -1) {
+			for (int v = next->vertex; v != -1; v = parent[v]) sum[v] += next->delta;
+			++next;
+		}
+		output.println(sum[uf.leader(next->vertex)]);
+		++next;
 	});
 }

@@ -1,7 +1,7 @@
 #ifndef FPS_SPARSE_HPP
 #define FPS_SPARSE_HPP
 
-#include "mint_arithmetic.hpp"
+#include "fps_output.hpp"
 #include <array>
 #include <cstdint>
 #if CP_GCC_X86
@@ -18,8 +18,30 @@ struct SparseSeries : SparseBase<SparseSeries> {
 	using U = O::U;
 	static_assert(12ULL * (O::mod - 1) * (O::mod - 1) + 0xffffffffULL * O::mod < ~0ULL);
 	static U canonical(U x) { return x < O::mod ? x : x - O::mod; }
+	static Terms collect(const mint *f, int size, int n, int limit = 12) {
+#if CP_X86
+		if (limit >= 0 && std::min(size, n) >= 256 && O::vectorized()) return collect8(f, std::min(size, n), limit);
+#endif
+		return SparseTerms::collect(f, size, n, limit);
+	}
 #if CP_X86
 	using V = O::I8;
+	__attribute__((target("avx2"))) static Terms collect8(const mint *f, int n, int limit) {
+		Terms terms;
+		const V mod = _mm256_set1_epi32(O::mod);
+		int i = 1;
+		for (; n - i >= 8; i += 8) {
+			V x = O::load8(reinterpret_cast<const U *>(f + i));
+			x = _mm256_min_epu32(x, _mm256_sub_epi32(x, mod));
+			if (_mm256_testz_si256(x, x)) continue;
+			for (int j = i; j < i + 8; ++j) if (f[j] != mint(0)) {
+				terms.emplace_back(j, f[j]);
+				if (int(terms.size()) > limit) return terms;
+			}
+		}
+		for (; i < n && int(terms.size()) <= limit; ++i) if (f[i] != mint(0)) terms.emplace_back(i, f[i]);
+		return terms;
+	}
 	__attribute__((target("avx2"))) static V canonical8(V x) {
 		x = _mm256_min_epu32(x, _mm256_sub_epi32(x, _mm256_set1_epi32(O::twice)));
 		return _mm256_min_epu32(x, _mm256_sub_epi32(x, _mm256_set1_epi32(O::mod)));
@@ -167,11 +189,13 @@ struct SparseSeries : SparseBase<SparseSeries> {
 					even = _mm256_add_epi64(even, _mm256_mul_epu32(x[j], c));
 					odd = _mm256_add_epi64(odd, _mm256_mul_epu32(x[j], _mm256_srli_epi64(c, 32)));
 				}
-				if constexpr (groups == 1) total = reduce8(even, odd);
+				if constexpr (groups == 1) total = O::reduce8(even, odd);
 				else total = group ? _mm256_add_epi32(total, reduce8(even, odd)) : reduce8(even, odd);
 			}
 			if constexpr (groups == 2) total = _mm256_min_epu32(total, _mm256_sub_epi32(total, _mm256_set1_epi32(O::mod)));
-			V next = O::mul8(total, O::load8(inv + i + 8));
+			V factor = O::load8(inv + i + 8);
+			if constexpr (groups == 1) factor = _mm256_min_epu32(factor, _mm256_sub_epi32(factor, _mm256_set1_epi32(O::mod)));
+			V next = O::mul8(total, factor);
 			next = _mm256_min_epu32(next, _mm256_sub_epi32(next, _mm256_set1_epi32(O::mod)));
 			O::store8(out + i, triangular(h, p));
 			if constexpr (groups == 2) previous = h;
@@ -321,10 +345,64 @@ struct SparseSeries : SparseBase<SparseSeries> {
 #endif
 		for (; i < int(out.size()); ++i) out[i] *= factors[i];
 	}
+	static Series zeros(int n) {
+		Series result;
+#if CP_GCC_LINUX64
+		if (O::vectorized()) prepare_fps_output(result, n);
+#endif
+		result.resize(n);
+		return result;
+	}
+	template <Kind kind>
+	static Series expand(const Terms &terms, int n, mint initial, mint exponent, int shift) {
+		Series out = zeros(n + shift);
+		out[shift] = initial;
+		const int bound = (n - 1) / terms[0].first;
+		mint inv[257];
+		inv[1] = 1;
+		for (int i = 2; i <= bound; ++i) inv[i] = -inv[O::mod % i] * (O::mod / i);
+		int budget = n / 192;
+		auto enumerate = [&](auto &self, int first, int degree, int count, mint value) -> bool {
+			for (int j = first; j < int(terms.size()); ++j) {
+				auto [d, x] = terms[j];
+				if (d >= n - degree) break;
+				mint v = value;
+				for (int m = 1, k = degree; d < n - k; ++m) {
+					if (--budget < 0) return false;
+					k += d;
+					v *= x * inv[m];
+					if constexpr (kind == Kind::inverse) v *= mint(-count - m);
+					if constexpr (kind == Kind::logarithm) if (count + m > 1) v *= mint(1 - count - m);
+					if constexpr (kind == Kind::power) v *= exponent - mint(count + m - 1);
+					out[shift + k] += v;
+					if (!self(self, j + 1, k, count + m, v)) return false;
+				}
+			}
+			return true;
+		};
+		if (!enumerate(enumerate, 0, 0, 0, kind == Kind::logarithm ? mint(1) : initial)) return {};
+		return out;
+	}
+	template <Kind kind>
+	static Series get(Terms terms, int n, mint initial, mint exponent, const mint *(*inverses)(int), int shift = 0) {
+		assert(n >= 0 && terms.size() <= 64 && (kind == Kind::inverse || unsigned(n) < O::mod));
+		if (n && shift && terms.empty()) {
+			Series out = zeros(n + shift);
+			out[shift] = initial;
+			return out;
+		}
+		if (n >= 4096 && terms.size() >= 2 && (n - 1) / terms[0].first <= 256) {
+			auto result = expand<kind>(terms, n, initial, exponent, shift);
+			if (!result.empty()) return result;
+		}
+		auto result = SparseBase<SparseSeries>::get<kind>(std::move(terms), n, initial, exponent, inverses);
+		if (shift) result.insert(result.begin(), shift, mint(0));
+		return result;
+	}
 	template <Kind kind>
 	static Series solve(const Terms &terms, int n, mint initial, mint exponent, const mint *inverses) {
 		std::vector<Tap> taps;
-		Series result(n);
+		Series result = zeros(n);
 		U *out = reinterpret_cast<U *>(result.data());
 		const U *inv = reinterpret_cast<const U *>(inverses);
 		for (auto [j, x] : terms) {

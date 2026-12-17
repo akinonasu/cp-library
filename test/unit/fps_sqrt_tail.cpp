@@ -123,6 +123,6 @@ int main() {
 	for (int n : {257, 513, 1025})
 		for (int first : {0, 1, 17, n / 32, n / 8, (n - 1) / 5}) check_power(n, first, random);
 #if defined(__linux__) && defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
-	for (int n : {256, 257, 512, 513, 521}) check_append(n, random);
+	for (int n : {256, 257, 512, 513, 521, 4104, 6145}) check_append(n, random);
 #endif
 }

@@ -269,8 +269,8 @@ void opposite() {
 			for (auto &v : a) v = -v;
 			assert(max_plus_convolution_convex(a, b) == naive(a, b, std::greater<>{}));
 		}
-	for (int n : {0, 1, 2, 7, 16, 63, 64, 65, 130, 257})
-		for (int m : {0, 1, 2, 13, 65, 140}) {
+	for (int n : {0, 1, 2, 7, 8, 9, 16, 63, 64, 65, 130, 257})
+		for (int m : {0, 1, 2, 8, 9, 13, 65, 140}) {
 			using V = std::uint32_t;
 			std::vector<V> a(n), b(m);
 			for (int i = 0; i < n; ++i) a[i] = UINT32_MAX - 1000 - V(i) * i;
