@@ -1,6 +1,6 @@
 #define PROBLEM "https://yukicoder.me/problems/no/3869"
 #include "components/fast_io.hpp"
-#include "components/symmetric_group_fft.hpp"
+#include "convolution/symmetric_group_convolution.hpp"
 #include "math/matrix.hpp"
 #include "math/mint.hpp"
 #include <algorithm>
@@ -30,5 +30,18 @@ int main() {
 		std::copy_n(transformed.data() + block.offset, d * d, matrix.data());
 		answer *= matrix.det().pow(d);
 	}
-	out.println((answer / fft.size()).val());
+	answer /= fft.size();
+	if (n <= 4) {
+		const int m = fft.size() - 1;
+		Matrix<mint> minor(m);
+		std::vector<mint> basis(fft.size());
+		for (int i = 0; i < m; ++i) {
+			basis[i] = 1;
+			auto row = symmetric_group_convolution(fft, basis, laplacian);
+			std::copy_n(row.begin(), m, minor.data() + i * m);
+			basis[i] = 0;
+		}
+		if (minor.det() != answer) return 1;
+	}
+	out.println(answer.val());
 }

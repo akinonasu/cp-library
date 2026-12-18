@@ -85,6 +85,12 @@ int main() {
 	assert(branch.push(2, 3) == 104 && prefix.push(1, 1) == 101);
 	auto moved = std::move(branch);
 	assert(moved[100] == 104 && moved.push(0, 0) == 103);
+	for (int i = 101; i < 24576; ++i) assert(prefix.push(1, 1) == i + 1);
+	auto truncated = prefix;
+	for (int i = 24576; i < 65537; ++i) {
+		assert(prefix.push(1, 1) == i + 1);
+		assert(truncated.push(0, 0) == std::max(0, 49151 - i));
+	}
 	OnlineConvolution<OtherMint> other;
 	for (int i = 0; i < 1000; ++i) assert(other.push(1, 1).val() == unsigned(i + 1));
 	assert(other.pending().val() == 999);

@@ -12,17 +12,36 @@ void require(bool ok) {
 [[gnu::target("avx2")]] void check_dot_product() {
 	using namespace fps_detail::composition_poly::detail;
 	constexpr auto high = std::uint64_t(1) << 63;
-	for (int terms : {14, 15, 16}) {
+	for (int terms : {12, 13, 14, 15, 16}) {
 		const auto maximum = std::uint64_t(terms) * kP * (kP - 1);
+		const auto worst = ((maximum - kP) >> 32 << 32) + kP;
 		alignas(32) std::uint64_t even[] = {0, high - 1, high, maximum};
-		alignas(32) std::uint64_t odd[] = {maximum - 1, high + 1, 1, maximum / 2};
+		alignas(32) std::uint64_t odd[] = {maximum - 1, high + 1, 1, worst};
 		const Vec a = _mm256_load_si256(reinterpret_cast<const Vec*>(even));
 		const Vec b = _mm256_load_si256(reinterpret_cast<const Vec*>(odd));
 		alignas(32) unsigned values[8];
-		store(values, reduce(times(dot_product(a, b, terms), Factor(kR)), kP));
+		const Vec sum = dot_product(a, b, terms);
+		store(values, sum);
+		for (auto x : values) require(x < 4 * kP);
+		store(values, reduce(times(sum, Factor(kR)), kP));
 		for (int i = 0; i < 4; ++i) {
 			require(values[2 * i] == even[i] % kP);
 			require(values[2 * i + 1] == odd[i] % kP);
+		}
+	}
+}
+
+void check_direct() {
+	using namespace fps_detail::composition_poly;
+	Arena arena(Transform::words(Transform::kMinLog));
+	const Transform t(arena, Transform::kMinLog);
+	for (int n = 0; n <= 32; ++n) for (int m : {0, 1, 2, 3, 8, 17, 32, 35}) {
+		std::vector<Word> f(n + 3, kModulus - 1), g(m, kModulus - 1), h(n, ~0u);
+		if (m) g[0] = 0;
+		fps_detail::composition_poly::compose(t, f, g, h, {});
+		for (int i = 0; i < n; ++i) {
+			const int r = m > 1 ? i % m : i ? -1 : 0;
+			require(h[i] == (r == 0 ? kModulus - 1 : r == 1 ? 1u : 0u));
 		}
 	}
 }
@@ -42,16 +61,60 @@ void check_dense_composition(int n) {
 	g[1] = kModulus - 1;
 	work.run(ConstWords(f), 2);
 	for (int i = 0; i < n; ++i) require(g[i] == (i % 2 ? kModulus - (i + 1) : unsigned(i + 1)));
+	std::fill(g.begin(), g.end(), 0u);
+	g[3] = 7;
+	for (int i = 0; i < n; ++i) f[i] = i < n / 4 ? i + 1 : 0;
+	work.run(ConstWords(f), n);
+	mint power = 1;
+	for (int i = 0; i < n; ++i) {
+		require(g[i] == (i % 3 == 0 && i / 3 < n / 4 ? (power * (i / 3 + 1)).val() : 0u));
+		if (i % 3 == 0) power *= 7;
+	}
+}
+
+void check_order(int n, int v) {
+	using namespace fps_detail::composition_poly;
+	fps f(n), g(n), expected(n);
+	f[0] = g[v] = expected[0] = 1;
+	for (int i = 1; i < n; ++i) {
+		f[i] = -13 * f[i - 1];
+		if (i > v) g[i] = -7 * g[i - 1];
+		if (i > 1) expected[i] = -7 * expected[i - 1];
+		if (i >= v) expected[i] -= 13 * expected[i - v];
+	}
+	require(compose(f, g, n) == expected);
+	ComposeWorkspace work(n);
+	auto a = work.outer(), b = work.inner();
+	for (int i = 0; i < n; ++i) a[i] = f[i].val(), b[i] = g[i].val();
+	work.run(ConstWords(a), n);
+	for (int i = 0; i < n; ++i) require(b[i] == expected[i].val());
 }
 #endif
 
 int main() {
+	{
+		fps f(90), g(90), expected(65);
+		f[0] = 3;
+		f[7] = 5;
+		f[8] = 11;
+		g[9] = 2;
+		g[65] = 1;
+		expected[0] = 3;
+		expected[63] = 640;
+		require(compose(f, g, 65) == expected);
+		g[10] = 1;
+		expected[64] = 2240;
+		require(compose(f, g, 65) == expected);
+	}
 #if CP_GCC_LINUX64
 	if (fps_detail::NTT::vectorized()) {
 		using fps_detail::composition_poly::compose_scratch;
 		for (int lg = 8; lg < 22; ++lg) require(compose_scratch(1 << lg) <= compose_scratch(2 << lg));
 		check_dot_product();
-		for (int n : {33, 256, 257, 512, 1023, 4097, 8000, 131072}) check_dense_composition(n);
+		check_direct();
+		for (int n : {33, 256, 257, 512, 1023, 4097, 8000, 16384, 131072}) check_dense_composition(n);
+		for (int v : {1, 2, 3, 4, 5, 7, 8, 15, 16, 30, 31, 32, 56, 57, 170, 171, 256, 257, 512}) check_order(513, v);
+		for (int v : {1310, 1311}) check_order(32768, v);
 	}
 #endif
 	std::mt19937 random(20261019);

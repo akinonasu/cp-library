@@ -14,10 +14,8 @@
 
 namespace matrix_detail {
 constexpr bool prime_modulus(uint32_t p) {
-	if (p < 2 || p % 2 == 0) return p == 2;
-	if (p % 3 == 0) return p == 3;
-	for (uint32_t d = 5; uint64_t(d) * d <= p; d += 6)
-		if (p % d == 0 || p % (d + 2) == 0) return false;
+	if (p < 2) return false;
+	for (uint32_t d = 2; uint64_t(d) * d <= p; ++d) if (p % d == 0) return false;
 	return true;
 }
 
@@ -26,114 +24,154 @@ struct FrobeniusPower {
 	using Ops = ModularField<T>;
 	using V = uint32_t;
 	using Row = vector<V>;
-	static constexpr int count = ModularElimination<Ops>::batch;
-	int n, work = 0;
-	vector<Row> basis, reduced;
+	using Rows = vector<Row>;
+	using Engine = ModularElimination<Ops>;
+	static constexpr int count = Engine::batch;
+	using Sources = const V *[count];
+	using Coeff = V[count];
+	static int padded(int n) { return (n + 15) & ~15; }
+	int n, stride = padded(n);
+	Rows basis;
 	vector<int> pivots;
-	Row transpose, upper, inverses;
-	vector<int32_t> packed;
-	int block = 0;
+	Row matrix, inverses;
 	uint64_t random = 0x243f6a8885a308d3ULL;
-	explicit FrobeniusPower(std::span<const T> a, int size) : n(size), transpose(a.size()), upper(a.size()), inverses(size) {
-		for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) transpose[size_t(j) * n + i] = a[size_t(i) * n + j].val();
-	}
-	Row seed() {
-		Row x(n);
-		for (auto &v : x) {
-			random ^= random << 7;
-			random ^= random >> 9;
-			v = random % Ops::mod;
+	explicit FrobeniusPower(std::span<const T> a, int size)
+		: n(size), matrix(residues(a, size_t(n) * (stride - n))), inverses(size) {}
+	V *tail(Row &x) { return x.data() + x.size() - stride; }
+	V *upper_row(size_t i) { return basis[i].data() + stride; }
+	static optional<vector<T>> functional(std::span<const T> a, int n, uint64_t k) {
+		using Edge = std::pair<int, V>;
+		vector<Edge> f(n);
+		for (int i = 0; i < n; ++i) {
+			for (int j = 0; j < n; ++j) if (V x = a[size_t(i) * n + j].val()) {
+				if (f[i].second) return nullopt;
+				f[i] = {j, x};
+			}
 		}
-		return x;
-	}
-	Row apply(const Row &x) const {
-		Row result(n);
-#if CP_GNU_X86
-		if (block) {
-			vector<int32_t> centered(n);
-			for (int i = 0; i < n; ++i) centered[i] = center<Ops::mod>(x[i]);
-#if CP_LIBRARY_AVX512
-			if (block == 16) product_packed_avx512<Ops::mod, 1>(centered.data(), packed.data(), result.data(), 1, n, n);
-			else
-#endif
-			product_packed_avx2<Ops::mod, 1>(centered.data(), packed.data(), result.data(), 1, n, n);
-			return result;
+		vector<Edge> p(n), next(n);
+		for (int i = 0; i < n; ++i) p[i] = {i, 1};
+		auto step = [&](Edge e) {
+			auto [j, x] = f[e.first];
+			return Edge{j, Ops::mul(e.second, x)};
+		};
+		for (; k; k >>= 1) {
+			if (k & 1) for (Edge &e : p) e = step(e);
+			if (k == 1) break;
+			std::transform(f.begin(), f.end(), next.begin(), step);
+			f.swap(next);
 		}
-#endif
-		std::array<const V *, count> source;
-		for (int i = 0; i < n; i += count) {
-			int used = min(count, n - i);
-			for (int j = 0; j < used; ++j) source[j] = transpose.data() + size_t(i + j) * n;
-			ModularElimination<Ops>::update(result.data(), source.data(), x.data() + i, used, 0, n);
-		}
+		vector<T> result(a.size(), T(0));
+		for (int i = 0; i < n; ++i) result[size_t(i) * n + p[i].first] = T::raw(p[i].second);
 		return result;
 	}
-	optional<Row> chain(Row x, int first = 0) {
-		while (++work <= 4 * n) {
-			const int m = int(basis.size());
-			Row y = x, factors(m);
-			std::array<const V *, count> source;
-			std::array<V, count> coeff;
-			for (int j = 0; j < m; j += count) {
-				int used = min(count, m - j);
-				for (int u = 0; u < used; ++u) {
-					int p = pivots[j + u];
-					uint64_t value = y[p];
-					for (int k = 0; k < u; ++k) value += uint64_t(source[k][p]) * coeff[k];
-					V factor = factors[j + u] = value % Ops::mod;
-					coeff[u] = Ops::neg(factor);
-					source[u] = reduced[j + u].data();
-				}
-				ModularElimination<Ops>::update(y.data(), source.data(), coeff.data(), used, 0, n);
+	Row chain(int skip, int first, bool unit) {
+		int prefix = 0;
+		while (prefix < skip && pivots[prefix] == prefix) ++prefix;
+		auto space = [&](int m) { return 2 * size_t(stride) + count + m - prefix; };
+		Row x(space(skip));
+		for (int p : pivots) x[p] = 1;
+		V any = 0;
+		int pos = 0;
+		for (int i = n - 1; i >= 0; --i) {
+			if (x[i]) {
+				x[i] = 0;
+				continue;
 			}
-			int p = 0;
+			pos = i;
+			if (unit) continue;
+			random ^= random << 7;
+			random ^= random >> 9;
+			any |= (x[i] = random % Ops::mod);
+		}
+		if (!any) x[pos] = 1;
+		for (;;) {
+			const int m = int(basis.size());
+			V *y = tail(x);
+			std::copy_n(x.data(), stride, y);
+			V *factors = x.data() + stride;
+			Sources source;
+			Coeff coeff;
+			for (int j = std::exchange(skip, 0); j < m; j += count) {
+				int used = min(count, m - j), begin = min(prefix, j);
+				for (int u = 0; u < used; ++u) {
+					coeff[u] = y[pivots[j + u]];
+					source[u] = tail(basis[j + u]);
+				}
+				Engine::update(y + begin, source, coeff, used, begin, stride - begin);
+			}
+			std::copy(y, y + prefix, factors);
+			for (int i = prefix; i < m; ++i) factors[i] = std::exchange(y[pivots[i]], V{});
+			int p = prefix;
 			while (p < n && !y[p]) ++p;
 			if (p == n) {
 				for (int i = m - 1; i >= first; --i) {
-					V sum = Ops::dot(upper.data() + size_t(i) * n + i + 1, factors.data() + i + 1, m - i - 1);
-					factors[i] = Ops::mul(Ops::add(factors[i], Ops::neg(sum)), inverses[i]);
+					factors[i] = Ops::mul(factors[i], inverses[i]);
+					if (factors[i]) Ops::axpy(factors + first, upper_row(i) + first, i - first, Ops::neg(factors[i]));
 				}
-				for (auto &value : factors) value = Ops::neg(value);
-				factors.push_back(1);
-				return factors;
+				return Row(factors, factors + m);
 			}
-			for (int j = 0; j < m; ++j) upper[size_t(j) * n + m] = factors[j];
-			upper[size_t(m) * n + m] = y[p];
+			std::fill(factors + m + 1, y + prefix, 0);
+			factors[m] = y[p];
 			inverses[m] = Ops::inv(y[p]);
-			Ops::scale(y.data() + p, n - p, inverses[m]);
+			y[p] = 0;
+			Ops::scale(y + p, n - p, Ops::neg(inverses[m]));
+			if (prefix == m && p == m) ++prefix;
 			pivots.push_back(p);
-			reduced.push_back(std::move(y));
+			for (int i = m - m % count; i < m; ++i)
+				if (V v = tail(basis[i])[p]) Ops::axpy(tail(basis[i]) + p, y + p, n - p, v);
 			basis.push_back(std::move(x));
-			x = apply(basis.back());
+			x.assign(space(m + 1), 0);
+			if (std::exchange(unit, false)) std::copy_n(matrix.data() + size_t(pos) * n, n, x.data());
+#if CP_LIBRARY_AVX512
+			else if (n >= 96 && avx512_product())
+				product_packed_avx512<Ops::mod, 13>(basis.back().data(), matrix.data(), x.data(), stride / 16, n, 16);
+#endif
+			else for (int i = 0; i < n; i += count) {
+				int len = min(count, n - i);
+				for (int j = 0; j < len; ++j) source[j] = matrix.data() + size_t(i + j) * n;
+				Engine::update(x.data(), source, basis.back().data() + i, len, 0, stride);
+			}
 		}
-		return nullopt;
 	}
 	static Row power(const Row &r, uint64_t k) {
 		int d = int(r.size());
 		if (d == 1) {
-			V v = k ? r[0] : 1;
-			for (auto bit = std::bit_floor(k) >> 1; bit; bit >>= 1) {
-				v = Ops::mul(v, v);
-				if (bit & k) v = Ops::mul(v, r[0]);
-			}
+			V x = r[0], v = 1;
+			if (k && x < 2) return {x};
+			for (; k; k >>= 1, x = Ops::mul(x, x)) if (k & 1) v = Ops::mul(v, x);
 			return {v};
 		}
-		int bits = 0;
-		while ((k >> bits) >= r.size()) ++bits;
-		Row p((k >> bits) + 1);
+		int bits = std::bit_width(k / d), width = padded(d);
+		Row p((k >> bits) + 1), q, b(d + 2 * count - 2 + 15), remainders(size_t(width) * min(count, d));
 		p.back() = 1;
+		V *w = b.data() + count - 1;
+		Sources terms, rows;
+		for (int j = 0; bits && j < min(d, count); ++j) {
+			terms[j] = w - j;
+			V *to = remainders.data() + size_t(j) * width;
+			rows[j] = to;
+			if (j) {
+				std::copy_n(rows[j - 1], d - 1, to + 1);
+				Ops::axpy(to, r.data(), d, rows[j - 1][d - 1]);
+			} else std::copy(r.begin(), r.end(), to);
+		}
 		while (bits) {
 			int m = int(p.size()), shift = (k >> --bits) & 1;
-			Row rev(p.rbegin(), p.rend()), q(2 * m - 1 + shift);
-			for (int i = 0; i < 2 * m - 1; ++i) {
-				int l = std::max(0, i + 1 - m);
-				V v = Ops::dot(p.data() + l, rev.data() + (m - 1 - i + l), (i + 1) / 2 - l);
-				v = Ops::add(v, v);
-				q[i + shift] = i & 1 ? v : Ops::add(v, Ops::mul(p[i / 2], p[i / 2]));
+			int length = 2 * m - 1 + shift;
+			q.assign(length + 15, 0);
+			for (int i = count; i < m; ++i) w[i] = Ops::add(p[i], p[i]);
+			for (int i = 0; i < m; i += count) {
+				int used = min(count, m - i);
+				std::copy_n(p.data() + i, used, w + i);
+				Engine::update(q.data() + shift + 2 * i, terms, p.data() + i, used, i, padded(m - i + used - 1));
+				std::fill_n(w + i, used, 0);
 			}
-			for (int i = int(q.size()) - 1; i >= d; --i)
-				if (q[i]) Ops::axpy(q.data() + i - d, r.data(), d, q[i]);
-			q.resize(min(r.size(), q.size()));
+			for (int i = length; i > d;) {
+				int used = min(count, i - d);
+				i -= used;
+				Engine::update(q.data() + i - d, rows, q.data() + i, used, 0, width);
+			}
+			q.resize(min(d, length));
 			p.swap(q);
 		}
 		p.resize(d);
@@ -149,54 +187,34 @@ struct FrobeniusPower {
 		p.erase(p.begin());
 		return p;
 	}
-	optional<vector<Row>> decompose(bool diagonal = true) {
-#if CP_GNU_X86
-		if (n >= 32 && avx2()) {
-			block = avx512_product() ? 16 : 8;
-			packed.resize(transpose.size());
-			pack_columns<Ops::mod>(packed.data(), transpose, n, n, block);
-		}
-#endif
+	optional<Rows> decompose(bool diagonal = true) {
+		basis.reserve(n), pivots.reserve(n);
 		for (int attempt = 0; attempt < 3; ++attempt) {
-			basis.clear(), reduced.clear(), pivots.clear();
-			work = 0;
-			vector<Row> relations;
+			basis.clear(), pivots.clear();
+			Rows relations;
 			bool valid = true;
 			while (int(basis.size()) < n) {
 				const int start = int(basis.size());
-				Row x = seed();
-				if (!diagonal) for (int p : pivots) x[p] = 0;
-				auto rec = chain(std::move(x), diagonal ? 0 : start);
-				if (!rec) { valid = false; break; }
-				if (int(basis.size()) == start) {
-					Row x(n);
-					int p = 0;
-					while (std::find(pivots.begin(), pivots.end(), p) != pivots.end()) ++p;
-					x[p] = 1;
-					rec = chain(std::move(x), diagonal ? 0 : start);
-					if (!rec) { valid = false; break; }
-				}
+				auto rec = chain(start, diagonal ? 0 : start, start && !attempt && relations.back().size() == 1);
 				const int d = int(basis.size()) - start;
 				if (!diagonal && !start && d <= 2) return nullopt;
-				if (diagonal && std::any_of(rec->begin(), rec->begin() + start, [](V v) { return v != 0; })) {
-					Row remainder = *rec, quotient(start + 1);
-					for (int i = int(remainder.size()) - 1; i >= d; --i) {
-						V factor = remainder[i];
-						quotient[i - d] = factor;
-						Ops::axpy(remainder.data() + i - d, rec->data() + start, d + 1, Ops::neg(factor));
+				if (diagonal && start) {
+					int at = 0;
+					for (const auto &prior : relations) {
+						int end = at + int(prior.size());
+						for (int j = end - 1; j >= at + d; --j) if (V c = rec[j]) {
+							Ops::axpy(rec.data() + j - d, rec.data() + start, d, c);
+							for (int k = 0; k < d; ++k) {
+								int i = j - d + k;
+								Ops::axpy(basis[start + k].data(), basis[i].data(), stride + i + 1, Ops::neg(c));
+							}
+						}
+						for (int j = at; j < min(end, at + d); ++j) if (rec[j]) valid = false;
+						at = end;
 					}
-					Row x = basis[start];
-					for (int j = 0; j < start; ++j) if (quotient[j]) Ops::axpy(x.data(), basis[j].data(), n, quotient[j]);
-					basis.resize(start), reduced.resize(start), pivots.resize(start);
-					rec = chain(std::move(x));
-					if (!rec || int(basis.size()) != start + d || std::any_of(rec->begin(), rec->begin() + start, [](V v) { return v != 0; })) {
-						valid = false;
-						break;
-					}
+					if (!valid) break;
 				}
-				Row relation(d);
-				for (int i = 0; i < d; ++i) relation[i] = Ops::neg((*rec)[start + i]);
-				relations.push_back(std::move(relation));
+				relations.emplace_back(rec.begin() + start, rec.end());
 			}
 			if (!valid) continue;
 			return relations;
@@ -204,24 +222,16 @@ struct FrobeniusPower {
 		return nullopt;
 	}
 	optional<vector<T>> characteristic() {
-		bool upper_triangular = true, lower_triangular = true;
-		for (int i = 0; i < n && (upper_triangular || lower_triangular); ++i) for (int j = 0; j < i; ++j) {
-			upper_triangular &= transpose[size_t(j) * n + i] == 0;
-			lower_triangular &= transpose[size_t(i) * n + j] == 0;
+		bool up = true, low = true;
+		for (int i = 0; i < n && (up || low); ++i) for (int j = 0; j < i; ++j) {
+			up &= matrix[size_t(i) * n + j] == 0;
+			low &= matrix[size_t(j) * n + i] == 0;
 		}
-		if (upper_triangular || lower_triangular) {
-			Row p{1};
-			for (int i = 0; i < n; ++i) {
-				Row next(p.size() + 1);
-				std::copy(p.begin(), p.end(), next.begin() + 1);
-				Ops::axpy(next.data(), p.data(), int(p.size()), Ops::neg(transpose[size_t(i) * n + i]));
-				p = std::move(next);
-			}
-			vector<T> result(p.size());
-			for (size_t i = 0; i < p.size(); ++i) result[i] = T::raw(p[i]);
-			return result;
-		}
-		auto relations = decompose(false);
+		optional<Rows> relations;
+		if (up || low) {
+			relations.emplace();
+			for (int i = 0; i < n; ++i) relations->push_back({matrix[size_t(i) * n + i]});
+		} else relations = decompose(false);
 		if (!relations) return nullopt;
 		Row p{1};
 		for (const auto &relation : *relations) {
@@ -238,70 +248,65 @@ struct FrobeniusPower {
 		return result;
 	}
 	template<auto evaluate = power>
-	optional<vector<T>> run(uint64_t exponent) {
+	optional<vector<T>> run(uint64_t exponent, bool consume = false) {
 		auto relations = decompose();
 		if (!relations) return nullopt;
-		Row columns(size_t(n) * n);
+		Row columns, block(size_t(n) * count);
+		if (consume) columns.swap(matrix);
+		columns.assign(size_t(n) * stride, 0);
+		auto at = [&](size_t j) { return columns.data() + j * stride; };
+		V *f[count], c[count];
+		Sources src;
 		int start = 0;
-#if CP_GNU_X86
-		constexpr int batch = 32;
-		vector<int32_t> rows;
-#endif
-		for (const auto &relation : *relations) {
-			const int d = int(relation.size());
-			Row p = evaluate(relation, exponent);
-#if CP_GNU_X86
-			if (block && d >= 8) {
-				rows.resize(size_t(min(batch, d)) * d);
-				auto *to = packed.data();
-				for (int j = 0; j < n; j += block) {
-					const int width = min(block, n - j);
-					for (int i = 0; i < d; ++i) for (int t = 0; t < width; ++t)
-						*to++ = center<Ops::mod>(basis[start + i][j + t]);
+		const Row *last = nullptr;
+		Row p, lead, next;
+		for (const auto &r : *relations) {
+			int d = int(r.size());
+			if (!last || *last != r) p = evaluate(r, exponent);
+			last = &r;
+			lead.resize(d), next.assign(2 * d, 0);
+			for (int i = 0; i < d; ++i)
+				lead[i] = Ops::add(p[d - i - 1], Ops::dot(lead.data(), r.data() + d - i, i));
+			for (int i = 0; i < d;) {
+				int len = min(count, d - i);
+				for (int k = 0; k < len; ++k, ++i) {
+					src[k] = basis[start + i].data();
+					f[k] = block.data() + size_t(k) * n;
+					V *x = next.data() + d - i;
+					*x = p[i];
+					Ops::axpy(x + 1, lead.data(), d - 1, r[i]);
+					std::copy_n(x, d, f[k]);
 				}
-			}
-#endif
-			for (int j = 0; j < d; ++j) {
-#if CP_GNU_X86
-				if (block && d >= 8) {
-					int at = j % batch;
-					for (int i = 0; i < d; ++i) rows[size_t(at) * d + i] = center<Ops::mod>(p[i]);
-					if (at + 1 == batch || j + 1 == d) {
-						auto *to = columns.data() + size_t(start + j - at) * n;
-#if CP_LIBRARY_AVX512
-						if (block == 16) product_packed_avx512<Ops::mod>(rows.data(), packed.data(), to, at + 1, d, n);
-						else
-#endif
-						product_packed_avx2<Ops::mod>(rows.data(), packed.data(), to, at + 1, d, n);
-					}
-				} else
-#endif
-				{
-					auto *to = columns.data() + size_t(start + j) * n;
-					for (int i = 0; i < d; ++i) if (p[i]) Ops::axpy(to, basis[start + i].data(), n, p[i]);
-				}
-				if (j + 1 == d) break;
-				V lead = p.back();
-				std::move_backward(p.begin(), p.end() - 1, p.end());
-				p[0] = 0;
-				if (lead) Ops::axpy(p.data(), relation.data(), d, lead);
+				Engine::update_many(at(start), d, stride, src, f, 0, len);
 			}
 			start += d;
 		}
-		for (int j = 0; j < n; ++j) {
-			auto *column = columns.data() + size_t(j) * n;
-			for (int i = 0; i < j; ++i) if (upper[size_t(i) * n + j])
-				Ops::axpy(column, columns.data() + size_t(i) * n, n, Ops::neg(upper[size_t(i) * n + j]));
-			Ops::scale(column, n, inverses[j]);
+		for (int rev : {0, 1}) for (int t = 0; t < n;) {
+			int first = t, len = rev ? (n - t - 1) % count + 1 : min(count, n - t);
+			for (int u = 0; u < len; ++u, ++t) {
+				int j = rev ? n - 1 - t : t;
+				if (!rev) {
+					for (int i = 0; i < u; ++i) c[i] = f[i][j];
+					Engine::update(at(j), src, c, u, 0, stride);
+					Ops::scale(at(j), n, inverses[j]);
+				}
+				src[u] = at(j);
+				f[u] = block.data() + size_t(u) * n;
+				for (int k = rev ? 0 : j + 1; k < (rev ? n - first - len : n); ++k)
+					f[u][k] = rev ? tail(basis[k])[pivots[j]] : Ops::neg(upper_row(k)[j]);
+			}
+			int l = rev ? 0 : t;
+			for (int i = 0; i < len; ++i) f[i] += l;
+			Engine::update_many(at(l), n - t, stride, src, f, 0, len);
+			if (!rev) for (int i = first; i + 1 < t; ++i) {
+				for (int j = i + 1; j < t; ++j) c[j - i - 1] = tail(basis[i])[pivots[j]];
+				Engine::update(at(i), src + (i + 1 - first), c, t - i - 1, 0, stride);
+			}
 		}
-		for (int j = n - 1; j >= 0; --j) {
-			auto *column = columns.data() + size_t(j) * n;
-			for (int i = j + 1; i < n; ++i) if (reduced[j][pivots[i]])
-				Ops::axpy(column, columns.data() + size_t(i) * n, n, Ops::neg(reduced[j][pivots[i]]));
-		}
-		vector<T> result(columns.size());
-		for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j)
-			result[size_t(i) * n + pivots[j]] = T::raw(columns[size_t(j) * n + i]);
+		basis.clear();
+		vector<T> result(size_t(n) * n);
+		for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i)
+			result[size_t(pivots[j]) * n + i] = T::raw(at(j)[i]);
 		return result;
 	}
 };

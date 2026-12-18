@@ -79,19 +79,21 @@ inline Rooting root_tree(const std::vector<std::vector<int>> &graph, int root) {
 	return result;
 }
 
-inline Rooting root_parents(const std::vector<int> &parent) {
+template<bool ImplicitOrder>
+inline Rooting root_parent_array(const std::vector<int> &parent) {
 	assert(parent.size() <= std::size_t(std::numeric_limits<int>::max()));
 	const int n = static_cast<int>(parent.size());
 	Rooting result;
 	result.parent = parent;
 	result.height.assign(n, 0);
 	result.size.assign(n, 1);
-	result.order.reserve(n);
 	int first = n && parent[0] == -1 ? 1 : 0;
 	while (first < n && 0 <= parent[first] && parent[first] < first) ++first;
 	if (first == n) {
-		result.order.resize(n);
-		for (int v = 0; v < n; ++v) result.order[v] = v;
+		if constexpr (!ImplicitOrder) {
+			result.order.resize(n);
+			for (int v = 0; v < n; ++v) result.order[v] = v;
+		}
 		for (int v = n - 1; v > 0; --v) {
 			int p = parent[v];
 			result.height[p] = std::max(result.height[p], result.height[v] + 1);
@@ -99,6 +101,7 @@ inline Rooting root_parents(const std::vector<int> &parent) {
 		}
 		return result;
 	}
+	result.order.reserve(n);
 	std::vector<int> degree(n);
 	int root = -1;
 	for (int v = 0; v < n; ++v) {
@@ -121,6 +124,10 @@ inline Rooting root_parents(const std::vector<int> &parent) {
 	return result;
 }
 
+inline Rooting root_parents(const std::vector<int> &parent) {
+	return root_parent_array<false>(parent);
+}
+
 inline TreeHashValue salt_at(int height, std::uint64_t seed) {
 	SplitMix64 random(seed + std::uint64_t(height) * 2 * 0x9e3779b97f4a7c15ULL);
 	return { {random() % (mod - 1) + 1, random() % (mod - 1) + 1} };
@@ -134,16 +141,36 @@ inline void append(TreeHashValue &hash, const TreeHashValue &child, const TreeHa
 	}
 }
 
+inline void accumulate_hashes(const Rooting &tree, std::vector<TreeHashValue> &result, std::uint64_t seed) {
+	const int n = static_cast<int>(result.size());
+	if (n <= 1) return;
+	const int h = tree.height[tree.order.empty() ? 0 : tree.order.front()];
+	if (tree.order.empty() && h > n / 2) {
+		for (int v = n - 1; v > 0; --v) {
+			int p = tree.parent[v];
+			append(result[p], result[v], salt_at(tree.height[p], seed));
+		}
+		return;
+	}
+	std::vector<TreeHashValue> salt;
+	salt.reserve(h + 1);
+	for (int i = 0; i <= h; ++i) salt.push_back(salt_at(i, seed));
+	if (tree.order.empty()) {
+		for (int v = n - 1; v > 0; --v) {
+			int p = tree.parent[v];
+			append(result[p], result[v], salt[tree.height[p]]);
+		}
+	} else {
+		for (int i = n - 1; i > 0; --i) {
+			int v = tree.order[i], p = tree.parent[v];
+			append(result[p], result[v], salt[tree.height[p]]);
+		}
+	}
+}
+
 inline std::vector<TreeHashValue> hashes(const Rooting &tree, std::uint64_t seed) {
 	std::vector<TreeHashValue> result(tree.parent.size(), TreeHashValue{ {1, 1} });
-	if (result.empty()) return result;
-	std::vector<TreeHashValue> salt(tree.height[tree.order[0]] + 1);
-	SplitMix64 random(seed);
-	for (auto &value : salt) value = { {random() % (mod - 1) + 1, random() % (mod - 1) + 1} };
-	for (auto it = tree.order.rbegin(); it + 1 != tree.order.rend(); ++it) {
-		int v = *it, p = tree.parent[v];
-		append(result[p], result[v], salt[tree.height[p]]);
-	}
+	accumulate_hashes(tree, result, seed);
 	return result;
 }
 
@@ -185,14 +212,7 @@ std::vector<TreeHashValue> hashes(const Rooting &tree, const Labels &labels, std
 	std::vector<TreeHashValue> result;
 	result.reserve(labels.size());
 	for (std::size_t v = 0; v < labels.size(); ++v) result.push_back(label_hash<Label<Labels>>(labels[v], seed));
-	if (result.empty()) return result;
-	std::vector<TreeHashValue> salt(tree.height[tree.order[0]] + 1);
-	SplitMix64 random(seed);
-	for (auto &value : salt) value = { {random() % (mod - 1) + 1, random() % (mod - 1) + 1} };
-	for (auto it = tree.order.rbegin(); it + 1 != tree.order.rend(); ++it) {
-		int v = *it, p = tree.parent[v];
-		append(result[p], result[v], salt[tree.height[p]]);
-	}
+	accumulate_hashes(tree, result, seed);
 	return result;
 }
 

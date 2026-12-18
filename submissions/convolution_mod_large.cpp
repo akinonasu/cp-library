@@ -1451,77 +1451,91 @@ std::vector<T> convolution_large(const std::vector<T> &a, const std::vector<T> &
 namespace fast_io_detail { struct BulkInput; struct BulkOutput; }
 
 class FastInput {
+	using byte = unsigned char;
 	friend struct fast_io_detail::BulkInput;
-	static constexpr std::size_t capacity = 1 << 16;
+	static constexpr std::size_t cap = 1 << 16;
 	FILE *file = nullptr;
-	std::unique_ptr<char[]> buffer;
+	std::unique_ptr<char[]> buf;
 	const char *current = "", *end = current;
 	std::string scratch;
-	void *mapping = nullptr;
-	std::size_t mapped_size = 0;
+	char local[64];
+	void *map = nullptr;
+	std::size_t mapped = 0;
 	bool refill() {
 		if (!file) return false;
-		std::size_t n = std::fread(buffer.get(), 1, capacity, file);
-		current = buffer.get();
+		auto n = std::fread(buf.get(), 1, cap, file);
+		current = buf.get();
 		end = current + n;
 		return n;
+	}
+	bool skip() {
+		do {
+			while (current != end && byte(*current) <= ' ') ++current;
+			if (current != end) return true;
+		} while (refill());
+		return false;
 	}
 	static const char *scan(const char *p, const char *end) {
 		while (end - p >= 8) {
 			std::uint64_t x;
 			std::memcpy(&x, p, 8);
-			const auto spaces = (x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL;
-			if (spaces) {
-				if constexpr (std::endian::native == std::endian::little) return p + std::countr_zero(spaces) / 8;
+			const auto mask = (x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL;
+			if (mask) {
+				if constexpr (std::endian::native == std::endian::little) return p + std::countr_zero(mask) / 8;
 				break;
 			}
 			p += 8;
 		}
-		while (p != end && static_cast<unsigned char>(*p) > ' ') ++p;
+		while (p != end && byte(*p) > ' ') ++p;
 		return p;
 	}
-
 public:
 	explicit FastInput(FILE *input = stdin) {
 #if defined(__unix__) || defined(__APPLE__)
-		struct stat status;
+		struct stat st;
 		int fd = fileno(input);
 		auto offset = ftello(input);
-		if (fd >= 0 && offset >= 0 && !fstat(fd, &status) && S_ISREG(status.st_mode) && status.st_size > offset) {
-			mapped_size = status.st_size;
-			mapping = mmap(nullptr, mapped_size, PROT_READ, MAP_PRIVATE, fd, 0);
-			if (mapping != MAP_FAILED) {
-				current = static_cast<const char *>(mapping) + offset;
-				end = static_cast<const char *>(mapping) + mapped_size;
+		if (fd >= 0 && offset >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > offset) {
+			auto n = st.st_size - offset;
+			if (n <= 16384) {
+				if (n > off_t(sizeof local)) buf.reset(new char[n]);
+				char *p = buf ? buf.get() : local;
+				if (pread(fd, p, n, offset) == n) {
+					current = p;
+					end = p + n;
+					return;
+				}
+			}
+			mapped = st.st_size;
+			map = mmap(nullptr, mapped, PROT_READ, MAP_PRIVATE, fd, 0);
+			if (map != MAP_FAILED) {
+				current = static_cast<const char *>(map) + offset;
+				end = current + n;
 				return;
 			}
-			mapping = nullptr;
+			map = nullptr;
 		}
 #endif
 		file = input;
-		buffer = std::make_unique_for_overwrite<char[]>(capacity);
+		buf.reset(new char[cap]);
 	}
 	explicit FastInput(std::string_view input) : current(input.empty() ? "" : input.data()), end(current + input.size()) {}
 	FastInput(const FastInput &) = delete;
 	FastInput &operator=(const FastInput &) = delete;
 	~FastInput() {
 #if defined(__unix__) || defined(__APPLE__)
-		if (mapping) munmap(mapping, mapped_size);
+		if (map) munmap(map, mapped);
 #endif
 	}
 	std::string_view token() {
-		while (true) {
-			while (current != end && static_cast<unsigned char>(*current) <= ' ') ++current;
-			if (current != end) break;
-			if (!refill()) return {};
-		}
+		if (!skip()) return {};
 		const char *begin = current;
 		current = scan(current, end);
 		if (current != end || !file) return {begin, std::size_t(current - begin)};
 		scratch.assign(begin, end);
 		while (refill()) {
 			current = scan(current, end);
-			scratch.append(buffer.get(), std::size_t(current - buffer.get()));
+			scratch.append(buf.get(), current - buf.get());
 			if (current != end) break;
 		}
 		return scratch;
@@ -1529,11 +1543,7 @@ public:
 	template <class T>
 	bool read(T &value) {
 		if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool>) {
-			while (true) {
-				while (current != end && static_cast<unsigned char>(*current) <= ' ') ++current;
-				if (current != end) break;
-				if (!refill()) return false;
-			}
+			if (!skip()) return false;
 			if constexpr (std::is_unsigned_v<T> && sizeof(T) == 4 && std::endian::native == std::endian::little) {
 				if (end - current >= 11) {
 					std::uint64_t x;
@@ -1544,9 +1554,9 @@ public:
 						x = (x * 100 + (x >> 16)) & 0x0000ffff0000ffffULL;
 						std::uint64_t v = std::uint32_t(x * 10000 + (x >> 32));
 						int n = 8;
-						for (; n < 10 && static_cast<unsigned char>(current[n]) - unsigned('0') < 10; ++n)
+						for (; n < 10 && byte(current[n]) - unsigned('0') < 10; ++n)
 							v = v * 10 + (current[n] - '0');
-						if (static_cast<unsigned char>(current[n]) <= ' ' && v <= 0xffffffffULL) {
+						if (byte(current[n]) <= ' ' && v <= 0xffffffffULL) {
 							current += n;
 							value = T(v);
 							return true;
@@ -1554,11 +1564,11 @@ public:
 					}
 				}
 			}
-			T parsed{};
-			auto result = std::from_chars(current, end, parsed);
-			if (result.ec == std::errc{} && (result.ptr != end ? static_cast<unsigned char>(*result.ptr) <= ' ' : !file)) {
+			T v{};
+			auto result = std::from_chars(current, end, v);
+			if (result.ec == std::errc{} && (result.ptr != end ? byte(*result.ptr) <= ' ' : !file)) {
 				current = result.ptr;
-				value = parsed;
+				value = v;
 				return true;
 			}
 		}
@@ -1585,18 +1595,21 @@ class FastOutput {
 		return table;
 	}();
 	FILE *file;
-	std::unique_ptr<char[]> buffer = std::make_unique_for_overwrite<char[]>(1 << 16);
-	std::size_t capacity = 1 << 16, length = 0;
+	char local[128], *data = local;
+	std::unique_ptr<char[]> heap;
+	std::size_t cap = sizeof local, length = 0;
 	char *reserve(std::size_t n) {
-		if (n > capacity - length) {
-			if (!flush()) throw std::runtime_error("output failed");
-			if (n > capacity) {
-				std::size_t next = std::max(n, 2 * capacity);
-				buffer = std::make_unique_for_overwrite<char[]>(next);
-				capacity = next;
+		if (n > cap - length) [[unlikely]] {
+			if ((heap || n > 65536 - length) && !flush()) throw std::runtime_error("output failed");
+			if (!heap || n > cap) {
+				auto size = std::max(n, heap ? 2 * cap : std::size_t(65536) << (n > 65536));
+				heap.reset(new char[size]);
+				cap = size;
+				if (length) std::memcpy(heap.get(), local, length);
+				data = heap.get();
 			}
 		}
-		return buffer.get() + length;
+		return data + length;
 	}
 
 public:
@@ -1607,9 +1620,9 @@ public:
 	bool flush() {
 		std::size_t offset = 0;
 		while (offset < length) {
-			auto n = std::fwrite(buffer.get() + offset, 1, length - offset, file);
+			auto n = std::fwrite(data + offset, 1, length - offset, file);
 			if (!n) {
-				std::memmove(buffer.get(), buffer.get() + offset, length - offset);
+				std::memmove(data, data + offset, length - offset);
 				length -= offset;
 				return false;
 			}
@@ -1625,9 +1638,9 @@ public:
 		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
-		__uint128_t magnitude = __uint128_t(value);
-		if (value < 0) write('-'), magnitude = 0 - magnitude;
-		write(magnitude);
+		__uint128_t mag = __uint128_t(value);
+		if (value < 0) write('-'), mag = 0 - mag;
+		write(mag);
 	}
 	void write(std::string_view s) {
 		char *out = reserve(s.size());
@@ -1906,8 +1919,9 @@ struct BulkInput {
 			const char *p = in.current;
 			while (p != in.end && static_cast<unsigned char>(*p) <= ' ') ++p;
 			while (chunks && count - done >= 1024 && in.end - p >= 1088) {
-				if (!scratch) scratch = std::make_unique_for_overwrite<unsigned[]>(4 * kCapacity);
-				unsigned *const out[4] = {scratch.get(), scratch.get() + kCapacity, scratch.get() + 2 * kCapacity, scratch.get() + 3 * kCapacity};
+				const auto stride = std::min(kCapacity, count / 4 * 2 + 66);
+				if (!scratch) scratch = std::make_unique_for_overwrite<unsigned[]>(4 * stride);
+				unsigned *const out[4] = {scratch.get(), scratch.get() + stride, scratch.get() + 2 * stride, scratch.get() + 3 * stride};
 				const auto parsed = chunk_blocks<Signed>(p, in.end, count - done, out, emit);
 				if (!parsed) {
 					chunks = false;
@@ -1960,6 +1974,15 @@ struct BulkInput {
 
 
 namespace fast_io_detail {
+#if CP_GCC_LINUX64
+inline bool bulk_available() {
+#if defined(__AVX2__)
+	return true;
+#else
+	return __builtin_cpu_supports("avx2");
+#endif
+}
+#endif
 template <class Emit, class T, std::size_t... I>
 void emit_record(Emit &emit, const T *values, std::index_sequence<I...>) {
 	emit(values[I]...);
@@ -1969,7 +1992,7 @@ void emit_record(Emit &emit, const T *values, std::index_sequence<I...>) {
 template <class Emit>
 void read_unsigned_blocks(FastInput &input, std::size_t count, Emit emit) {
 #if CP_GCC_LINUX64
-	if (__builtin_cpu_supports("avx2")) {
+	if (fast_io_detail::bulk_available()) {
 		fast_io_detail::BulkInput::read_blocks(input, count, emit);
 		return;
 	}
@@ -2014,7 +2037,7 @@ void read_unsigned_records(FastInput &input, std::size_t count, Emit emit) {
 template <class Emit>
 void read_signed_blocks(FastInput &input, std::size_t count, Emit emit) {
 #if CP_GCC_LINUX64
-	if (__builtin_cpu_supports("avx2")) {
+	if (fast_io_detail::bulk_available()) {
 		fast_io_detail::BulkInput::read_blocks<true>(input, count, [&](const unsigned *values, std::size_t n) {
 			emit(reinterpret_cast<const std::int32_t *>(values), n);
 		});
@@ -2125,6 +2148,96 @@ struct ResidueParser {
 		_mm256_storeu_si256(reinterpret_cast<__m256i *>(out + 8), _mm256_cvtepu16_epi32(_mm256_extracti128_si256(digits, 1)));
 		return true;
 	}
+#if defined(__AVX512VBMI__) && defined(__AVX512VL__) && defined(__AVX512BW__) && defined(__BMI2__)
+	static constexpr int batch = 6;
+	static constexpr auto slot_six = [](std::uint64_t mask) { return mask * 11727473301560882149ULL >> 56; };
+	struct alignas(64) Entry {
+		unsigned char order[56];
+		std::uint64_t key;
+	};
+	static inline constexpr auto table_six = [] {
+		std::array<Entry, 256> a{};
+		for (auto &entry : a) entry.key = ~std::uint64_t(0);
+		for (int i = 0; i < 729; ++i) {
+			Entry row{};
+			int at = 0;
+			for (int j = 0, z = i; j < 6; ++j, z /= 3) {
+				const int n = 7 + z % 3;
+				for (int k = 0; k < 8; ++k) row.order[8 * j + k] = n + k < 8 ? at + n : at + n + k - 8;
+				row.order[48 + j] = n == 9 ? at : at + n;
+				at += n;
+				row.key |= 1ULL << at++;
+			}
+			auto &entry = a[slot_six(row.key)];
+			if (entry.key == ~std::uint64_t(0) || entry.key < row.key) entry = row;
+		}
+		return a;
+	}();
+#if defined(__AVX512VBMI2__)
+	static bool mixed(const char *p, const char *limit, std::size_t count) {
+		int short_fields = 0;
+		constexpr int sample = 16;
+		const auto gap = std::min<std::size_t>((limit - p - 64) / (sample - 1), count / sample * 4);
+		for (int i = 0; i < sample; ++i) {
+			const auto x = _mm512_cmplt_epi8_mask(_mm512_loadu_si512(p + gap * i), _mm512_set1_epi8('0'));
+			short_fields += std::popcount((x >> 10) & ~(x | (x >> 1)));
+		}
+		return short_fields >= 4;
+	}
+	[[gnu::always_inline]] static __m512i varied_six(__m512i bytes, std::uint64_t spaces, std::uint64_t &mismatch) {
+		static constexpr auto layout = [] {
+			struct alignas(64) Layout { signed char index[64], last[64], prev[64], shift[64]; };
+			Layout t{};
+			for (int i = 0; i < 64; ++i) {
+				const int j = i < 48 ? i / 8 : i % 6;
+				t.index[i] = i;
+				t.last[i] = j;
+				t.prev[i] = j - 1;
+				t.shift[i] = i < 48 ? i % 8 - 8 : i < 54 ? -9 : -2;
+			}
+			return t;
+		}();
+		const auto ends = _mm512_mask_compress_epi8(_mm512_set1_epi8(-1), spaces, _mm512_load_si512(layout.index));
+		const auto last = _mm512_permutexvar_epi8(_mm512_load_si512(layout.last), ends);
+		const auto prev = _mm512_permutexvar_epi8(_mm512_load_si512(layout.prev), ends);
+		const auto order = _mm512_add_epi8(last, _mm512_load_si512(layout.shift));
+		mismatch |= _mm512_cmpgt_epu8_mask(_mm512_sub_epi8(order, prev), _mm512_set1_epi8(8)) & (63ULL << 54);
+		return _mm512_maskz_permutexvar_epi8(_mm512_cmpgt_epi8_mask(order, prev), order, _mm512_sub_epi8(bytes, _mm512_set1_epi8('0')));
+	}
+#endif
+	template <bool Flexible>
+	[[gnu::always_inline]] static __m256i six(const char *&p, std::uint64_t &mismatch) {
+		const auto bytes = _mm512_loadu_si512(p);
+		const auto spaces = _mm512_cmplt_epi8_mask(bytes, _mm512_set1_epi8('0'));
+		const auto end = _pdep_u64(32, spaces);
+		const auto mask = (end ^ (end - 1)) & spaces;
+		const auto &entry = table_six[slot_six(mask)];
+		p += std::countr_zero(end) + 1;
+		__m512i z;
+#if defined(__AVX512VBMI2__)
+		if (Flexible || entry.key != mask) [[unlikely]] z = varied_six(bytes, spaces, mismatch);
+		else
+#else
+		mismatch |= entry.key ^ mask;
+#endif
+			z = _mm512_permutexvar_epi8(_mm512_load_si512(&entry), _mm512_subs_epu8(bytes, _mm512_set1_epi8('0')));
+		const auto pairs = _mm512_maddubs_epi16(z, _mm512_set1_epi16(0x010a));
+		const auto groups = _mm512_madd_epi16(pairs, _mm512_set1_epi32(0x00010064));
+		const auto low = _mm256_madd_epi16(_mm512_cvtepi32_epi16(groups), _mm256_set1_epi32(0x00012710));
+		const auto high = _mm256_cvtepu8_epi32(_mm512_extracti32x4_epi32(z, 3));
+		return _mm256_add_epi32(low, _mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)));
+	}
+	template <bool Flexible>
+	[[gnu::always_inline]] static bool decode(const char *&s, const char *&t, unsigned *x, unsigned *y) {
+		std::uint64_t mismatch = 0;
+		const auto u = six<Flexible>(s, mismatch), v = six<Flexible>(t, mismatch);
+		if (mismatch) return false;
+		_mm256_mask_storeu_epi32(x, 63, u);
+		_mm256_mask_storeu_epi32(y, 63, v);
+		return true;
+	}
+#else
+	static constexpr int batch = 4;
 	[[gnu::always_inline]] static __m256 four(const char *&p, std::uint64_t &mismatch) {
 		const auto a = load(p), b = load(p + 8);
 		const unsigned low = separators(a) & 0x7fffffffu, high = separators(b) & 0xff800000u;
@@ -2134,31 +2247,44 @@ struct ResidueParser {
 		p += std::countr_zero(high) + 9;
 		return halves(a, b, table.controls[i]);
 	}
-	[[gnu::always_inline]] static bool pair(const char *&a, const char *&b, unsigned *x, unsigned *y, unsigned &fails) {
+	template <bool Flexible>
+	[[gnu::always_inline]] static bool decode(const char *&s, const char *&t, unsigned *x, unsigned *y) {
 		std::uint64_t mismatch = 0;
-		const char *s = a, *t = b;
 		const auto v = join(four(s, mismatch), four(t, mismatch));
-		if (mismatch) [[unlikely]] {
+		if (mismatch) return false;
+		_mm_storeu_si128(reinterpret_cast<__m128i *>(x), _mm256_castsi256_si128(v));
+		_mm_storeu_si128(reinterpret_cast<__m128i *>(y), _mm256_extracti128_si256(v, 1));
+		return true;
+	}
+#endif
+	static constexpr std::size_t min_count = batch == 6 ? 256 : 1024;
+	static bool enough(std::size_t count, std::ptrdiff_t bytes) {
+		return count >= min_count && bytes >= (batch == 6 ? 384 : 1088);
+	}
+	template <bool Flexible>
+	[[gnu::always_inline]] static bool pair(const char *&a, const char *&b, unsigned *x, unsigned *y, unsigned &fails) {
+		const char *s = a, *t = b;
+		if (!decode<Flexible>(s, t, x, y)) [[unlikely]] {
 			if (!fails) return false;
 			--fails;
 			bool bad = false;
-			for (int k = 0; k < 4; ++k) {
+			for (int k = 0; k < batch; ++k) {
 				x[k] = BulkInput::one(a, bad);
 				y[k] = BulkInput::one(b, bad);
 			}
 			return !bad;
 		}
-		_mm_storeu_si128(reinterpret_cast<__m128i *>(x), _mm256_castsi256_si128(v));
-		_mm_storeu_si128(reinterpret_cast<__m128i *>(y), _mm256_extracti128_si256(v, 1));
 		a = s;
 		b = t;
 		return true;
 	}
+	template <bool Flexible>
 	[[gnu::noinline]] static void varied(const char *&p, const char *limit, unsigned *&out, std::size_t &count) {
 		constexpr std::size_t stream = 32768;
 		alignas(32) unsigned scratch[3][stream / 2 + 32];
-		while (count >= 1024 && limit - p >= 1088) {
-			const auto len = std::min({stream, (count - 64) / 2, std::size_t(limit - p - 128) / 4});
+		while (enough(count, limit - p)) {
+			const auto cap = Flexible || batch == 4 ? (count - 64) / 2 : 2 * (count - 64);
+			const auto len = std::min({stream, cap, std::size_t(limit - p - 128) / 4});
 			const char *cur[4] = {p}, *end[4];
 			unsigned *dst[4] = {out, scratch[0], scratch[1], scratch[2]};
 			for (int i = 0; i < 4; ++i) {
@@ -2170,10 +2296,10 @@ struct ResidueParser {
 			for (;;) {
 				auto left = end[0] - cur[0];
 				for (int i = 1; i < 4; ++i) left = std::min(left, end[i] - cur[i]);
-				if (left < 44) break;
-				for (auto steps = left / 44; steps; --steps, done += 4) {
-					if (!pair(cur[0], cur[1], dst[0] + done, dst[1] + done, fails)) return;
-					if (!pair(cur[2], cur[3], dst[2] + done, dst[3] + done, fails)) return;
+				if (left < 11 * batch) break;
+				for (auto steps = left / (11 * batch); steps; --steps, done += batch) {
+					if (!pair<Flexible>(cur[0], cur[1], dst[0] + done, dst[1] + done, fails)) return;
+					if (!pair<Flexible>(cur[2], cur[3], dst[2] + done, dst[3] + done, fails)) return;
 				}
 			}
 			bool bad = false;
@@ -2194,7 +2320,13 @@ struct ResidueParser {
 		while (p != limit && static_cast<unsigned char>(*p) <= ' ') ++p;
 		while (count >= 8 && limit - p >= 80 && nine(p, out)) p += 80, out += 8, count -= 8;
 		while (count >= 16 && limit - p >= 32 && one(p, out)) p += 32, out += 16, count -= 16;
-		if (count >= 1024) varied(p, limit, out, count);
+		if (enough(count, limit - p)) {
+#if defined(__AVX512VBMI__) && defined(__AVX512VL__) && defined(__AVX512BW__) && defined(__BMI2__) && defined(__AVX512VBMI2__)
+			if (mixed(p, limit, count)) varied<true>(p, limit, out, count);
+			else
+#endif
+				varied<false>(p, limit, out, count);
+		}
 		return count;
 	}
 };
@@ -2205,7 +2337,7 @@ class ResidueInput {
 	std::optional<FastInput> fallback;
 	const char *p = "", *end = p;
 	void *mapping = MAP_FAILED;
-	std::size_t size = 0;
+	std::size_t size = 0, discarded = 0;
 
 public:
 	explicit ResidueInput(FILE *file = stdin, std::size_t populate_limit = 1u << 24) {
@@ -2224,6 +2356,17 @@ public:
 		}
 		fallback.emplace(file);
 	}
+	void discard_read_pages() {
+		if (mapping == MAP_FAILED) return;
+		long page = sysconf(_SC_PAGESIZE);
+		if (page <= 0) return;
+		auto *base = static_cast<char *>(mapping);
+		const auto done = std::size_t((p - base) / page * page);
+		if (done > discarded) {
+			static_cast<void>(madvise(base + discarded, done - discarded, MADV_DONTNEED));
+			discarded = done;
+		}
+	}
 	~ResidueInput() {
 		if (mapping != MAP_FAILED) munmap(mapping, size);
 	}
@@ -2239,7 +2382,7 @@ public:
 		if (!input.fallback) {
 			const auto left = ResidueParser::read(input.p, input.end, values.data(), values.size());
 			values = values.last(left);
-			if (left < 1024) {
+			if (left < ResidueParser::min_count) {
 				for (auto &v : values) input.read(v);
 				return;
 			}
@@ -2638,8 +2781,9 @@ namespace fast_io_detail {
 #pragma GCC push_options
 _Pragma("GCC target(\"avx2\")")
 #pragma GCC optimize("O3")
+template <std::size_t block = fps_io_fields::kBlock>
 inline void write_fields(FastOutput &output, std::span<const unsigned> values) {
-	constexpr auto block = fps_io_fields::kBlock;
+	static_assert(block > 0);
 	alignas(32) char text[11 * block];
 	while (!values.empty()) {
 		const auto n = std::min(values.size(), block);
@@ -2669,7 +2813,10 @@ inline void write_fields(FastOutput &output, std::span<const unsigned> values) {
 #endif
 inline void write_residues(FastOutput &output, std::span<const unsigned> values) {
 #if CP_GCC_LINUX64
-	if (values.size() >= 256 && __builtin_cpu_supports("avx2")) return write_fields(output, values);
+	if (values.size() >= 64 && __builtin_cpu_supports("avx2")) {
+		if (values.size() <= 1024) return write_fields<1024>(output, values);
+		return write_fields(output, values);
+	}
 #endif
 	for (std::size_t i = 0; i < values.size(); ++i) {
 		output.write(values[i]);

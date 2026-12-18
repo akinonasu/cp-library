@@ -367,7 +367,12 @@ vector<T> basic_multiply(const vector<T> &a, const vector<T> &b, int n, int inne
 
 
 
-#line 10 "components/field_arithmetic.hpp"
+#line 7 "components/field_arithmetic.hpp"
+#include <array>
+#include <bit>
+#line 11 "components/field_arithmetic.hpp"
+#include <cstdlib>
+#line 14 "components/field_arithmetic.hpp"
 #if CP_GNU_X86
 #include <immintrin.h>
 #endif
@@ -411,7 +416,27 @@ struct ModularField {
 		}
 		return sum;
 	}
-	static V inv(V a) { return (T(1) / T::raw(a)).val(); }
+	static V inv(V a) {
+		if constexpr (mod % 2 == 0) return (T(1) / T::raw(a)).val();
+		static constexpr auto inverse = [] {
+			std::array<V, 64> p{1};
+			for (int i = 1; i < 64; ++i) p[i] = (p[i - 1] + (p[i - 1] & 1 ? mod : 0)) / 2;
+			return p;
+		}();
+		assert(a);
+		int s = std::countr_zero(a);
+		V u = a >> s, v = mod, x = 1, y = 0;
+		while (u != v) {
+			int d = int(u) - int(v), k = std::countr_zero(V(d));
+			if (u < v) std::swap(x, y), v = u;
+			x -= y;
+			y <<= k;
+			u = std::abs(d) >> k;
+			s += k;
+		}
+		assert(u == 1);
+		return mul(x >> 31 ? x + mod : x, inverse[s]);
+	}
 	static bool zero(V a, long double) { return !a; }
 	static bool better(V, V) { return false; }
 	static V product(V a, V x, V q) {
@@ -419,71 +444,75 @@ struct ModularField {
 		return r < mod ? r : r - mod;
 	}
 #if CP_GNU_X86
-	__attribute__((target("avx2"))) static __m256i product8(__m256i a, __m256i x, __m256i q) {
-		__m256i p = _mm256_set1_epi32(mod);
-		__m256i even = _mm256_srli_epi64(_mm256_mul_epu32(a, q), 32);
-		__m256i odd = _mm256_mul_epu32(_mm256_srli_epi64(a, 32), q);
-		__m256i high = _mm256_or_si256(even, _mm256_slli_epi64(_mm256_srli_epi64(odd, 32), 32));
-		__m256i r = _mm256_sub_epi32(_mm256_mullo_epi32(a, x), _mm256_mullo_epi32(high, p));
-		return _mm256_min_epu32(r, _mm256_sub_epi32(r, p));
+	template <class Q> [[gnu::always_inline]] static void wide_mul(Q &r, const Q &a, const Q &b) {
+#if CP_GCC_X86
+		asm("vpmuludq {%2,%1,%0|%0,%1,%2}" : "=v"(r) : "v"(a), "vm"(b));
+#else
+		r = (a & UINT32_MAX) * (b & UINT32_MAX);
+#endif
+	}
+	template <class D> [[gnu::always_inline]] static void reduce(D &r, V m) {
+#if CP_GCC_X86
+		asm("vpminud {%2,%1,%0|%0,%1,%2}" : "=v"(r) : "v"(r), "vm"(r - m));
+#else
+		r = r < r - m ? r : r - m;
+#endif
+	}
+	template <class X>
+	[[gnu::always_inline]] static void product_vector(X &a, V x, V q) {
+		typedef V D __attribute__((vector_size(sizeof(X))));
+		typedef std::uint64_t Q __attribute__((vector_size(sizeof(X))));
+		Q even, odd, v = Q(D{} + q);
+		wide_mul(even, Q(a), v);
+		wide_mul(odd, Q(a) >> 32, v);
+		D high = (D(Q{} + UINT32_MAX) ? D(even >> 32) : D(odd));
+		D r = D(a) * x - high * mod;
+		reduce(r, mod);
+		a = X(r);
+	}
+	template <class X, bool add_to>
+	[[gnu::always_inline]] static int apply_vectors(V *a, const V *b, int n, V x, V q) {
+		constexpr int width = sizeof(X) / sizeof(V);
+		typedef V D __attribute__((vector_size(sizeof(X))));
+		int i = 0;
+		for (; i + width <= n; i += width) {
+			X y;
+			__builtin_memcpy(&y, b + i, sizeof(y));
+			product_vector(y, x, q);
+			if constexpr (add_to) {
+				D t;
+				__builtin_memcpy(&t, a + i, sizeof(t));
+				t += D(y);
+				reduce(t, mod);
+				y = X(t);
+			}
+			__builtin_memcpy(a + i, &y, sizeof(y));
+		}
+		return i;
 	}
 #if CP_LIBRARY_AVX512
-	__attribute__((target("avx512f"))) static __m512i product16(__m512i a, __m512i x, __m512i q) {
-		const auto p = _mm512_set1_epi32(mod);
-		auto even = _mm512_srli_epi64(_mm512_mul_epu32(a, q), 32);
-		auto odd = _mm512_mul_epu32(_mm512_srli_epi64(a, 32), q);
-		auto high = _mm512_mask_blend_epi32(0xaaaa, even, odd);
-		auto r = _mm512_sub_epi32(_mm512_mullo_epi32(a, x), _mm512_mullo_epi32(high, p));
-		return _mm512_min_epu32(r, _mm512_sub_epi32(r, p));
-	}
 	template <bool add_to>
-	__attribute__((target("avx512f"))) static void apply16(V *a, const V *b, int n, V x, V q) {
-		const auto vx = _mm512_set1_epi32(x), vq = _mm512_set1_epi32(q), p = _mm512_set1_epi32(mod);
-		int i = 0;
-		for (; i + 16 <= n; i += 16) {
-			auto r = product16(_mm512_loadu_si512(b + i), vx, vq);
-			if constexpr (add_to) {
-				r = _mm512_add_epi32(r, _mm512_loadu_si512(a + i));
-				r = _mm512_min_epu32(r, _mm512_sub_epi32(r, p));
-			}
-			_mm512_storeu_si512(a + i, r);
-		}
-		for (; i < n; ++i) {
-			V r = product(b[i], x, q);
-			if constexpr (add_to) a[i] = add(a[i], r);
-			else a[i] = r;
-		}
+	[[gnu::target("avx512f")]] static int apply16(V *a, const V *b, int n, V x, V q) {
+		return apply_vectors<__m512i, add_to>(a, b, n, x, q);
 	}
 #endif
 	template <bool add_to>
-	__attribute__((target("avx2"))) static void apply8(V *a, const V *b, int n, V x, V q) {
-		__m256i vx = _mm256_set1_epi32(x), vq = _mm256_set1_epi32(q), p = _mm256_set1_epi32(mod);
-		int i = 0;
-		for (; i + 8 <= n; i += 8) {
-			__m256i r = product8(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(b + i)), vx, vq);
-			if constexpr (add_to) {
-				r = _mm256_add_epi32(r, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(a + i)));
-				r = _mm256_min_epu32(r, _mm256_sub_epi32(r, p));
-			}
-			_mm256_storeu_si256(reinterpret_cast<__m256i *>(a + i), r);
-		}
-		for (; i < n; ++i) {
-			V r = product(b[i], x, q);
-			if constexpr (add_to) a[i] = add(a[i], r);
-			else a[i] = r;
-		}
+	[[gnu::target("avx2")]] static int apply8(V *a, const V *b, int n, V x, V q) {
+		return apply_vectors<__m256i, add_to>(a, b, n, x, q);
 	}
 #endif
 	template <bool add_to>
 	static void apply(V *a, const V *b, int n, V x) {
 		V q = (std::uint64_t(x) << 32) / mod;
+		int i = 0;
 #if CP_GNU_X86
 #if CP_LIBRARY_AVX512
-		if (n >= 64 && avx2() && __builtin_cpu_supports("avx512f")) { apply16<add_to>(a, b, n, x, q); return; }
+		if (n >= 64 && avx2() && __builtin_cpu_supports("avx512f")) i = apply16<add_to>(a, b, n, x, q);
+		else
 #endif
-		if (n >= 16 && avx2()) { apply8<add_to>(a, b, n, x, q); return; }
+		if (n >= 16 && avx2()) i = apply8<add_to>(a, b, n, x, q);
 #endif
-		for (int i = 0; i < n; ++i) {
+		for (; i < n; ++i) {
 			V r = product(b[i], x, q);
 			if constexpr (add_to) a[i] = add(a[i], r);
 			else a[i] = r;
@@ -510,9 +539,8 @@ namespace matrix_detail {
 using std::optional, std::nullopt;
 using field_detail::SmallModint, field_detail::small_modint, field_detail::avx2, field_detail::ModularField;
 
-template <class T>
-auto residues(const vector<T> &a) {
-	vector<uint32_t> b(a.size());
+inline auto residues(const auto &a, size_t extra = 0) {
+	vector<uint32_t> b(a.size() + extra);
 	for (size_t i = 0; i < a.size(); ++i) b[i] = a[i].val();
 	return b;
 }
@@ -533,23 +561,6 @@ auto field(vector<T> &a, F &&f) {
 #pragma GCC optimize("O3")
 #endif
 
-template <uint32_t mod>
-void product_scalar(const uint32_t *a, const uint32_t *b, uint32_t *c, int n, int inner, int m) {
-	constexpr int step = mod <= (uint32_t(1) << 30) ? 16 : 4;
-	for (int i = 0; i < n; ++i) for (int j = 0; j < m; j += 32) {
-		int width = min(32, m - j);
-		for (int k = 0; k < inner; k += step) {
-			uint64_t sums[32]{};
-			for (int t = k; t < min(inner, k + step); ++t) {
-				uint64_t x = a[size_t(i) * inner + t];
-				const auto *row = b + size_t(t) * m + j;
-				for (int s = 0; s < width; ++s) sums[s] += x * row[s];
-			}
-			for (int s = 0; s < width; ++s) c[size_t(i) * m + j + s] = (sums[s] + c[size_t(i) * m + j + s]) % mod;
-		}
-	}
-}
-
 #if CP_GNU_X86
 inline bool avx512_product() {
 #if CP_LIBRARY_AVX512
@@ -560,18 +571,17 @@ inline bool avx512_product() {
 #endif
 }
 
-template <uint32_t mod>
+template <uint32_t mod, bool vec = false>
 constexpr auto product_limits() {
-	constexpr int64_t radius = mod / 2;
-	constexpr int64_t residue = (uint64_t(1) << 32) % mod;
-	constexpr int64_t folded_bound = (int64_t(1) << 31) * residue + 0xffffffffu;
-	constexpr int step = int(std::min<int64_t>(32, (std::numeric_limits<int64_t>::max() - folded_bound) / (radius * radius)));
+	constexpr int64_t radius = mod / 2, residue = (1ULL << 32) % mod;
+	constexpr int64_t bound = (1LL << 31) * residue + UINT32_MAX;
+	constexpr int step = int(std::min<int64_t>(32, (INT64_MAX - bound) / (radius * (vec ? mod - 1 : radius))));
 	return std::pair{step, int(residue)};
 }
 
 #if CP_LIBRARY_AVX512
 template <uint32_t mod>
-__attribute__((target("avx512f,avx512dq"))) __m512i reduce_product_avx512(__m512i sum) {
+[[gnu::target("avx512f,avx512dq")]] __m512i reduce_product_avx512(__m512i sum) {
 	const auto p = _mm512_set1_epi64(mod);
 	const auto q = _mm512_cvt_roundpd_epi64(
 		_mm512_mul_pd(_mm512_cvtepi64_pd(sum), _mm512_set1_pd(1.0 / mod)),
@@ -580,104 +590,92 @@ __attribute__((target("avx512f,avx512dq"))) __m512i reduce_product_avx512(__m512
 	r = _mm512_mask_add_epi64(r, _mm512_cmp_epi64_mask(r, _mm512_setzero_si512(), _MM_CMPINT_LT), r, p);
 	return _mm512_mask_sub_epi64(r, _mm512_cmp_epi64_mask(r, p, _MM_CMPINT_NLT), r, p);
 }
-
-template <uint32_t mod, int rows = 8>
-__attribute__((target("avx512f,avx512dq"))) void product_packed_avx512(const int32_t *a, const int32_t *b, uint32_t *c, int n, int inner, int m) {
-	const auto [step, residue] = product_limits<mod>();
-	int i = 0;
-	for (int j = 0; j < m; j += 16) {
-		for (i = 0; i + rows <= n; i += rows) {
-			const int width = min(16, m - j);
-			const __mmask16 active = (1u << width) - 1;
-			__m512i sums[rows][2]{};
-			for (int k = 0; k < inner; k += step) {
-				for (int t = k; t < min(inner, k + step); ++t) {
-					auto x = _mm512_maskz_loadu_epi32(active, b + size_t(j) * inner + size_t(t) * width);
-					auto y = _mm512_srli_epi64(x, 32);
-					for (int r = 0; r < rows; ++r) {
-						auto z = _mm512_set1_epi32(a[size_t(i + r) * inner + t]);
-						sums[r][0] = _mm512_add_epi64(sums[r][0], _mm512_mul_epi32(x, z));
-						sums[r][1] = _mm512_add_epi64(sums[r][1], _mm512_mul_epi32(y, z));
-					}
-				}
-				for (int r = 0; r < rows; ++r) for (int q = 0; q < 2; ++q) {
-					auto x = sums[r][q];
-					sums[r][q] = _mm512_add_epi64(_mm512_mul_epi32(_mm512_srli_epi64(x, 32), _mm512_set1_epi32(residue)), _mm512_and_si512(x, _mm512_set1_epi64(0xffffffffu)));
-				}
-			}
-			for (int r = 0; r < rows; ++r) {
-				auto even = reduce_product_avx512<mod>(sums[r][0]), odd = reduce_product_avx512<mod>(sums[r][1]);
-				_mm512_mask_storeu_epi32(c + size_t(i + r) * m + j, active, _mm512_or_si512(even, _mm512_slli_epi64(odd, 32)));
-			}
-		}
-	}
-	if constexpr (rows > 1) {
-		if (i < n) product_packed_avx512<mod, rows / 2>(a + size_t(i) * inner, b, c + size_t(i) * m, n - i, inner, m);
-	}
-}
 #endif
-
-template <uint32_t mod, int rows = 4>
-__attribute__((target("avx2"))) void product_packed_avx2(const int32_t *a, const int32_t *b, uint32_t *c, int n, int inner, int m) {
-	const auto [step, residue] = product_limits<mod>();
-	auto reduce = [](int64_t sum) {
-		int64_t r = sum % int64_t(mod);
-		return uint32_t(r < 0 ? r + mod : r);
-	};
-	int i = 0;
-	for (; i + rows <= n; i += rows) {
-		for (int j = 0; j < m; j += 8) {
-			int width = min(8, m - j);
-			auto active = _mm256_cmpgt_epi32(_mm256_set1_epi32(width), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
-			__m256i sums[rows][2]{};
-			for (int k = 0; k < inner; k += step) {
-				for (int t = k; t < min(inner, k + step); ++t) {
-					auto x = _mm256_maskload_epi32(b + size_t(j) * inner + size_t(t) * width, active);
-					auto y = _mm256_srli_epi64(x, 32);
-					for (int r = 0; r < rows; ++r) {
-						auto z = _mm256_set1_epi32(a[size_t(i + r) * inner + t]);
-						sums[r][0] = _mm256_add_epi64(sums[r][0], _mm256_mul_epi32(x, z));
-						sums[r][1] = _mm256_add_epi64(sums[r][1], _mm256_mul_epi32(y, z));
-					}
-				}
-				for (int r = 0; r < rows; ++r) for (int q = 0; q < 2; ++q) {
-					auto x = sums[r][q];
-					sums[r][q] = _mm256_add_epi64(_mm256_mul_epi32(_mm256_srli_epi64(x, 32), _mm256_set1_epi32(residue)), _mm256_and_si256(x, _mm256_set1_epi64x(0xffffffffu)));
-				}
-			}
-			for (int r = 0; r < rows; ++r) {
-				int64_t even[4], odd[4];
-				_mm256_storeu_si256(reinterpret_cast<__m256i *>(even), sums[r][0]);
-				_mm256_storeu_si256(reinterpret_cast<__m256i *>(odd), sums[r][1]);
-				uint32_t result[8];
-				for (int q = 0; q < 4; ++q) result[q * 2] = reduce(even[q]), result[q * 2 + 1] = reduce(odd[q]);
-				_mm256_maskstore_epi32(reinterpret_cast<int *>(c + size_t(i + r) * m + j), active, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(result)));
-			}
-		}
-
-	}
-	if constexpr (rows == 4) {
-		if (i < n) product_packed_avx2<mod, 1>(a + size_t(i) * inner, b, c + size_t(i) * m, n - i, inner, m);
-	}
-}
 
 template <uint32_t mod>
 int32_t center(uint32_t x) {
 	return x <= (mod - 1) / 2 ? int32_t(x) : int32_t(x) - int32_t(mod);
 }
 
-template <uint32_t mod, class T>
-void pack_columns(int32_t *out, const vector<T> &a, int n, int m, int block) {
-	for (int j = 0; j < m; j += block) {
-		int width = min(block, m - j);
-		for (int i = 0; i < n; ++i) for (int q = 0; q < width; ++q) {
-			const auto &x = a[size_t(i) * m + j + q];
-			if constexpr (std::is_same_v<T, uint32_t>) *out++ = center<mod>(x);
-			else *out++ = center<mod>(x.val());
+template <uint32_t mod, int rows, class X, class T, class Load, class Store>
+[[gnu::always_inline]] inline void packed_product(const T *a, const T *b, uint32_t *c, int n, int k, int m, Load load, Store store) {
+	typedef int32_t D __attribute__((vector_size(sizeof(X))));
+	typedef uint64_t Q __attribute__((vector_size(sizeof(X))));
+	auto mul = [](X &z, const X &x, const X &y) __attribute__((always_inline)) {
+#if CP_GCC_X86
+		asm("vpmuldq {%2,%1,%0|%0,%1,%2}" : "=v"(z) : "v"(x), "vm"(y));
+#else
+		z = (x << 32 >> 32) * (y << 32 >> 32);
+#endif
+	};
+	constexpr int w = sizeof(X) / 4;
+	constexpr bool vec = std::is_unsigned_v<T>;
+	const auto [step, residue] = product_limits<mod, vec>();
+	const int ld = vec ? 0 : k, full = n - n % rows;
+	for (int j = 0; j < m; j += w) {
+		int len = min(w, m - j);
+		for (int i = 0; i < full; i += rows) {
+			X s[rows][2]{};
+			for (int t = 0; t < k; t += step) {
+				for (int h = t; h < min(k, t + step); ++h) {
+					X x;
+					if constexpr (!vec) {
+						auto *p = b + size_t(j) * k + size_t(h) * len;
+						if (len == w) __builtin_memcpy(&x, p, sizeof(x));
+						else load(x, p, len);
+					}
+#pragma GCC unroll 16
+					for (int r = 0; r < rows; ++r) {
+						if constexpr (vec) __builtin_memcpy(&x, b + size_t(h) * k + size_t(i + r) * w, sizeof(X));
+						int v = vec ? center<mod>(a[h]) : a[size_t(i + r) * ld + h];
+						X y = X(D{} + v), lo, hi;
+						mul(lo, x, y);
+						mul(hi, X(Q(x) >> 32), y);
+						s[r][0] += lo;
+						s[r][1] += hi;
+					}
+				}
+				for (auto &row : s) for (X &x : row) {
+					X y;
+					mul(y, X(Q(x) >> 32), X{} + residue);
+					x = y + (x & UINT32_MAX);
+				}
+			}
+			for (int r = 0; r < rows; ++r) store(s[r], c + size_t(i + r) * m + j, len);
 		}
 	}
+	if constexpr (rows > 1) if (full < n)
+		packed_product<mod, rows / 2, X>(a + size_t(full) * ld, b + (vec ? size_t(full) * w : 0),
+			c + size_t(full) * m, n - full, k, m, load, store);
 }
 
+#if CP_LIBRARY_AVX512
+template <uint32_t mod, int rows = 8, class T>
+[[gnu::target("avx512f,avx512dq")]] void product_packed_avx512(const T *a, const T *b, uint32_t *c, int n, int k, int m) {
+	using X = __m512i;
+	packed_product<mod, rows, X>(a, b, c, n, k, m,
+		[](X &x, auto p, int w) __attribute__((target("avx512f"))) { x = _mm512_maskz_loadu_epi32((1u << w) - 1, p); },
+		[](X *s, auto p, int w) __attribute__((target("avx512f,avx512dq"))) {
+			auto l = reduce_product_avx512<mod>(s[0]), h = reduce_product_avx512<mod>(s[1]);
+			_mm512_mask_storeu_epi32(p, (1u << w) - 1, l | _mm512_slli_epi64(h, 32));
+		});
+}
+#endif
+
+template <uint32_t mod, int rows = 4>
+[[gnu::target("avx2")]] void product_packed_avx2(const int32_t *a, const int32_t *b, uint32_t *c, int n, int k, int m) {
+	using X = __m256i;
+	packed_product<mod, rows, X>(a, b, c, n, k, m,
+		[](X &x, auto p, int w) __attribute__((target("avx2"))) {
+			x = _mm256_maskload_epi32(p, _mm256_cmpgt_epi32(_mm256_set1_epi32(w), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7)));
+		},
+		[](X *s, auto p, int w) __attribute__((target("avx2"))) {
+			for (int i = 0; i < w; ++i) {
+				int64_t x = s[i % 2][i / 2] % int64_t(mod);
+				p[i] = uint32_t(x < 0 ? x + mod : x);
+			}
+		});
+}
 #endif
 
 template <class T>
@@ -687,22 +685,26 @@ vector<T> multiply(const vector<T> &a, const vector<T> &b, int n, int inner, int
 		if (m == 1 || !inner || uint64_t(n) * m <= 128u / unsigned(inner)) return basic_multiply(a, b, n, inner, m);
 		vector<T> c(size_t(n) * m, T(0));
 #if CP_GNU_X86
-		if (inner >= 8 && m >= 8 && avx2()) {
+		if (m >= 8 && avx2()) {
 			const int block = avx512_product() ? 16 : 8;
-			auto x = std::make_unique_for_overwrite<int32_t[]>(a.size());
-			auto y = std::make_unique_for_overwrite<int32_t[]>(b.size());
+			auto xy = std::make_unique_for_overwrite<int32_t[]>(a.size() + b.size());
+			auto *x = xy.get(), *y = x + a.size(), *out = y;
 			auto z = std::make_unique_for_overwrite<uint32_t[]>(c.size());
 			constexpr bool mont = std::is_same_v<T, mint_detail::Mint>;
 			for (size_t i = 0; i < a.size(); ++i) {
 				if constexpr (mont) x[i] = center<T::mod()>(a[i].v % T::mod());
 				else x[i] = center<T::mod()>(a[i].val());
 			}
-			pack_columns<T::mod()>(y.get(), b, inner, m, block);
+			for (int j = 0; j < m; j += block) {
+				int width = min(block, m - j);
+				for (int i = 0; i < inner; ++i) for (int t = 0; t < width; ++t)
+					*out++ = center<T::mod()>(b[size_t(i) * m + j + t].val());
+			}
 #if CP_LIBRARY_AVX512
-			if (block == 16) product_packed_avx512<T::mod()>(x.get(), y.get(), z.get(), n, inner, m);
+			if (block == 16) product_packed_avx512<T::mod()>(x, y, z.get(), n, inner, m);
 			else
 #endif
-			product_packed_avx2<T::mod()>(x.get(), y.get(), z.get(), n, inner, m);
+			product_packed_avx2<T::mod()>(x, y, z.get(), n, inner, m);
 			for (size_t i = 0; i < c.size(); ++i) {
 				if constexpr (mont) c[i] = T::word(z[i]);
 				else c[i] = T::raw(z[i]);
@@ -710,10 +712,12 @@ vector<T> multiply(const vector<T> &a, const vector<T> &b, int n, int inner, int
 			return c;
 		}
 #endif
-		auto x = residues(a), y = residues(b);
-		vector<uint32_t> z(c.size());
-		product_scalar<T::mod()>(x.data(), y.data(), z.data(), n, inner, m);
-		for (size_t i = 0; i < c.size(); ++i) c[i] = T::raw(z[i]);
+		auto left = residues(a);
+		vector<uint32_t> column(inner);
+		for (int j = 0; j < m; ++j) {
+			for (int t = 0; t < inner; ++t) column[t] = b[size_t(t) * m + j].val();
+			for (int i = 0; i < n; ++i) c[size_t(i) * m + j] = T::raw(ModularField<T>::dot(left.data() + size_t(i) * inner, column.data(), inner));
+		}
 		return c;
 	}
 }
@@ -729,168 +733,250 @@ vector<T> multiply(const vector<T> &a, const vector<T> &b, int n, int inner, int
 
 
 #line 6 "components/matrix_elimination_modular.hpp"
-#include <array>
 
 namespace matrix_detail {
+#if CP_GCC_X86
+#pragma GCC push_options
+#pragma GCC optimize("O3")
+#endif
 template <class Ops>
 struct ModularElimination {
 	using V = typename Ops::V;
-	static void hessenberg(vector<V> &b, int n, int k, V inverse, vector<V> &factors) {
-		bool any = false;
-		for (int i = k + 1; i < n; ++i) {
-			V factor = factors[i] = Ops::mul(b[size_t(i) * n + k - 1], inverse);
-			if (!factor) continue;
-			any = true;
-			Ops::axpy(b.data() + size_t(i) * n + k, b.data() + size_t(k) * n + k, n - k, Ops::neg(factor));
-			b[size_t(i) * n + k - 1] = 0;
-		}
-		if (!any) return;
-		for (int j = 0; j < n; ++j) {
-			auto *row = b.data() + size_t(j) * n;
-			row[k] = Ops::add(row[k], Ops::dot(row + k + 1, factors.data() + k + 1, n - k - 1));
-		}
-	}
-
-	static constexpr V negative_inverse = [] { V v = Ops::mod; for (int i = 0; i < 4; ++i) v *= 2 - Ops::mod * v; return V(0) - v; }();
-	static constexpr int batch = int(std::min<uint64_t>(8, (std::numeric_limits<int64_t>::max() - (Ops::mod - 1)) / (uint64_t(Ops::mod - 1) * (Ops::mod - 1))));
+	using Rows = const V *const *;
+	static constexpr V mod = Ops::mod;
+	static constexpr V inv32 = [] { V v = mod; for (int i = 0; i < 4; ++i) v *= 2 - mod * v; return v; }();
+	static constexpr int batch = mod <= (1u << 30) ? 16 : 4;
 #if CP_GNU_X86
-#if CP_LIBRARY_AVX512
-	__attribute__((target("avx512f,avx512dq"))) static __m512i reduce512(__m512i sum) {
-		sum = _mm512_add_epi64(sum, _mm512_mul_epu32(_mm512_mul_epu32(sum, _mm512_set1_epi32(negative_inverse)), _mm512_set1_epi32(Ops::mod)));
-		sum = _mm512_srli_epi64(sum, 32);
-		for (int i = 0; i < 2; ++i) sum = _mm512_min_epu32(sum, _mm512_sub_epi32(sum, _mm512_set1_epi32(Ops::mod)));
-		return sum;
-	}
-	__attribute__((target("avx512f,avx512dq"))) static void update512(V *dst, const V *const *src, const V *coeff, int count, int first, int length) {
-		std::array<V, batch> encoded;
-		for (int k = 0; k < count; ++k) encoded[k] = uint64_t(coeff[k]) * ((uint64_t(1) << 32) % Ops::mod) % Ops::mod;
+	template <int width>
+	[[gnu::always_inline]] static inline void panel(V *dst, Rows src, const V *coeff, int count, int first, int length) {
+		typedef V D __attribute__((vector_size(width * 4)));
+		typedef uint64_t Q __attribute__((vector_size(width * 4)));
+		V enc[batch];
+		for (int k = 0; k < count; ++k) enc[k] = (uint64_t(coeff[k]) << 32) % mod;
 		int j = 0;
-		for (; j + 16 <= length; j += 16) {
-			auto x = _mm512_loadu_si512(dst + j);
-			auto even = _mm512_setzero_si512(), odd = even;
+		if constexpr (mod % 2) for (; j + width <= length; j += width) {
+			Q e{}, o{};
 			for (int k = 0; k < count; ++k) {
-				auto a = _mm512_loadu_si512(src[k] + first + j), b = _mm512_set1_epi32(Ops::mod % 2 ? encoded[k] : coeff[k]);
-				even = _mm512_add_epi64(even, _mm512_mul_epu32(a, b));
-				odd = _mm512_add_epi64(odd, _mm512_mul_epu32(_mm512_srli_epi64(a, 32), b));
+				Q a, x, y, b = Q(D{} + enc[k]);
+				__builtin_memcpy(&a, src[k] + first + j, sizeof(a));
+				Ops::wide_mul(x, a, b);
+				Ops::wide_mul(y, a >> 32, b);
+				e += x;
+				o += y;
 			}
-			if constexpr (Ops::mod % 2) even = reduce512(even), odd = reduce512(odd);
-			else even = reduce_product_avx512<Ops::mod>(even), odd = reduce_product_avx512<Ops::mod>(odd);
-			x = _mm512_add_epi32(x, _mm512_or_si512(even, _mm512_slli_epi64(odd, 32)));
-			_mm512_storeu_si512(dst + j, _mm512_min_epu32(x, _mm512_sub_epi32(x, _mm512_set1_epi32(Ops::mod))));
-		}
-		for (; j < length; ++j) {
-			uint64_t sum = dst[j];
-			for (int k = 0; k < count; ++k) sum += uint64_t(src[k][first + j]) * coeff[k];
-			dst[j] = sum % Ops::mod;
-		}
-	}
-#endif
-	__attribute__((target("avx2"))) static __m256i reduce256(__m256i sum) {
-		sum = _mm256_add_epi64(sum, _mm256_mul_epu32(_mm256_mul_epu32(sum, _mm256_set1_epi32(negative_inverse)), _mm256_set1_epi32(Ops::mod)));
-		sum = _mm256_srli_epi64(sum, 32);
-		for (int i = 0; i < 2; ++i) sum = _mm256_min_epu32(sum, _mm256_sub_epi32(sum, _mm256_set1_epi32(Ops::mod)));
-		return sum;
-	}
-	__attribute__((target("avx2"))) static void update256(V *dst, const V *const *src, const V *coeff, int count, int first, int length) {
-		std::array<V, batch> encoded;
-		for (int k = 0; k < count; ++k) encoded[k] = uint64_t(coeff[k]) * ((uint64_t(1) << 32) % Ops::mod) % Ops::mod;
-		int j = 0;
-		for (; j + 8 <= length; j += 8) {
-			auto even = _mm256_setzero_si256(), odd = even;
-			for (int k = 0; k < count; ++k) {
-				auto a = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(src[k] + first + j));
-				auto b = _mm256_set1_epi32(Ops::mod % 2 ? encoded[k] : coeff[k]);
-				even = _mm256_add_epi64(even, _mm256_mul_epu32(a, b));
-				odd = _mm256_add_epi64(odd, _mm256_mul_epu32(_mm256_srli_epi64(a, 32), b));
-			}
-			if constexpr (Ops::mod % 2) {
-				even = reduce256(even), odd = reduce256(odd);
-				auto value = _mm256_add_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(dst + j)), _mm256_or_si256(even, _mm256_slli_epi64(odd, 32)));
-				_mm256_storeu_si256(reinterpret_cast<__m256i *>(dst + j), _mm256_min_epu32(value, _mm256_sub_epi32(value, _mm256_set1_epi32(Ops::mod))));
+			D r = D((e >> 32) | (o & 0xffffffff00000000ULL)), d;
+			auto split = [&](Q &v) __attribute__((always_inline)) {
+				Q t;
+				Ops::wide_mul(t, v, Q(D{} + inv32));
+				Ops::wide_mul(v, t, Q(D{} + mod));
+			};
+			split(e);
+			split(o);
+			D v = D{} + mod - D((e >> 32) | (o & 0xffffffff00000000ULL));
+			__builtin_memcpy(&d, dst + j, sizeof(d));
+			if constexpr (mod <= (1u << 30)) {
+				Ops::reduce(r, 2 * mod);
+				r += d + v;
+				Ops::reduce(r, 2 * mod);
 			} else {
-				uint64_t x[4], y[4];
-				_mm256_storeu_si256(reinterpret_cast<__m256i *>(x), even);
-				_mm256_storeu_si256(reinterpret_cast<__m256i *>(y), odd);
-				for (int k = 0; k < 4; ++k) {
-					dst[j + 2 * k] = (x[k] + dst[j + 2 * k]) % Ops::mod;
-					dst[j + 2 * k + 1] = (y[k] + dst[j + 2 * k + 1]) % Ops::mod;
-				}
+				Ops::reduce(r, mod);
+				r += v;
+				Ops::reduce(r, mod);
+				r += d;
 			}
+			Ops::reduce(r, mod);
+			__builtin_memcpy(dst + j, &r, sizeof(r));
 		}
-		for (; j < length; ++j) {
-			uint64_t sum = dst[j];
-			for (int k = 0; k < count; ++k) sum += uint64_t(src[k][first + j]) * coeff[k];
-			dst[j] = sum % Ops::mod;
-		}
+		if (j < length) (width == 16 && j + 8 <= length ? update256 : scalar)(dst + j, src, coeff, count, first + j, length - j);
+	}
+	[[gnu::target("avx2")]] static void update256(V *dst, Rows src, const V *coeff, int count, int first, int length) {
+		panel<8>(dst, src, coeff, count, first, length);
+	}
+#if CP_LIBRARY_AVX512
+	[[gnu::target("avx512f")]] static void update512(V *dst, Rows src, const V *coeff, int count, int first, int length) {
+		panel<16>(dst, src, coeff, count, first, length);
 	}
 #endif
-	static void update(V *dst, const V *const *src, const V *coeff, int count, int first, int length) {
-		if (!count || !length || std::none_of(coeff, coeff + count, [](V x) { return x != 0; })) return;
-		if (count == 1) { if (coeff[0]) Ops::axpy(dst, src[0] + first, length, coeff[0]); return; }
+#endif
+	[[gnu::noinline]] static void update(V *dst, Rows src, const V *coeff, int count, int first, int length) {
+		if (!length || std::none_of(coeff, coeff + count, [](V x) { return x != 0; })) return;
+		if (count == 1) return Ops::axpy(dst, src[0] + first, length, coeff[0]);
 #if CP_GNU_X86
 #if CP_LIBRARY_AVX512
-		if (length >= 32 && avx512_product()) { update512(dst, src, coeff, count, first, length); return; }
+		if (length >= 32 && avx512_product()) return update512(dst, src, coeff, count, first, length);
 #endif
-		if (length >= 16 && avx2()) { update256(dst, src, coeff, count, first, length); return; }
+		if (length >= 16 && avx2()) return update256(dst, src, coeff, count, first, length);
 #endif
+		scalar(dst, src, coeff, count, first, length);
+	}
+	static void scalar(V *dst, Rows src, const V *coeff, int count, int first, int length) {
 		for (int j = 0; j < length; ++j) {
 			uint64_t sum = dst[j];
 			for (int k = 0; k < count; ++k) sum += uint64_t(src[k][first + j]) * coeff[k];
-			dst[j] = sum % Ops::mod;
+			dst[j] = sum % mod;
 		}
 	}
+#if CP_GCC_LINUX64
+#if defined(__AVX512F__)
+	static constexpr int lanes = 16;
+#else
+	static constexpr int lanes = 8;
+#endif
+	typedef V U __attribute__((vector_size(lanes * 4), aligned(1), may_alias));
+	typedef uint64_t X __attribute__((vector_size(lanes * 4)));
+	[[gnu::target("avx2")]] static X pair(X x) {
+		asm("vpmuldq {%2,%1,%0|%0,%1,%2}" : "=v"(x) : "v"(x), "v"(x >> 32));
+		return x;
+	}
+	[[gnu::target("avx2")]] static X mont(X x) {
+		X t;
+		Ops::wide_mul(t, x, X{} + inv32);
+		Ops::wide_mul(t, t, X{} + mod);
+		return x - t;
+	}
+	[[gnu::target("avx2")]] static U centered(const V *a) {
+		U x = *reinterpret_cast<const U *>(a);
+		return x - ((x > mod / 2) & mod);
+	}
+	[[gnu::target("avx2")]] static int update_rows(V *a, int n, int stride, Rows src, V **f, int first) {
+		constexpr int tile = 512;
+		const int start = first;
+		first -= (first - stride) & (lanes - 1);
+		const int len = stride - first;
+		n -= n % 4;
+		for (int k = 0; k < batch; ++k) Ops::scale(f[k], n, (1ULL << 32) % mod);
+		for (int l = 0; l < len; l += tile) {
+			X b[tile / lanes][batch + 2];
+			int cols = min(tile, len - l) / lanes;
+			for (int j = 0; j < cols; ++j) {
+				X *y = b[j];
+				y[batch] = y[batch + 1] = X{};
+				int at = first + l + lanes * j;
+				U mask;
+				for (int i = 0; i < lanes; ++i) mask[i] = -V(at + i >= start);
+				for (int k = 0; k < batch; k += 2) {
+					U x = centered(src[k] + at) & mask, z = centered(src[k + 1] + at) & mask;
+					asm("vpunpckldq {%2,%1,%0|%0,%1,%2}" : "=v"(y[k]) : "v"(z), "v"(x));
+					asm("vpunpckhdq {%2,%1,%0|%0,%1,%2}" : "=v"(y[k + 1]) : "v"(z), "v"(x));
+					for (int v = 0; v < 2; ++v) y[batch + v] += pair(y[k + v]);
+				}
+			}
+			for (int i = 0; i < n; i += 4) {
+				int r[4][batch];
+				V any = 0;
+				int64_t sum[4]{};
+				for (int u = 0; u < 4; ++u) {
+					for (int k = 0; k < batch; ++k) any |= (r[u][k] = center<mod>(f[k][i + u]));
+					for (int k = 0; k < batch; k += 2) sum[u] += int64_t(r[u][k]) * r[u][k + 1];
+				}
+				if (!any) continue;
+				for (int j = 0; j < cols; ++j) {
+					X *y = b[j], s[4][2];
+					for (int u = 0; u < 4; ++u)
+						for (int v = 0; v < 2; ++v) s[u][v] = X{} - uint64_t(sum[u]) - y[batch + v];
+#pragma GCC unroll 2
+					for (int k = 0; k < batch; k += 2)
+						for (int u = 0; u < 4; ++u) {
+							uint64_t w;
+							__builtin_memcpy(&w, r[u] + k, 8);
+							for (int v = 0; v < 2; ++v) s[u][v] += pair(X(U(X{} + w) + U(y[k + v])));
+						}
+					for (int u = 0; u < 4; ++u) {
+						U *to = reinterpret_cast<U *>(a + size_t(i + u) * stride + first + l + j * lanes);
+						alignas(lanes * 4) U x;
+						asm("vshufps {$221,%2,%1,%0|%0,%1,%2,221}" : "=v"(x) : "v"(mont(s[u][0])), "v"(mont(s[u][1])));
+						x += *to + 2 * mod;
+						Ops::reduce(x, 2 * mod);
+						Ops::reduce(x, mod);
+						*to = x;
+					}
+				}
+			}
+		}
+		return n;
+	}
+#endif
+	static void update_many(V *a, int n, int stride, Rows src, V **f, int first, int count) {
+		int next = 0;
+		V c[batch];
+#if CP_GCC_LINUX64
+		if constexpr (mod < (1u << 30) && mod % 2)
+			if (first >= (stride & (lanes - 1)) && count == batch && stride - first >= 24 && n >= 16 && avx2())
+				next = update_rows(a, n, stride, src, f, first);
+#endif
+		for (int i = next; i < n; ++i) {
+			for (int k = 0; k < count; ++k) c[k] = f[k][i];
+			update(a + size_t(i) * stride + first, src, c, count, first, stride - first);
+		}
+	}
+	template <bool det_only = false>
 	static Elimination<Ops> run(vector<V> &a, int h, int stride, int columns, bool reduced) {
+		auto at = [&](size_t i) { return a.data() + i * stride; };
 		Elimination<Ops> result;
 		result.pivots.reserve(min(h, columns));
-		vector<std::array<V, batch>> factors(h);
-		std::array<const V *, batch> source;
+		vector<V> factors(size_t(h) * batch);
+		V *f[batch], c[batch];
+		const V *src[batch];
 		int rank = 0;
 		for (int first = 0; first < columns && rank < h; first += batch) {
 			int end = min(columns, first + batch), start = rank;
+			V active = 0;
 			for (int col = first; col < end && rank < h; ++col) {
-				int p = rank;
-				while (p < h && !a[size_t(p) * stride + col]) ++p;
-				if (p == h) continue;
-				V *row = a.data() + size_t(rank) * stride;
+				int p = rank, done = rank - start;
+				V *v = f[done] = factors.data() + size_t(done) * h;
+				for (int i = rank; i < h; ++i) v[i] = det_only ? at(i)[col] : std::exchange(at(i)[col], V{});
+				if (active) {
+					for (int k = 0; k < done; ++k) c[k] = src[k][col];
+					update(v + rank, f, c, done, rank, h - rank);
+				}
+				while (p < h && !v[p]) ++p;
+				if (p == h) {
+					if constexpr (det_only) return {{}, 0};
+					continue;
+				}
+				V *row = at(rank);
 				if (p != rank) {
-					std::swap_ranges(row, row + stride, a.data() + size_t(p) * stride);
-					std::swap(factors[p], factors[rank]);
+					std::swap_ranges(row + col + 1, row + stride, at(p) + col + 1);
 					result.determinant = Ops::neg(result.determinant);
 				}
-				update(row + end, source.data(), factors[rank].data(), rank - start, end, stride - end);
-				result.determinant = Ops::mul(result.determinant, row[col]);
-				Ops::scale(row + col + 1, stride - col - 1, Ops::inv(row[col]));
-				row[col] = 1;
-				source[rank - start] = row;
-				for (int i = rank + 1; i < h; ++i) {
-					V *dst = a.data() + size_t(i) * stride;
-					V x = factors[i][rank - start] = Ops::neg(dst[col]);
-					if (x) Ops::axpy(dst + col + 1, row + col + 1, end - col - 1, x);
-					dst[col] = 0;
+				V pivot = std::exchange(v[p], v[rank]);
+				if (active) {
+					for (int k = 0; k < done; ++k) c[k] = std::exchange(f[k][p], f[k][rank]);
+					update(row + col + 1, src, c, done, col + 1, stride - col - 1);
 				}
+				result.determinant = Ops::mul(result.determinant, pivot);
+				V inv = Ops::inv(pivot);
+				Ops::scale(row + col + 1, stride - col - 1, det_only ? Ops::neg(inv) : inv);
+				row[col] = 1;
+				src[done] = row;
+				if constexpr (det_only) active = active || std::any_of(v + rank + 1, v + h, [](V x) { return x; });
+				else for (int i = rank + 1; i < h; ++i) active |= (v[i] = Ops::neg(v[i]));
 				result.pivots.push_back(col);
 				++rank;
 			}
-			for (int i = rank; i < h; ++i) update(a.data() + size_t(i) * stride + end, source.data(), factors[i].data(), rank - start, end, stride - end);
+			if (!active) continue;
+			int count = rank - start;
+			for (int k = 0; k < count; ++k) f[k] += rank;
+			update_many(at(rank), h - rank, stride, src, f, end, count);
 		}
 		bool full = rank == columns;
 		if (reduced) for (int end = rank; end > 0;) {
 			int start = std::max(0, end - batch);
 			for (int k = end - 1; k >= start; --k) {
 				int col = result.pivots[k], first = full ? columns : col + 1;
-				const V *row = a.data() + size_t(k) * stride;
+				const V *row = at(k);
 				for (int i = start; i < k; ++i) {
-					V *dst = a.data() + size_t(i) * stride;
+					V *dst = at(i);
 					if (V x = dst[col]) Ops::axpy(dst + first, row + first, stride - first, Ops::neg(x));
 					dst[col] = 0;
 				}
 			}
 			int first = full ? columns : result.pivots[start] + 1;
-			for (int k = start; k < end; ++k) source[k - start] = a.data() + size_t(k) * stride;
+			for (int k = start; k < end; ++k) src[k - start] = at(k);
 			for (int i = 0; i < start; ++i) {
-				V *dst = a.data() + size_t(i) * stride;
-				for (int k = start; k < end; ++k) factors[i][k - start] = Ops::neg(dst[result.pivots[k]]);
-				update(dst + first, source.data(), factors[i].data(), end - start, first, stride - first);
+				V *dst = at(i);
+				for (int k = start; k < end; ++k) c[k - start] = Ops::neg(dst[result.pivots[k]]);
+				update(dst + first, src, c, end - start, first, stride - first);
 				for (int k = start; k < end; ++k) dst[result.pivots[k]] = 0;
 			}
 			end = start;
@@ -898,6 +984,9 @@ struct ModularElimination {
 		return result;
 	}
 };
+#if CP_GCC_X86
+#pragma GCC pop_options
+#endif
 }
 
 
@@ -909,7 +998,6 @@ struct ModularElimination {
 
 
 
-#include <bit>
 #line 6 "components/matrix_series.hpp"
 
 namespace matrix_detail {
@@ -970,11 +1058,14 @@ template <class T> using DefaultMatrixArithmetic = FastMatrixArithmetic<T>;
 template <class T, class Arithmetic = matrix_detail::DefaultMatrixArithmetic<T>>
 class [[nodiscard, gnu::warn_unused]] Matrix {
 	static_assert(!std::is_same_v<T, bool>);
-	friend std::optional<std::pair<T, std::vector<T>>> matrix_detail::block_inverse<T>(const std::vector<T> &, int, bool);
+	using Eps = long double;
+	using Vec = std::vector<T>;
+	using Echelon = std::pair<Matrix, std::vector<int>>;
+	friend std::optional<std::pair<T, Vec>> matrix_detail::block_inverse<T>(const Vec &, int, bool);
 	int h = 0, w = 0;
-	std::vector<T> a;
-	Matrix(std::vector<T> &&values, int rows, int cols) : h(rows), w(cols), a(std::move(values)) {}
-	std::pair<T, std::vector<int>> reduce(int columns, bool reduced, long double eps) {
+	Vec a;
+	Matrix(Vec &&values, int rows, int cols) : h(rows), w(cols), a(std::move(values)) {}
+	std::pair<T, std::vector<int>> reduce(int columns, bool reduced, Eps eps) {
 		assert(eps >= 0);
 		return Arithmetic::field(a, [&]<class Ops>(auto &work) {
 			auto res = [&] {
@@ -985,13 +1076,13 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 			return std::pair{T(res.determinant), std::move(res.pivots)};
 		});
 	}
-	static std::vector<std::vector<T>> nullspace(const Matrix &r, const std::vector<int> &piv, int vars) {
+	static std::vector<Vec> nullspace(const Matrix &r, const std::vector<int> &piv, int vars) {
 		std::vector<bool> pivot(vars);
 		for (int p : piv) pivot[p] = true;
-		std::vector<std::vector<T>> basis;
+		std::vector<Vec> basis;
 		basis.reserve(vars - piv.size());
 		for (int col = 0; col < vars; ++col) if (!pivot[col]) {
-			std::vector<T> v(vars, T(0));
+			Vec v(vars, T(0));
 			v[col] = T{1};
 			for (int i = 0; i < int(piv.size()); ++i) v[piv[i]] = -r(i, col);
 			basis.push_back(std::move(v));
@@ -1003,21 +1094,24 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		assert(h == w && w <= std::numeric_limits<int>::max() / 2);
 		Matrix work(h, w * 2);
 		for (int i = 0; i < h; ++i) {
-			std::copy((*this)[i].begin(), (*this)[i].end(), work[i].begin());
+			std::ranges::copy((*this)[i], work[i].begin());
 			work(i, w + i) = T{1};
 		}
 		return work;
 	}
 
-	std::pair<T, int> summary(long double eps) const {
+	template <bool det_only = false>
+	std::pair<T, int> summary(Eps eps) const {
 		assert(eps >= 0);
-		if constexpr (requires { Arithmetic::summary(a, h, w); }) return Arithmetic::summary(a, h, w);
+		if constexpr (requires { Arithmetic::template summary<det_only>(a, h, w); })
+			return Arithmetic::template summary<det_only>(a, h, w);
+		else if constexpr (requires { Arithmetic::summary(a, h, w); }) return Arithmetic::summary(a, h, w);
 		else {
 			auto [d, piv] = Matrix(*this).reduce(w, false, eps);
 			return {d, int(piv.size())};
 		}
 	}
-	std::pair<Matrix, std::vector<int>> echelon(bool reduced, long double eps) const {
+	Echelon echelon(bool reduced, Eps eps) const {
 		Matrix work = *this;
 		auto piv = work.reduce(w, reduced, eps).second;
 		return {std::move(work), std::move(piv)};
@@ -1026,7 +1120,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
   public:
 	using value_type = T;
 	using Solution = LinearSolution<T>;
-	static constexpr long double default_epsilon = std::is_floating_point_v<T> ? 1e-12L : 0;
+	static constexpr Eps default_epsilon = std::is_floating_point_v<T> ? 1e-12L : 0;
 	Matrix() = default;
 	explicit Matrix(int n) : Matrix(n, n) {}
 	Matrix(int rows, int columns, T value = T(0)) : h(rows), w(columns) {
@@ -1037,13 +1131,13 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		int i = 0;
 		for (const auto &row : values) {
 			assert(int(row.size()) == w);
-			std::copy(row.begin(), row.end(), (*this)[i++].begin());
+			std::ranges::copy(row, (*this)[i++].begin());
 		}
 	}
-	[[nodiscard]] explicit Matrix(const std::vector<std::vector<T>> &values) : Matrix(int(values.size()), values.empty() ? 0 : int(values[0].size())) {
+	[[nodiscard]] explicit Matrix(const std::vector<Vec> &values) : Matrix(int(values.size()), values.empty() ? 0 : int(values[0].size())) {
 		for (int i = 0; i < h; ++i) {
 			assert(int(values[i].size()) == w);
-			std::copy(values[i].begin(), values[i].end(), (*this)[i].begin());
+			std::ranges::copy(values[i], (*this)[i].begin());
 		}
 	}
 	Matrix(const Matrix &) = default;
@@ -1059,10 +1153,10 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 	[[nodiscard]] bool empty() const { return !h || !w; }
 	[[nodiscard]] T *data() { return a.data(); }
 	[[nodiscard]] const T *data() const { return a.data(); }
-	[[nodiscard]] std::span<T> operator[](int i) { assert(0 <= i && i < h); return {w ? a.data() + std::size_t(i) * w : a.data(), std::size_t(w)}; }
-	[[nodiscard]] std::span<const T> operator[](int i) const { assert(0 <= i && i < h); return {w ? a.data() + std::size_t(i) * w : a.data(), std::size_t(w)}; }
-	[[nodiscard]] T &operator()(int i, int j) { assert(0 <= i && i < h && 0 <= j && j < w); return a[std::size_t(i) * w + j]; }
-	[[nodiscard]] const T &operator()(int i, int j) const { assert(0 <= i && i < h && 0 <= j && j < w); return a[std::size_t(i) * w + j]; }
+	[[nodiscard]] std::span<T> operator[](int i) { assert(0 <= i && i < h); return std::span(a).subspan(std::size_t(i) * w, w); }
+	[[nodiscard]] std::span<const T> operator[](int i) const { assert(0 <= i && i < h); return std::span(a).subspan(std::size_t(i) * w, w); }
+	[[nodiscard]] T &operator()(int i, int j) { assert(0 <= j && j < w); return (*this)[i][j]; }
+	[[nodiscard]] const T &operator()(int i, int j) const { assert(0 <= j && j < w); return (*this)[i][j]; }
 	[[nodiscard]] bool operator==(const Matrix &) const = default;
 	static Matrix identity(int n) {
 		Matrix res(n);
@@ -1097,7 +1191,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 	friend Matrix operator*(Matrix a, T x) { a *= x; return a; }
 	friend Matrix operator*(T x, Matrix a) { a *= x; return a; }
 	friend Matrix operator/(Matrix a, T x) { a /= x; return a; }
-	[[nodiscard]] std::vector<T> operator*(const std::vector<T> &v) const {
+	[[nodiscard]] Vec operator*(const Vec &v) const {
 		assert(int(v.size()) == w);
 		return Arithmetic::multiply(a, v, h, w, 1);
 	}
@@ -1105,9 +1199,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		assert(h == w);
 		if (!k) return identity(h);
 		if (k == 1) return *this;
-		if (auto power = Arithmetic::power(a, h, k)) {
-			return Matrix(std::move(*power), h, h);
-		}
+		if (auto power = Arithmetic::power(a, h, k)) return Matrix(std::move(*power), h, h);
 		Matrix x = *this;
 		for (; !(k & 1); k >>= 1) x *= x;
 		if (k == 1) return x;
@@ -1143,20 +1235,20 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		return res;
 	}
 	[[nodiscard]] T trace() const { assert(h == w); T res = T(0); for (int i = 0; i < h; ++i) res += (*this)(i, i); return res; }
-	[[nodiscard]] T det(long double eps = default_epsilon) const {
+	[[nodiscard]] T det(Eps eps = default_epsilon) const {
 		assert(h == w);
 		if constexpr (matrix_detail::integer<T>) {
 			return matrix_detail::integer_determinant(a, h);
 		} else {
-			auto [value, r] = summary(eps);
+			auto [value, r] = summary<true>(eps);
 			return r == h ? value : T(0);
 		}
 	}
-	[[nodiscard]] int rank(long double eps = default_epsilon) const { return summary(eps).second; }
-	[[nodiscard]] std::pair<Matrix, std::vector<int>> row_echelon(long double eps = default_epsilon) const { return echelon(false, eps); }
-	[[nodiscard]] std::pair<Matrix, std::vector<int>> rref(long double eps = default_epsilon) const { return echelon(true, eps); }
+	[[nodiscard]] int rank(Eps eps = default_epsilon) const { return summary(eps).second; }
+	[[nodiscard]] Echelon row_echelon(Eps eps = default_epsilon) const { return echelon(false, eps); }
+	[[nodiscard]] Echelon rref(Eps eps = default_epsilon) const { return echelon(true, eps); }
 
-	[[nodiscard]] std::optional<Matrix> inverse(long double eps = default_epsilon) const {
+	[[nodiscard]] std::optional<Matrix> inverse(Eps eps = default_epsilon) const {
 		assert(h == w && eps >= 0);
 		if constexpr (requires { Arithmetic::inverse(a, h, false); }) if (auto fast = Arithmetic::inverse(a, h, false)) {
 			if (fast->second.empty()) return std::nullopt;
@@ -1166,24 +1258,24 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		if (res.h != h) return std::nullopt;
 		return res;
 	}
-	[[nodiscard]] std::vector<std::vector<T>> kernel(long double eps = default_epsilon) const {
+	[[nodiscard]] std::vector<Vec> kernel(Eps eps = default_epsilon) const {
 		auto [work, piv] = rref(eps);
 		return nullspace(work, piv, w);
 	}
-	[[nodiscard]] std::optional<LinearSolution<T>> solve(const std::vector<T> &b, long double eps = default_epsilon) const {
+	[[nodiscard]] std::optional<Solution> solve(const Vec &b, Eps eps = default_epsilon) const {
 		assert(int(b.size()) == h && w < std::numeric_limits<int>::max());
 		Matrix work(h, w + 1);
 		for (int i = 0; i < h; ++i) {
-			std::copy((*this)[i].begin(), (*this)[i].end(), work[i].begin());
+			std::ranges::copy((*this)[i], work[i].begin());
 			work(i, w) = b[i];
 		}
 		auto piv = work.reduce(w, true, eps).second;
 		for (int i = int(piv.size()); i < h; ++i) if (!matrix_detail::Field<T>::zero(work(i, w), eps)) return std::nullopt;
-		LinearSolution<T> res{std::vector<T>(w, T(0)), nullspace(work, piv, w)};
+		Solution res{Vec(w, T(0)), nullspace(work, piv, w)};
 		for (int i = 0; i < int(piv.size()); ++i) res.particular[piv[i]] = work(i, w);
 		return res;
 	}
-	[[nodiscard]] std::vector<T> characteristic_polynomial(long double eps = default_epsilon) const {
+	[[nodiscard]] Vec characteristic_polynomial(Eps eps = default_epsilon) const {
 		assert(h == w && eps >= 0);
 		if constexpr (requires { Arithmetic::characteristic(a, h); })
 			if (auto res = Arithmetic::characteristic(a, h)) return std::move(*res);
@@ -1191,7 +1283,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		return Arithmetic::field(work, [&]<class Ops>(auto &b) {
 			using V = typename Ops::V;
 			auto at = [&](int i, int j) -> V& { return b[std::size_t(i) * w + j]; };
-			std::vector<V> factors;
+			std::vector<V> factors(Arithmetic::modular ? h : 0);
 			for (int k = 1; k < h; ++k) {
 				int pivot = -1;
 				for (int i = k; i < h; ++i) if (!Ops::zero(at(i, k - 1), eps)
@@ -1202,22 +1294,26 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 					for (int i = 0; i < h; ++i) std::swap(at(i, k), at(i, pivot));
 				}
 				V inverse = Ops::inv(at(k, k - 1));
-				if constexpr (requires { Arithmetic::template hessenberg<Ops>(b, h, k, inverse, factors); })
-					if (Arithmetic::template hessenberg<Ops>(b, h, k, inverse, factors)) continue;
-
+				[[maybe_unused]] bool any = false;
 				for (int i = k + 1; i < h; ++i) {
 					V factor = Ops::mul(at(i, k - 1), inverse);
+					if constexpr (Arithmetic::modular) factors[i] = factor;
 					if (Ops::zero(factor, eps)) continue;
+					any = true;
 					Ops::axpy(b.data() + std::size_t(i) * w + k, b.data() + std::size_t(k) * w + k, w - k, Ops::neg(factor));
 					at(i, k - 1) = V(0);
-					for (int j = 0; j < h; ++j) at(j, k) = Ops::add(at(j, k), Ops::mul(factor, at(j, i)));
+					if constexpr (!Arithmetic::modular)
+						for (int j = 0; j < h; ++j) at(j, k) = Ops::add(at(j, k), Ops::mul(factor, at(j, i)));
 				}
+				if constexpr (Arithmetic::modular) if (any)
+					for (int j = 0; j < h; ++j)
+						at(j, k) = Ops::add(at(j, k), Ops::dot(&at(j, k) + 1, factors.data() + k + 1, h - k - 1));
 			}
 			std::vector<std::vector<V>> p(h + 1);
 			p[0] = {V(1)};
 			for (int n = 1; n <= h; ++n) {
 				p[n].assign(n + 1, V(0));
-				std::copy(p[n - 1].begin(), p[n - 1].end(), p[n].begin() + 1);
+				std::ranges::copy(p[n - 1], p[n].begin() + 1);
 				Ops::axpy(p[n].data(), p[n - 1].data(), n, Ops::neg(at(n - 1, n - 1)));
 				V product = 1;
 				for (int i = n - 2; i >= 0; --i) {
@@ -1226,12 +1322,12 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 					Ops::axpy(p[n].data(), p[i].data(), i + 1, Ops::neg(factor));
 				}
 			}
-			std::vector<T> res(h + 1);
+			Vec res(h + 1);
 			for (int i = 0; i <= h; ++i) res[i] = T(p[h][i]);
 			return res;
 		});
 	}
-	Matrix adjugate(long double eps = default_epsilon) const {
+	Matrix adjugate(Eps eps = default_epsilon) const {
 		assert(h == w && eps >= 0);
 		if constexpr (requires { Arithmetic::inverse(a, h, true); }) if (auto fast = Arithmetic::inverse(a, h, true)) {
 			return Matrix(std::move(fast->second), h, h);
@@ -1240,7 +1336,7 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 	}
   private:
 	template <bool Adj>
-	std::pair<T, Matrix> gaussian(long double eps) const {
+	std::pair<T, Matrix> gaussian(Eps eps) const {
 		auto work = augment();
 		auto [det, piv] = work.reduce(w, true, eps);
 		if (int(piv.size()) == h) {
@@ -1272,9 +1368,9 @@ namespace matrix_detail {
 template <class T>
 struct GaussianMatrixArithmetic {
 	static constexpr bool modular = small_modint<T>;
-	template <class Ops>
+	template <class Ops, bool det_only = false>
 	static auto eliminate(vector<typename Ops::V> &a, int h, int stride, int columns, bool reduced, long double eps) {
-		if constexpr (modular) if (h >= 32 && columns >= 32) return ModularElimination<Ops>::run(a, h, stride, columns, reduced);
+		if constexpr (modular) if (h >= 32 && columns >= 32) return ModularElimination<Ops>::template run<det_only>(a, h, stride, columns, reduced);
 		return matrix_detail::eliminate<Ops, modular>(a, h, stride, columns, reduced, eps);
 	}
 	template <class F>
@@ -1733,77 +1829,91 @@ public:
 namespace fast_io_detail { struct BulkInput; struct BulkOutput; }
 
 class FastInput {
+	using byte = unsigned char;
 	friend struct fast_io_detail::BulkInput;
-	static constexpr std::size_t capacity = 1 << 16;
+	static constexpr std::size_t cap = 1 << 16;
 	FILE *file = nullptr;
-	std::unique_ptr<char[]> buffer;
+	std::unique_ptr<char[]> buf;
 	const char *current = "", *end = current;
 	std::string scratch;
-	void *mapping = nullptr;
-	std::size_t mapped_size = 0;
+	char local[64];
+	void *map = nullptr;
+	std::size_t mapped = 0;
 	bool refill() {
 		if (!file) return false;
-		std::size_t n = std::fread(buffer.get(), 1, capacity, file);
-		current = buffer.get();
+		auto n = std::fread(buf.get(), 1, cap, file);
+		current = buf.get();
 		end = current + n;
 		return n;
+	}
+	bool skip() {
+		do {
+			while (current != end && byte(*current) <= ' ') ++current;
+			if (current != end) return true;
+		} while (refill());
+		return false;
 	}
 	static const char *scan(const char *p, const char *end) {
 		while (end - p >= 8) {
 			std::uint64_t x;
 			std::memcpy(&x, p, 8);
-			const auto spaces = (x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL;
-			if (spaces) {
-				if constexpr (std::endian::native == std::endian::little) return p + std::countr_zero(spaces) / 8;
+			const auto mask = (x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL;
+			if (mask) {
+				if constexpr (std::endian::native == std::endian::little) return p + std::countr_zero(mask) / 8;
 				break;
 			}
 			p += 8;
 		}
-		while (p != end && static_cast<unsigned char>(*p) > ' ') ++p;
+		while (p != end && byte(*p) > ' ') ++p;
 		return p;
 	}
-
 public:
 	explicit FastInput(FILE *input = stdin) {
 #if defined(__unix__) || defined(__APPLE__)
-		struct stat status;
+		struct stat st;
 		int fd = fileno(input);
 		auto offset = ftello(input);
-		if (fd >= 0 && offset >= 0 && !fstat(fd, &status) && S_ISREG(status.st_mode) && status.st_size > offset) {
-			mapped_size = status.st_size;
-			mapping = mmap(nullptr, mapped_size, PROT_READ, MAP_PRIVATE, fd, 0);
-			if (mapping != MAP_FAILED) {
-				current = static_cast<const char *>(mapping) + offset;
-				end = static_cast<const char *>(mapping) + mapped_size;
+		if (fd >= 0 && offset >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > offset) {
+			auto n = st.st_size - offset;
+			if (n <= 16384) {
+				if (n > off_t(sizeof local)) buf.reset(new char[n]);
+				char *p = buf ? buf.get() : local;
+				if (pread(fd, p, n, offset) == n) {
+					current = p;
+					end = p + n;
+					return;
+				}
+			}
+			mapped = st.st_size;
+			map = mmap(nullptr, mapped, PROT_READ, MAP_PRIVATE, fd, 0);
+			if (map != MAP_FAILED) {
+				current = static_cast<const char *>(map) + offset;
+				end = current + n;
 				return;
 			}
-			mapping = nullptr;
+			map = nullptr;
 		}
 #endif
 		file = input;
-		buffer = std::make_unique_for_overwrite<char[]>(capacity);
+		buf.reset(new char[cap]);
 	}
 	explicit FastInput(std::string_view input) : current(input.empty() ? "" : input.data()), end(current + input.size()) {}
 	FastInput(const FastInput &) = delete;
 	FastInput &operator=(const FastInput &) = delete;
 	~FastInput() {
 #if defined(__unix__) || defined(__APPLE__)
-		if (mapping) munmap(mapping, mapped_size);
+		if (map) munmap(map, mapped);
 #endif
 	}
 	std::string_view token() {
-		while (true) {
-			while (current != end && static_cast<unsigned char>(*current) <= ' ') ++current;
-			if (current != end) break;
-			if (!refill()) return {};
-		}
+		if (!skip()) return {};
 		const char *begin = current;
 		current = scan(current, end);
 		if (current != end || !file) return {begin, std::size_t(current - begin)};
 		scratch.assign(begin, end);
 		while (refill()) {
 			current = scan(current, end);
-			scratch.append(buffer.get(), std::size_t(current - buffer.get()));
+			scratch.append(buf.get(), current - buf.get());
 			if (current != end) break;
 		}
 		return scratch;
@@ -1811,11 +1921,7 @@ public:
 	template <class T>
 	bool read(T &value) {
 		if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool>) {
-			while (true) {
-				while (current != end && static_cast<unsigned char>(*current) <= ' ') ++current;
-				if (current != end) break;
-				if (!refill()) return false;
-			}
+			if (!skip()) return false;
 			if constexpr (std::is_unsigned_v<T> && sizeof(T) == 4 && std::endian::native == std::endian::little) {
 				if (end - current >= 11) {
 					std::uint64_t x;
@@ -1826,9 +1932,9 @@ public:
 						x = (x * 100 + (x >> 16)) & 0x0000ffff0000ffffULL;
 						std::uint64_t v = std::uint32_t(x * 10000 + (x >> 32));
 						int n = 8;
-						for (; n < 10 && static_cast<unsigned char>(current[n]) - unsigned('0') < 10; ++n)
+						for (; n < 10 && byte(current[n]) - unsigned('0') < 10; ++n)
 							v = v * 10 + (current[n] - '0');
-						if (static_cast<unsigned char>(current[n]) <= ' ' && v <= 0xffffffffULL) {
+						if (byte(current[n]) <= ' ' && v <= 0xffffffffULL) {
 							current += n;
 							value = T(v);
 							return true;
@@ -1836,11 +1942,11 @@ public:
 					}
 				}
 			}
-			T parsed{};
-			auto result = std::from_chars(current, end, parsed);
-			if (result.ec == std::errc{} && (result.ptr != end ? static_cast<unsigned char>(*result.ptr) <= ' ' : !file)) {
+			T v{};
+			auto result = std::from_chars(current, end, v);
+			if (result.ec == std::errc{} && (result.ptr != end ? byte(*result.ptr) <= ' ' : !file)) {
 				current = result.ptr;
-				value = parsed;
+				value = v;
 				return true;
 			}
 		}
@@ -1867,18 +1973,21 @@ class FastOutput {
 		return table;
 	}();
 	FILE *file;
-	std::unique_ptr<char[]> buffer = std::make_unique_for_overwrite<char[]>(1 << 16);
-	std::size_t capacity = 1 << 16, length = 0;
+	char local[128], *data = local;
+	std::unique_ptr<char[]> heap;
+	std::size_t cap = sizeof local, length = 0;
 	char *reserve(std::size_t n) {
-		if (n > capacity - length) {
-			if (!flush()) throw std::runtime_error("output failed");
-			if (n > capacity) {
-				std::size_t next = std::max(n, 2 * capacity);
-				buffer = std::make_unique_for_overwrite<char[]>(next);
-				capacity = next;
+		if (n > cap - length) [[unlikely]] {
+			if ((heap || n > 65536 - length) && !flush()) throw std::runtime_error("output failed");
+			if (!heap || n > cap) {
+				auto size = std::max(n, heap ? 2 * cap : std::size_t(65536) << (n > 65536));
+				heap.reset(new char[size]);
+				cap = size;
+				if (length) std::memcpy(heap.get(), local, length);
+				data = heap.get();
 			}
 		}
-		return buffer.get() + length;
+		return data + length;
 	}
 
 public:
@@ -1889,9 +1998,9 @@ public:
 	bool flush() {
 		std::size_t offset = 0;
 		while (offset < length) {
-			auto n = std::fwrite(buffer.get() + offset, 1, length - offset, file);
+			auto n = std::fwrite(data + offset, 1, length - offset, file);
 			if (!n) {
-				std::memmove(buffer.get(), buffer.get() + offset, length - offset);
+				std::memmove(data, data + offset, length - offset);
 				length -= offset;
 				return false;
 			}
@@ -1907,9 +2016,9 @@ public:
 		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
-		__uint128_t magnitude = __uint128_t(value);
-		if (value < 0) write('-'), magnitude = 0 - magnitude;
-		write(magnitude);
+		__uint128_t mag = __uint128_t(value);
+		if (value < 0) write('-'), mag = 0 - mag;
+		write(mag);
 	}
 	void write(std::string_view s) {
 		char *out = reserve(s.size());
@@ -2186,8 +2295,9 @@ struct BulkInput {
 			const char *p = in.current;
 			while (p != in.end && static_cast<unsigned char>(*p) <= ' ') ++p;
 			while (chunks && count - done >= 1024 && in.end - p >= 1088) {
-				if (!scratch) scratch = std::make_unique_for_overwrite<unsigned[]>(4 * kCapacity);
-				unsigned *const out[4] = {scratch.get(), scratch.get() + kCapacity, scratch.get() + 2 * kCapacity, scratch.get() + 3 * kCapacity};
+				const auto stride = std::min(kCapacity, count / 4 * 2 + 66);
+				if (!scratch) scratch = std::make_unique_for_overwrite<unsigned[]>(4 * stride);
+				unsigned *const out[4] = {scratch.get(), scratch.get() + stride, scratch.get() + 2 * stride, scratch.get() + 3 * stride};
 				const auto parsed = chunk_blocks<Signed>(p, in.end, count - done, out, emit);
 				if (!parsed) {
 					chunks = false;
@@ -2240,6 +2350,15 @@ struct BulkInput {
 
 
 namespace fast_io_detail {
+#if CP_GCC_LINUX64
+inline bool bulk_available() {
+#if defined(__AVX2__)
+	return true;
+#else
+	return __builtin_cpu_supports("avx2");
+#endif
+}
+#endif
 template <class Emit, class T, std::size_t... I>
 void emit_record(Emit &emit, const T *values, std::index_sequence<I...>) {
 	emit(values[I]...);
@@ -2249,7 +2368,7 @@ void emit_record(Emit &emit, const T *values, std::index_sequence<I...>) {
 template <class Emit>
 void read_unsigned_blocks(FastInput &input, std::size_t count, Emit emit) {
 #if CP_GCC_LINUX64
-	if (__builtin_cpu_supports("avx2")) {
+	if (fast_io_detail::bulk_available()) {
 		fast_io_detail::BulkInput::read_blocks(input, count, emit);
 		return;
 	}
@@ -2294,7 +2413,7 @@ void read_unsigned_records(FastInput &input, std::size_t count, Emit emit) {
 template <class Emit>
 void read_signed_blocks(FastInput &input, std::size_t count, Emit emit) {
 #if CP_GCC_LINUX64
-	if (__builtin_cpu_supports("avx2")) {
+	if (fast_io_detail::bulk_available()) {
 		fast_io_detail::BulkInput::read_blocks<true>(input, count, [&](const unsigned *values, std::size_t n) {
 			emit(reinterpret_cast<const std::int32_t *>(values), n);
 		});

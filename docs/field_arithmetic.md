@@ -12,7 +12,8 @@ library_category: components/math
 | --- | --- | --- |
 | `field_detail::Field<T>` | 通常の型 `T` を使う演算 | 型の定義（実行時処理なし） |
 | `field_detail::ModularField<T>` | 固定法の modint を、0 以上法未満の `uint32_t` で扱う演算 | 型の定義（実行時処理なし） |
-| `Ops::add(a,b)` / `Ops::mul(a,b)` / `Ops::neg(a)` / `Ops::inv(a)` | 加算・乗算・符号反転・逆元 | 型 `T` の演算による |
+| `Ops::add(a,b)` / `Ops::mul(a,b)` / `Ops::neg(a)` | 加算・乗算・符号反転 | `ModularField<T>` は $$O(1)$$、`Field<T>` は型 `T` の演算による |
+| `Ops::inv(a)` | 逆元 | 奇数の固定法 $$p$$ を使う `ModularField<T>` は $$O(\log p)$$、それ以外は型 `T` の除算による |
 | `Ops::dot(a,b,n)` | 長さ `n` の内積 | $$O(n)$$ |
 | `Ops::scale(a,n,x)` | `a` の長さ `n` の領域を `x` 倍 | $$O(n)$$ |
 | `Ops::axpy(a,b,n,x)` | `a` の長さ `n` の領域に `x*b` を加える | $$O(n)$$ |

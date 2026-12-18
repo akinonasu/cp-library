@@ -176,6 +176,9 @@ void modular() {
 		Matrix<T> triangular(n);
 		for (int i = 0; i < n; ++i) for (int j = i; j < n; ++j) triangular(i, j) = i == j ? T(1) : T(random() % T::mod());
 		assert(triangular.det() == T(1));
+		auto missing = triangular;
+		for (int i = 0; i < n; ++i) missing(i, n / 2) = T(0);
+		assert(missing.det() == T(0) && missing.rank() == n - 1);
 		auto inverse = triangular.inverse();
 		assert(inverse && triangular * *inverse == Matrix<T>::identity(n));
 		auto poly = triangular.characteristic_polynomial();

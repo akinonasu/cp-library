@@ -419,13 +419,11 @@ struct Sample {
 		if (skip >= remaining) { skip -= remaining; return; }
 		do {
 			const unsigned rank = unsigned(skip);
-			if (rank) {
 #if defined(__BMI2__) && defined(__x86_64__)
-				word &= -_pdep_u64(std::uint64_t(1) << rank, word);
+			word &= -_pdep_u64(std::uint64_t(1) << rank, word);
 #else
-				for (unsigned i = 0; i < rank; ++i) word &= word - 1;
+			for (unsigned i = 0; i < rank; ++i) word &= word - 1;
 #endif
-			}
 			const unsigned bit = std::countr_zero(word);
 			values.push_back(at(bit));
 			word &= word - 1;
@@ -436,6 +434,9 @@ struct Sample {
 	}
 };
 template<class F> inline constexpr bool sampled = std::is_same_v<F, Sample>;
+inline std::size_t estimate(std::size_t n) {
+	return n < 1024 ? n / 2 : std::size_t(double(n) / (std::log(double(n)) - 1.1));
+}
 }
 
 inline std::vector<std::size_t> prime_sieve(std::size_t n);
@@ -488,12 +489,13 @@ template<class F> void for_each_prime(std::size_t n, F emit) {
 	std::size_t root = std::sqrt(static_cast<long double>(n - 1));
 	while (root > (n - 1) / root) --root;
 	while (root + 1 <= (n - 1) / (root + 1)) ++root;
-	const std::size_t block_size = (std::max(period * 32, root) + period - 1) / period * period;
+	const std::size_t blocks = (root + period - 1) / period;
+	const std::size_t carry = blocks * period;
+	const std::size_t block_size = std::max<std::size_t>(4, (blocks + 7) / 8) * 8 * period;
 	const auto primes = prime_sieve(root + 1);
 	struct State {
-		std::size_t p;
-		std::array<std::size_t, 8> next;
-		std::array<std::uint8_t, 8> mask;
+		std::size_t p, next;
+		std::array<std::uint32_t, 8> offset;
 	};
 	std::vector<State> state;
 	state.reserve(primes.size());
@@ -501,16 +503,15 @@ template<class F> void for_each_prime(std::size_t n, F emit) {
 		if (p < 17) continue;
 		State current;
 		current.p = p;
-		for (unsigned d = 0; d < 8; ++d) {
-			const std::size_t k = p + (residues[d] + 30 - p % 30) % 30;
-			const __uint128_t x = __uint128_t(p) * k;
-			current.next[d] = x / 30;
-			current.mask[d] = std::uint8_t(~(1u << index[x % 30]));
+		current.next = p * p / 30;
+		for (auto r : residues) {
+			const auto x = p * p % 30 + p * ((r + 30 - p % 30) % 30);
+			current.offset[index[x % 30]] = x / 30;
 		}
 		state.push_back(current);
 	}
 	const std::size_t size = (n - 1) / 30 + 1;
-	std::vector<std::uint8_t> prime((block_size + 7) / 8 * 8);
+	std::vector<std::uint8_t> prime(std::min(block_size, size) + carry);
 	constexpr auto offsets = [&] {
 		std::array<unsigned, 64> offsets{};
 		for (unsigned i = 0; i < 64; ++i) offsets[i] = 30 * (i / 8) + residues[i % 8];
@@ -518,26 +519,25 @@ template<class F> void for_each_prime(std::size_t n, F emit) {
 	}();
 	for (std::size_t base = 0; base < size;) {
 		const std::size_t length = std::min(block_size, size - base);
-		for (std::size_t i = 0; i < length; i += period)
-			std::copy_n(pattern.data(), std::min(period, length - i), prime.data() + i);
+		if (base) std::copy_n(prime.data() + block_size, carry, prime.data());
+		for (std::size_t i = base ? carry : 0; i < length + carry; i += period)
+			std::copy_n(pattern.data(), std::min(period, length + carry - i), prime.data() + i);
 		if (base == 0) {
 			prime[0] &= ~1u;
 			prime[0] |= (1u << 1) | (1u << 2) | (1u << 3);
 		}
 		for (auto &current : state) {
 			const auto p = current.p;
-			for (unsigned d = 0; d < 8; ++d) {
-				std::size_t j = current.next[d];
-				const auto mask = current.mask[d];
-				for (; j + 3 * p < length; j += 4 * p) {
-					prime[j] &= mask;
-					prime[j + p] &= mask;
-					prime[j + 2 * p] &= mask;
-					prime[j + 3 * p] &= mask;
-				}
-				for (; j < length; j += p) prime[j] &= mask;
-				current.next[d] = j - length;
+			const auto offset = current.offset;
+			std::size_t j = current.next;
+			for (; j < length; j += p) {
+				auto *ptr = prime.data() + j;
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC unroll 8
+#endif
+				for (unsigned d = 0; d < 8; ++d) ptr[offset[d]] &= ~(1u << d);
 			}
+			current.next = j - length;
 		}
 		if (base + length == size) {
 			const auto remaining = n - 30 * (size - 1);
@@ -567,7 +567,7 @@ template<class F> void for_each_prime(std::size_t n, F emit) {
 
 inline std::vector<std::size_t> prime_sieve(std::size_t n) {
 	std::vector<std::size_t> result;
-	if (n >= 1024) result.reserve(std::size_t(double(n) / (std::log(double(n)) - 1.1)));
+	if (n >= 1024) result.reserve(prime_sieve_detail::estimate(n));
 	for_each_prime(n, [&](std::size_t p) { result.push_back(p); });
 	return result;
 }
@@ -575,6 +575,8 @@ inline std::vector<std::size_t> prime_sieve(std::size_t n) {
 inline std::pair<std::size_t, std::vector<std::size_t>> prime_sieve_sample(std::size_t n, std::size_t stride, std::size_t offset = 0) {
 	assert(stride > 0);
 	std::pair<std::size_t, std::vector<std::size_t>> result;
+	if (n <= 2) return result;
+	if (offset < stride) result.second.reserve(prime_sieve_detail::estimate(n) / stride);
 	if (stride <= 4) {
 		std::size_t skip = offset;
 		for_each_prime(n, [&](std::size_t p) {
@@ -848,77 +850,91 @@ template<class T> class MultiplicativePrefixSum {
 namespace fast_io_detail { struct BulkInput; struct BulkOutput; }
 
 class FastInput {
+	using byte = unsigned char;
 	friend struct fast_io_detail::BulkInput;
-	static constexpr std::size_t capacity = 1 << 16;
+	static constexpr std::size_t cap = 1 << 16;
 	FILE *file = nullptr;
-	std::unique_ptr<char[]> buffer;
+	std::unique_ptr<char[]> buf;
 	const char *current = "", *end = current;
 	std::string scratch;
-	void *mapping = nullptr;
-	std::size_t mapped_size = 0;
+	char local[64];
+	void *map = nullptr;
+	std::size_t mapped = 0;
 	bool refill() {
 		if (!file) return false;
-		std::size_t n = std::fread(buffer.get(), 1, capacity, file);
-		current = buffer.get();
+		auto n = std::fread(buf.get(), 1, cap, file);
+		current = buf.get();
 		end = current + n;
 		return n;
+	}
+	bool skip() {
+		do {
+			while (current != end && byte(*current) <= ' ') ++current;
+			if (current != end) return true;
+		} while (refill());
+		return false;
 	}
 	static const char *scan(const char *p, const char *end) {
 		while (end - p >= 8) {
 			std::uint64_t x;
 			std::memcpy(&x, p, 8);
-			const auto spaces = (x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL;
-			if (spaces) {
-				if constexpr (std::endian::native == std::endian::little) return p + std::countr_zero(spaces) / 8;
+			const auto mask = (x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL;
+			if (mask) {
+				if constexpr (std::endian::native == std::endian::little) return p + std::countr_zero(mask) / 8;
 				break;
 			}
 			p += 8;
 		}
-		while (p != end && static_cast<unsigned char>(*p) > ' ') ++p;
+		while (p != end && byte(*p) > ' ') ++p;
 		return p;
 	}
-
 public:
 	explicit FastInput(FILE *input = stdin) {
 #if defined(__unix__) || defined(__APPLE__)
-		struct stat status;
+		struct stat st;
 		int fd = fileno(input);
 		auto offset = ftello(input);
-		if (fd >= 0 && offset >= 0 && !fstat(fd, &status) && S_ISREG(status.st_mode) && status.st_size > offset) {
-			mapped_size = status.st_size;
-			mapping = mmap(nullptr, mapped_size, PROT_READ, MAP_PRIVATE, fd, 0);
-			if (mapping != MAP_FAILED) {
-				current = static_cast<const char *>(mapping) + offset;
-				end = static_cast<const char *>(mapping) + mapped_size;
+		if (fd >= 0 && offset >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > offset) {
+			auto n = st.st_size - offset;
+			if (n <= 16384) {
+				if (n > off_t(sizeof local)) buf.reset(new char[n]);
+				char *p = buf ? buf.get() : local;
+				if (pread(fd, p, n, offset) == n) {
+					current = p;
+					end = p + n;
+					return;
+				}
+			}
+			mapped = st.st_size;
+			map = mmap(nullptr, mapped, PROT_READ, MAP_PRIVATE, fd, 0);
+			if (map != MAP_FAILED) {
+				current = static_cast<const char *>(map) + offset;
+				end = current + n;
 				return;
 			}
-			mapping = nullptr;
+			map = nullptr;
 		}
 #endif
 		file = input;
-		buffer = std::make_unique_for_overwrite<char[]>(capacity);
+		buf.reset(new char[cap]);
 	}
 	explicit FastInput(std::string_view input) : current(input.empty() ? "" : input.data()), end(current + input.size()) {}
 	FastInput(const FastInput &) = delete;
 	FastInput &operator=(const FastInput &) = delete;
 	~FastInput() {
 #if defined(__unix__) || defined(__APPLE__)
-		if (mapping) munmap(mapping, mapped_size);
+		if (map) munmap(map, mapped);
 #endif
 	}
 	std::string_view token() {
-		while (true) {
-			while (current != end && static_cast<unsigned char>(*current) <= ' ') ++current;
-			if (current != end) break;
-			if (!refill()) return {};
-		}
+		if (!skip()) return {};
 		const char *begin = current;
 		current = scan(current, end);
 		if (current != end || !file) return {begin, std::size_t(current - begin)};
 		scratch.assign(begin, end);
 		while (refill()) {
 			current = scan(current, end);
-			scratch.append(buffer.get(), std::size_t(current - buffer.get()));
+			scratch.append(buf.get(), current - buf.get());
 			if (current != end) break;
 		}
 		return scratch;
@@ -926,11 +942,7 @@ public:
 	template <class T>
 	bool read(T &value) {
 		if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool>) {
-			while (true) {
-				while (current != end && static_cast<unsigned char>(*current) <= ' ') ++current;
-				if (current != end) break;
-				if (!refill()) return false;
-			}
+			if (!skip()) return false;
 			if constexpr (std::is_unsigned_v<T> && sizeof(T) == 4 && std::endian::native == std::endian::little) {
 				if (end - current >= 11) {
 					std::uint64_t x;
@@ -941,9 +953,9 @@ public:
 						x = (x * 100 + (x >> 16)) & 0x0000ffff0000ffffULL;
 						std::uint64_t v = std::uint32_t(x * 10000 + (x >> 32));
 						int n = 8;
-						for (; n < 10 && static_cast<unsigned char>(current[n]) - unsigned('0') < 10; ++n)
+						for (; n < 10 && byte(current[n]) - unsigned('0') < 10; ++n)
 							v = v * 10 + (current[n] - '0');
-						if (static_cast<unsigned char>(current[n]) <= ' ' && v <= 0xffffffffULL) {
+						if (byte(current[n]) <= ' ' && v <= 0xffffffffULL) {
 							current += n;
 							value = T(v);
 							return true;
@@ -951,11 +963,11 @@ public:
 					}
 				}
 			}
-			T parsed{};
-			auto result = std::from_chars(current, end, parsed);
-			if (result.ec == std::errc{} && (result.ptr != end ? static_cast<unsigned char>(*result.ptr) <= ' ' : !file)) {
+			T v{};
+			auto result = std::from_chars(current, end, v);
+			if (result.ec == std::errc{} && (result.ptr != end ? byte(*result.ptr) <= ' ' : !file)) {
 				current = result.ptr;
-				value = parsed;
+				value = v;
 				return true;
 			}
 		}
@@ -982,18 +994,21 @@ class FastOutput {
 		return table;
 	}();
 	FILE *file;
-	std::unique_ptr<char[]> buffer = std::make_unique_for_overwrite<char[]>(1 << 16);
-	std::size_t capacity = 1 << 16, length = 0;
+	char local[128], *data = local;
+	std::unique_ptr<char[]> heap;
+	std::size_t cap = sizeof local, length = 0;
 	char *reserve(std::size_t n) {
-		if (n > capacity - length) {
-			if (!flush()) throw std::runtime_error("output failed");
-			if (n > capacity) {
-				std::size_t next = std::max(n, 2 * capacity);
-				buffer = std::make_unique_for_overwrite<char[]>(next);
-				capacity = next;
+		if (n > cap - length) [[unlikely]] {
+			if ((heap || n > 65536 - length) && !flush()) throw std::runtime_error("output failed");
+			if (!heap || n > cap) {
+				auto size = std::max(n, heap ? 2 * cap : std::size_t(65536) << (n > 65536));
+				heap.reset(new char[size]);
+				cap = size;
+				if (length) std::memcpy(heap.get(), local, length);
+				data = heap.get();
 			}
 		}
-		return buffer.get() + length;
+		return data + length;
 	}
 
 public:
@@ -1004,9 +1019,9 @@ public:
 	bool flush() {
 		std::size_t offset = 0;
 		while (offset < length) {
-			auto n = std::fwrite(buffer.get() + offset, 1, length - offset, file);
+			auto n = std::fwrite(data + offset, 1, length - offset, file);
 			if (!n) {
-				std::memmove(buffer.get(), buffer.get() + offset, length - offset);
+				std::memmove(data, data + offset, length - offset);
 				length -= offset;
 				return false;
 			}
@@ -1022,9 +1037,9 @@ public:
 		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
-		__uint128_t magnitude = __uint128_t(value);
-		if (value < 0) write('-'), magnitude = 0 - magnitude;
-		write(magnitude);
+		__uint128_t mag = __uint128_t(value);
+		if (value < 0) write('-'), mag = 0 - mag;
+		write(mag);
 	}
 	void write(std::string_view s) {
 		char *out = reserve(s.size());

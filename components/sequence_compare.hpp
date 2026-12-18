@@ -12,6 +12,14 @@
 
 namespace sequence_compare_detail {
 #if defined(__x86_64__)
+inline bool has_avx2() {
+#if defined(__AVX2__)
+	return true;
+#else
+	return __builtin_cpu_supports("avx2");
+#endif
+}
+
 __attribute__((target("avx2"))) inline std::size_t forward_avx2(const unsigned char *a, const unsigned char *b, std::size_t size) {
 	std::size_t i = 0;
 	for (; size - i >= 32; i += 32) {
@@ -56,7 +64,7 @@ inline int prefix(const T *first, const T *second, int limit) {
 			}
 			offset += 8;
 #if defined(__x86_64__)
-			if constexpr (Vectorize) if (size - offset >= 64 && __builtin_cpu_supports("avx2"))
+			if constexpr (Vectorize) if (size - offset >= 64 && has_avx2())
 				return static_cast<int>((offset + forward_avx2(a + offset, b + offset, size - offset)) / sizeof(T));
 #endif
 		}
@@ -85,7 +93,7 @@ inline int suffix(const T *first_end, const T *second_end, int limit) {
 			}
 			offset += 8;
 #if defined(__x86_64__)
-			if constexpr (Vectorize) if (size - offset >= 64 && __builtin_cpu_supports("avx2"))
+			if constexpr (Vectorize) if (size - offset >= 64 && has_avx2())
 				return static_cast<int>((offset + backward_avx2(a - offset, b - offset, size - offset)) / sizeof(T));
 #endif
 		}

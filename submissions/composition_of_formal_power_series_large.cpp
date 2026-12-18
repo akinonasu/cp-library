@@ -70,77 +70,91 @@
 namespace fast_io_detail { struct BulkInput; struct BulkOutput; }
 
 class FastInput {
+	using byte = unsigned char;
 	friend struct fast_io_detail::BulkInput;
-	static constexpr std::size_t capacity = 1 << 16;
+	static constexpr std::size_t cap = 1 << 16;
 	FILE *file = nullptr;
-	std::unique_ptr<char[]> buffer;
+	std::unique_ptr<char[]> buf;
 	const char *current = "", *end = current;
 	std::string scratch;
-	void *mapping = nullptr;
-	std::size_t mapped_size = 0;
+	char local[64];
+	void *map = nullptr;
+	std::size_t mapped = 0;
 	bool refill() {
 		if (!file) return false;
-		std::size_t n = std::fread(buffer.get(), 1, capacity, file);
-		current = buffer.get();
+		auto n = std::fread(buf.get(), 1, cap, file);
+		current = buf.get();
 		end = current + n;
 		return n;
+	}
+	bool skip() {
+		do {
+			while (current != end && byte(*current) <= ' ') ++current;
+			if (current != end) return true;
+		} while (refill());
+		return false;
 	}
 	static const char *scan(const char *p, const char *end) {
 		while (end - p >= 8) {
 			std::uint64_t x;
 			std::memcpy(&x, p, 8);
-			const auto spaces = (x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL;
-			if (spaces) {
-				if constexpr (std::endian::native == std::endian::little) return p + std::countr_zero(spaces) / 8;
+			const auto mask = (x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL;
+			if (mask) {
+				if constexpr (std::endian::native == std::endian::little) return p + std::countr_zero(mask) / 8;
 				break;
 			}
 			p += 8;
 		}
-		while (p != end && static_cast<unsigned char>(*p) > ' ') ++p;
+		while (p != end && byte(*p) > ' ') ++p;
 		return p;
 	}
-
 public:
 	explicit FastInput(FILE *input = stdin) {
 #if defined(__unix__) || defined(__APPLE__)
-		struct stat status;
+		struct stat st;
 		int fd = fileno(input);
 		auto offset = ftello(input);
-		if (fd >= 0 && offset >= 0 && !fstat(fd, &status) && S_ISREG(status.st_mode) && status.st_size > offset) {
-			mapped_size = status.st_size;
-			mapping = mmap(nullptr, mapped_size, PROT_READ, MAP_PRIVATE, fd, 0);
-			if (mapping != MAP_FAILED) {
-				current = static_cast<const char *>(mapping) + offset;
-				end = static_cast<const char *>(mapping) + mapped_size;
+		if (fd >= 0 && offset >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > offset) {
+			auto n = st.st_size - offset;
+			if (n <= 16384) {
+				if (n > off_t(sizeof local)) buf.reset(new char[n]);
+				char *p = buf ? buf.get() : local;
+				if (pread(fd, p, n, offset) == n) {
+					current = p;
+					end = p + n;
+					return;
+				}
+			}
+			mapped = st.st_size;
+			map = mmap(nullptr, mapped, PROT_READ, MAP_PRIVATE, fd, 0);
+			if (map != MAP_FAILED) {
+				current = static_cast<const char *>(map) + offset;
+				end = current + n;
 				return;
 			}
-			mapping = nullptr;
+			map = nullptr;
 		}
 #endif
 		file = input;
-		buffer = std::make_unique_for_overwrite<char[]>(capacity);
+		buf.reset(new char[cap]);
 	}
 	explicit FastInput(std::string_view input) : current(input.empty() ? "" : input.data()), end(current + input.size()) {}
 	FastInput(const FastInput &) = delete;
 	FastInput &operator=(const FastInput &) = delete;
 	~FastInput() {
 #if defined(__unix__) || defined(__APPLE__)
-		if (mapping) munmap(mapping, mapped_size);
+		if (map) munmap(map, mapped);
 #endif
 	}
 	std::string_view token() {
-		while (true) {
-			while (current != end && static_cast<unsigned char>(*current) <= ' ') ++current;
-			if (current != end) break;
-			if (!refill()) return {};
-		}
+		if (!skip()) return {};
 		const char *begin = current;
 		current = scan(current, end);
 		if (current != end || !file) return {begin, std::size_t(current - begin)};
 		scratch.assign(begin, end);
 		while (refill()) {
 			current = scan(current, end);
-			scratch.append(buffer.get(), std::size_t(current - buffer.get()));
+			scratch.append(buf.get(), current - buf.get());
 			if (current != end) break;
 		}
 		return scratch;
@@ -148,11 +162,7 @@ public:
 	template <class T>
 	bool read(T &value) {
 		if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool>) {
-			while (true) {
-				while (current != end && static_cast<unsigned char>(*current) <= ' ') ++current;
-				if (current != end) break;
-				if (!refill()) return false;
-			}
+			if (!skip()) return false;
 			if constexpr (std::is_unsigned_v<T> && sizeof(T) == 4 && std::endian::native == std::endian::little) {
 				if (end - current >= 11) {
 					std::uint64_t x;
@@ -163,9 +173,9 @@ public:
 						x = (x * 100 + (x >> 16)) & 0x0000ffff0000ffffULL;
 						std::uint64_t v = std::uint32_t(x * 10000 + (x >> 32));
 						int n = 8;
-						for (; n < 10 && static_cast<unsigned char>(current[n]) - unsigned('0') < 10; ++n)
+						for (; n < 10 && byte(current[n]) - unsigned('0') < 10; ++n)
 							v = v * 10 + (current[n] - '0');
-						if (static_cast<unsigned char>(current[n]) <= ' ' && v <= 0xffffffffULL) {
+						if (byte(current[n]) <= ' ' && v <= 0xffffffffULL) {
 							current += n;
 							value = T(v);
 							return true;
@@ -173,11 +183,11 @@ public:
 					}
 				}
 			}
-			T parsed{};
-			auto result = std::from_chars(current, end, parsed);
-			if (result.ec == std::errc{} && (result.ptr != end ? static_cast<unsigned char>(*result.ptr) <= ' ' : !file)) {
+			T v{};
+			auto result = std::from_chars(current, end, v);
+			if (result.ec == std::errc{} && (result.ptr != end ? byte(*result.ptr) <= ' ' : !file)) {
 				current = result.ptr;
-				value = parsed;
+				value = v;
 				return true;
 			}
 		}
@@ -204,18 +214,21 @@ class FastOutput {
 		return table;
 	}();
 	FILE *file;
-	std::unique_ptr<char[]> buffer = std::make_unique_for_overwrite<char[]>(1 << 16);
-	std::size_t capacity = 1 << 16, length = 0;
+	char local[128], *data = local;
+	std::unique_ptr<char[]> heap;
+	std::size_t cap = sizeof local, length = 0;
 	char *reserve(std::size_t n) {
-		if (n > capacity - length) {
-			if (!flush()) throw std::runtime_error("output failed");
-			if (n > capacity) {
-				std::size_t next = std::max(n, 2 * capacity);
-				buffer = std::make_unique_for_overwrite<char[]>(next);
-				capacity = next;
+		if (n > cap - length) [[unlikely]] {
+			if ((heap || n > 65536 - length) && !flush()) throw std::runtime_error("output failed");
+			if (!heap || n > cap) {
+				auto size = std::max(n, heap ? 2 * cap : std::size_t(65536) << (n > 65536));
+				heap.reset(new char[size]);
+				cap = size;
+				if (length) std::memcpy(heap.get(), local, length);
+				data = heap.get();
 			}
 		}
-		return buffer.get() + length;
+		return data + length;
 	}
 
 public:
@@ -226,9 +239,9 @@ public:
 	bool flush() {
 		std::size_t offset = 0;
 		while (offset < length) {
-			auto n = std::fwrite(buffer.get() + offset, 1, length - offset, file);
+			auto n = std::fwrite(data + offset, 1, length - offset, file);
 			if (!n) {
-				std::memmove(buffer.get(), buffer.get() + offset, length - offset);
+				std::memmove(data, data + offset, length - offset);
 				length -= offset;
 				return false;
 			}
@@ -244,9 +257,9 @@ public:
 		write(std::string_view(quads[value % 10000].data(), 4));
 	}
 	void write(__int128_t value) {
-		__uint128_t magnitude = __uint128_t(value);
-		if (value < 0) write('-'), magnitude = 0 - magnitude;
-		write(magnitude);
+		__uint128_t mag = __uint128_t(value);
+		if (value < 0) write('-'), mag = 0 - mag;
+		write(mag);
 	}
 	void write(std::string_view s) {
 		char *out = reserve(s.size());
@@ -527,8 +540,9 @@ struct BulkInput {
 			const char *p = in.current;
 			while (p != in.end && static_cast<unsigned char>(*p) <= ' ') ++p;
 			while (chunks && count - done >= 1024 && in.end - p >= 1088) {
-				if (!scratch) scratch = std::make_unique_for_overwrite<unsigned[]>(4 * kCapacity);
-				unsigned *const out[4] = {scratch.get(), scratch.get() + kCapacity, scratch.get() + 2 * kCapacity, scratch.get() + 3 * kCapacity};
+				const auto stride = std::min(kCapacity, count / 4 * 2 + 66);
+				if (!scratch) scratch = std::make_unique_for_overwrite<unsigned[]>(4 * stride);
+				unsigned *const out[4] = {scratch.get(), scratch.get() + stride, scratch.get() + 2 * stride, scratch.get() + 3 * stride};
 				const auto parsed = chunk_blocks<Signed>(p, in.end, count - done, out, emit);
 				if (!parsed) {
 					chunks = false;
@@ -581,6 +595,15 @@ struct BulkInput {
 
 
 namespace fast_io_detail {
+#if CP_GCC_LINUX64
+inline bool bulk_available() {
+#if defined(__AVX2__)
+	return true;
+#else
+	return __builtin_cpu_supports("avx2");
+#endif
+}
+#endif
 template <class Emit, class T, std::size_t... I>
 void emit_record(Emit &emit, const T *values, std::index_sequence<I...>) {
 	emit(values[I]...);
@@ -590,7 +613,7 @@ void emit_record(Emit &emit, const T *values, std::index_sequence<I...>) {
 template <class Emit>
 void read_unsigned_blocks(FastInput &input, std::size_t count, Emit emit) {
 #if CP_GCC_LINUX64
-	if (__builtin_cpu_supports("avx2")) {
+	if (fast_io_detail::bulk_available()) {
 		fast_io_detail::BulkInput::read_blocks(input, count, emit);
 		return;
 	}
@@ -635,7 +658,7 @@ void read_unsigned_records(FastInput &input, std::size_t count, Emit emit) {
 template <class Emit>
 void read_signed_blocks(FastInput &input, std::size_t count, Emit emit) {
 #if CP_GCC_LINUX64
-	if (__builtin_cpu_supports("avx2")) {
+	if (fast_io_detail::bulk_available()) {
 		fast_io_detail::BulkInput::read_blocks<true>(input, count, [&](const unsigned *values, std::size_t n) {
 			emit(reinterpret_cast<const std::int32_t *>(values), n);
 		});
@@ -746,6 +769,96 @@ struct ResidueParser {
 		_mm256_storeu_si256(reinterpret_cast<__m256i *>(out + 8), _mm256_cvtepu16_epi32(_mm256_extracti128_si256(digits, 1)));
 		return true;
 	}
+#if defined(__AVX512VBMI__) && defined(__AVX512VL__) && defined(__AVX512BW__) && defined(__BMI2__)
+	static constexpr int batch = 6;
+	static constexpr auto slot_six = [](std::uint64_t mask) { return mask * 11727473301560882149ULL >> 56; };
+	struct alignas(64) Entry {
+		unsigned char order[56];
+		std::uint64_t key;
+	};
+	static inline constexpr auto table_six = [] {
+		std::array<Entry, 256> a{};
+		for (auto &entry : a) entry.key = ~std::uint64_t(0);
+		for (int i = 0; i < 729; ++i) {
+			Entry row{};
+			int at = 0;
+			for (int j = 0, z = i; j < 6; ++j, z /= 3) {
+				const int n = 7 + z % 3;
+				for (int k = 0; k < 8; ++k) row.order[8 * j + k] = n + k < 8 ? at + n : at + n + k - 8;
+				row.order[48 + j] = n == 9 ? at : at + n;
+				at += n;
+				row.key |= 1ULL << at++;
+			}
+			auto &entry = a[slot_six(row.key)];
+			if (entry.key == ~std::uint64_t(0) || entry.key < row.key) entry = row;
+		}
+		return a;
+	}();
+#if defined(__AVX512VBMI2__)
+	static bool mixed(const char *p, const char *limit, std::size_t count) {
+		int short_fields = 0;
+		constexpr int sample = 16;
+		const auto gap = std::min<std::size_t>((limit - p - 64) / (sample - 1), count / sample * 4);
+		for (int i = 0; i < sample; ++i) {
+			const auto x = _mm512_cmplt_epi8_mask(_mm512_loadu_si512(p + gap * i), _mm512_set1_epi8('0'));
+			short_fields += std::popcount((x >> 10) & ~(x | (x >> 1)));
+		}
+		return short_fields >= 4;
+	}
+	[[gnu::always_inline]] static __m512i varied_six(__m512i bytes, std::uint64_t spaces, std::uint64_t &mismatch) {
+		static constexpr auto layout = [] {
+			struct alignas(64) Layout { signed char index[64], last[64], prev[64], shift[64]; };
+			Layout t{};
+			for (int i = 0; i < 64; ++i) {
+				const int j = i < 48 ? i / 8 : i % 6;
+				t.index[i] = i;
+				t.last[i] = j;
+				t.prev[i] = j - 1;
+				t.shift[i] = i < 48 ? i % 8 - 8 : i < 54 ? -9 : -2;
+			}
+			return t;
+		}();
+		const auto ends = _mm512_mask_compress_epi8(_mm512_set1_epi8(-1), spaces, _mm512_load_si512(layout.index));
+		const auto last = _mm512_permutexvar_epi8(_mm512_load_si512(layout.last), ends);
+		const auto prev = _mm512_permutexvar_epi8(_mm512_load_si512(layout.prev), ends);
+		const auto order = _mm512_add_epi8(last, _mm512_load_si512(layout.shift));
+		mismatch |= _mm512_cmpgt_epu8_mask(_mm512_sub_epi8(order, prev), _mm512_set1_epi8(8)) & (63ULL << 54);
+		return _mm512_maskz_permutexvar_epi8(_mm512_cmpgt_epi8_mask(order, prev), order, _mm512_sub_epi8(bytes, _mm512_set1_epi8('0')));
+	}
+#endif
+	template <bool Flexible>
+	[[gnu::always_inline]] static __m256i six(const char *&p, std::uint64_t &mismatch) {
+		const auto bytes = _mm512_loadu_si512(p);
+		const auto spaces = _mm512_cmplt_epi8_mask(bytes, _mm512_set1_epi8('0'));
+		const auto end = _pdep_u64(32, spaces);
+		const auto mask = (end ^ (end - 1)) & spaces;
+		const auto &entry = table_six[slot_six(mask)];
+		p += std::countr_zero(end) + 1;
+		__m512i z;
+#if defined(__AVX512VBMI2__)
+		if (Flexible || entry.key != mask) [[unlikely]] z = varied_six(bytes, spaces, mismatch);
+		else
+#else
+		mismatch |= entry.key ^ mask;
+#endif
+			z = _mm512_permutexvar_epi8(_mm512_load_si512(&entry), _mm512_subs_epu8(bytes, _mm512_set1_epi8('0')));
+		const auto pairs = _mm512_maddubs_epi16(z, _mm512_set1_epi16(0x010a));
+		const auto groups = _mm512_madd_epi16(pairs, _mm512_set1_epi32(0x00010064));
+		const auto low = _mm256_madd_epi16(_mm512_cvtepi32_epi16(groups), _mm256_set1_epi32(0x00012710));
+		const auto high = _mm256_cvtepu8_epi32(_mm512_extracti32x4_epi32(z, 3));
+		return _mm256_add_epi32(low, _mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)));
+	}
+	template <bool Flexible>
+	[[gnu::always_inline]] static bool decode(const char *&s, const char *&t, unsigned *x, unsigned *y) {
+		std::uint64_t mismatch = 0;
+		const auto u = six<Flexible>(s, mismatch), v = six<Flexible>(t, mismatch);
+		if (mismatch) return false;
+		_mm256_mask_storeu_epi32(x, 63, u);
+		_mm256_mask_storeu_epi32(y, 63, v);
+		return true;
+	}
+#else
+	static constexpr int batch = 4;
 	[[gnu::always_inline]] static __m256 four(const char *&p, std::uint64_t &mismatch) {
 		const auto a = load(p), b = load(p + 8);
 		const unsigned low = separators(a) & 0x7fffffffu, high = separators(b) & 0xff800000u;
@@ -755,31 +868,44 @@ struct ResidueParser {
 		p += std::countr_zero(high) + 9;
 		return halves(a, b, table.controls[i]);
 	}
-	[[gnu::always_inline]] static bool pair(const char *&a, const char *&b, unsigned *x, unsigned *y, unsigned &fails) {
+	template <bool Flexible>
+	[[gnu::always_inline]] static bool decode(const char *&s, const char *&t, unsigned *x, unsigned *y) {
 		std::uint64_t mismatch = 0;
-		const char *s = a, *t = b;
 		const auto v = join(four(s, mismatch), four(t, mismatch));
-		if (mismatch) [[unlikely]] {
+		if (mismatch) return false;
+		_mm_storeu_si128(reinterpret_cast<__m128i *>(x), _mm256_castsi256_si128(v));
+		_mm_storeu_si128(reinterpret_cast<__m128i *>(y), _mm256_extracti128_si256(v, 1));
+		return true;
+	}
+#endif
+	static constexpr std::size_t min_count = batch == 6 ? 256 : 1024;
+	static bool enough(std::size_t count, std::ptrdiff_t bytes) {
+		return count >= min_count && bytes >= (batch == 6 ? 384 : 1088);
+	}
+	template <bool Flexible>
+	[[gnu::always_inline]] static bool pair(const char *&a, const char *&b, unsigned *x, unsigned *y, unsigned &fails) {
+		const char *s = a, *t = b;
+		if (!decode<Flexible>(s, t, x, y)) [[unlikely]] {
 			if (!fails) return false;
 			--fails;
 			bool bad = false;
-			for (int k = 0; k < 4; ++k) {
+			for (int k = 0; k < batch; ++k) {
 				x[k] = BulkInput::one(a, bad);
 				y[k] = BulkInput::one(b, bad);
 			}
 			return !bad;
 		}
-		_mm_storeu_si128(reinterpret_cast<__m128i *>(x), _mm256_castsi256_si128(v));
-		_mm_storeu_si128(reinterpret_cast<__m128i *>(y), _mm256_extracti128_si256(v, 1));
 		a = s;
 		b = t;
 		return true;
 	}
+	template <bool Flexible>
 	[[gnu::noinline]] static void varied(const char *&p, const char *limit, unsigned *&out, std::size_t &count) {
 		constexpr std::size_t stream = 32768;
 		alignas(32) unsigned scratch[3][stream / 2 + 32];
-		while (count >= 1024 && limit - p >= 1088) {
-			const auto len = std::min({stream, (count - 64) / 2, std::size_t(limit - p - 128) / 4});
+		while (enough(count, limit - p)) {
+			const auto cap = Flexible || batch == 4 ? (count - 64) / 2 : 2 * (count - 64);
+			const auto len = std::min({stream, cap, std::size_t(limit - p - 128) / 4});
 			const char *cur[4] = {p}, *end[4];
 			unsigned *dst[4] = {out, scratch[0], scratch[1], scratch[2]};
 			for (int i = 0; i < 4; ++i) {
@@ -791,10 +917,10 @@ struct ResidueParser {
 			for (;;) {
 				auto left = end[0] - cur[0];
 				for (int i = 1; i < 4; ++i) left = std::min(left, end[i] - cur[i]);
-				if (left < 44) break;
-				for (auto steps = left / 44; steps; --steps, done += 4) {
-					if (!pair(cur[0], cur[1], dst[0] + done, dst[1] + done, fails)) return;
-					if (!pair(cur[2], cur[3], dst[2] + done, dst[3] + done, fails)) return;
+				if (left < 11 * batch) break;
+				for (auto steps = left / (11 * batch); steps; --steps, done += batch) {
+					if (!pair<Flexible>(cur[0], cur[1], dst[0] + done, dst[1] + done, fails)) return;
+					if (!pair<Flexible>(cur[2], cur[3], dst[2] + done, dst[3] + done, fails)) return;
 				}
 			}
 			bool bad = false;
@@ -815,7 +941,13 @@ struct ResidueParser {
 		while (p != limit && static_cast<unsigned char>(*p) <= ' ') ++p;
 		while (count >= 8 && limit - p >= 80 && nine(p, out)) p += 80, out += 8, count -= 8;
 		while (count >= 16 && limit - p >= 32 && one(p, out)) p += 32, out += 16, count -= 16;
-		if (count >= 1024) varied(p, limit, out, count);
+		if (enough(count, limit - p)) {
+#if defined(__AVX512VBMI__) && defined(__AVX512VL__) && defined(__AVX512BW__) && defined(__BMI2__) && defined(__AVX512VBMI2__)
+			if (mixed(p, limit, count)) varied<true>(p, limit, out, count);
+			else
+#endif
+				varied<false>(p, limit, out, count);
+		}
 		return count;
 	}
 };
@@ -826,7 +958,7 @@ class ResidueInput {
 	std::optional<FastInput> fallback;
 	const char *p = "", *end = p;
 	void *mapping = MAP_FAILED;
-	std::size_t size = 0;
+	std::size_t size = 0, discarded = 0;
 
 public:
 	explicit ResidueInput(FILE *file = stdin, std::size_t populate_limit = 1u << 24) {
@@ -845,6 +977,17 @@ public:
 		}
 		fallback.emplace(file);
 	}
+	void discard_read_pages() {
+		if (mapping == MAP_FAILED) return;
+		long page = sysconf(_SC_PAGESIZE);
+		if (page <= 0) return;
+		auto *base = static_cast<char *>(mapping);
+		const auto done = std::size_t((p - base) / page * page);
+		if (done > discarded) {
+			static_cast<void>(madvise(base + discarded, done - discarded, MADV_DONTNEED));
+			discarded = done;
+		}
+	}
 	~ResidueInput() {
 		if (mapping != MAP_FAILED) munmap(mapping, size);
 	}
@@ -860,7 +1003,7 @@ public:
 		if (!input.fallback) {
 			const auto left = ResidueParser::read(input.p, input.end, values.data(), values.size());
 			values = values.last(left);
-			if (left < 1024) {
+			if (left < ResidueParser::min_count) {
 				for (auto &v : values) input.read(v);
 				return;
 			}
@@ -2967,6 +3110,7 @@ _Pragma("GCC target(\"avx2\")")
 #pragma GCC optimize("O3")
 
 namespace fps_detail::composition_poly {
+using blocked_poly::multiply_mod;
 namespace detail {
 inline size_t compose_length(size_t n) {
 	return std::bit_ceil(std::max<size_t>(n, 256));
@@ -2976,10 +3120,9 @@ inline void compose_direct(ConstWords f, ConstWords g, Words h) {
 	const size_t n = h.size();
 	std::fill(h.begin(), h.end(), 0);
 	for (size_t i = std::min(f.size(), n); i-- > 0;) {
-		for (size_t k = n; k-- > 1;) {
-			std::uint64_t sum = 0;
-			for (size_t j = 1; j <= k && j < g.size(); ++j) sum += std::uint64_t(g[j]) * h[k - j] % kP;
-			h[k] = Word(sum % kP);
+		for (size_t k = n - i; g.size() > 1 && k-- > 1;) {
+			const size_t len = std::min(k, g.size() - 1);
+			h[k] = direct_product(g.data() + 1, h.data() + k - len, len);
 		}
 		h[0] = f[i];
 	}
@@ -3002,7 +3145,7 @@ struct CompositionBottom {
 		return s;
 	}
 
-	[[gnu::always_inline]] static void leaf(const Vec (&p)[4], const Vec (&wp)[4], const Vec (&c)[8], Vec (&out)[8]) {
+	[[gnu::always_inline]] static void leaf(const Vec (&p)[4], const Vec (&wp)[4], const Vec (&c)[8], Vec* out) {
 		Vec p2[4], wp2[4], c2[8];
 		odd_lanes(p, p2), odd_lanes(c, c2);
 		for (int i = 1; i < 4; ++i) wp2[i] = _mm256_srli_epi64(wp[i], 32);
@@ -3013,23 +3156,27 @@ struct CompositionBottom {
 				out[2 * k + parity] = reduce_sums(coefficient(p, wp, c, k, parity), coefficient(p2, wp2, c2, k, parity));
 	}
 
-	[[gnu::flatten]] void products(size_t p, Vec (&r)[16]) const {
-		Vec x[8], c[8], pa[4], pb[4], spa[4], spb[4], ra[8], rb[8];
-#pragma GCC unroll 8
-		for (int i = 0; i < 8; ++i) x[i] = load(f + 8 * (p + i));
-		transpose(x);
-		const Factors s = entries(tables->roots, p);
+	template <class Scale>
+	[[gnu::always_inline]] static void pair(const Vec* x, const Scale& s, const Vec* q, size_t step, Vec* ra, Vec* rb) {
+		Vec a[4], b[4], wa[4], wb[4], c[8];
 #pragma GCC unroll 4
 		for (int i = 0; i < 4; ++i) {
-			const Vec t = times(x[i + 4], s), u = low(x[i]);
-			pa[i] = canonical(add(u, t)), pb[i] = canonical(diff(u, t));
+			const Vec u = low(x[i]), t = times(x[i + 4], s);
+			a[i] = canonical(add(u, t)), b[i] = canonical(diff(u, t));
 		}
-		for (int i = 1; i < 4; ++i) spa[i] = reduce(times(pa[i], s), kP);
-		for (int i = 0; i < 8; ++i) c[i] = load(q + 16 * p + 16 * i);
-		leaf(pa, spa, c, ra);
-		for (int i = 0; i < 8; ++i) c[i] = load(q + 16 * p + 16 * i + 8);
-		for (int i = 1; i < 4; ++i) spb[i] = _mm256_sub_epi32(broadcast(kP), reduce(times(pb[i], s), kP));
-		leaf(pb, spb, c, rb);
+		for (int i = 1; i < 4; ++i) wa[i] = reduce(times(a[i], s), kP);
+		for (int i = 0; i < 8; ++i) c[i] = q[step * i];
+		leaf(a, wa, c, ra);
+		for (int i = 0; i < 8; ++i) c[i] = q[step * i + (step == 1 ? 8 : 1)];
+		for (int i = 1; i < 4; ++i) wb[i] = _mm256_sub_epi32(broadcast(kP), reduce(times(b[i], s), kP));
+		leaf(b, wb, c, rb);
+	}
+
+	[[gnu::flatten]] void products(size_t p, Vec (&r)[16]) const {
+		Vec x[8], ra[8], rb[8];
+		std::memcpy(x, f + 8 * p, sizeof(x));
+		transpose(x);
+		pair(x, entries(tables->roots, p), reinterpret_cast<const Vec*>(q + 16 * p), 2, ra, rb);
 		transpose(ra), transpose(rb);
 #pragma GCC unroll 8
 		for (int i = 0; i < 8; ++i) r[2 * i] = ra[i], r[2 * i + 1] = rb[i];
@@ -3101,6 +3248,14 @@ struct Levels {
 	Words short_level(size_t length) const {
 		return transforms.subspan(middle_end(m) + tail_words(m, length), 2 * m - 2 * m / length);
 	}
+	Word middle_scale() const {
+		Word scale = 1;
+		for (int i = lg - 2; i >= 6; --i)
+			scale = multiply_mod(graeffe_scale(i), multiply_mod(scale, scale));
+		return scale;
+	}
+
+	Words row_scratch() const { return transforms.subspan(middle_end(m), 2 * m); }
 	Words work() const { return transforms.subspan(middle_end(m) + tail_words(m)); }
 	static size_t shared_words(size_t m) { return Carve::words(storage(m)); }
 
@@ -3122,16 +3277,16 @@ inline void first_level(const Transform& t, ConstWords g, Levels& levels) {
 	const Tables& tables = levels.tables;
 	const ConstWords v = levels.first_scratch().first(h);
 	const Words t1 = levels.first_transform(0), t2 = levels.first_transform(1);
-	const size_t even = std::max<size_t>(std::min(h, (g.size() + 1) / 2), 1);
+	const size_t even = (g.size() + 1) / 2;
 	size_t j = 0;
-	for (; j + 8 <= even && 2 * j + 16 <= g.size(); j += 8) {
+	for (; 2 * j + 16 <= g.size(); j += 8) {
 		const Vec x = even_lanes(_mm256_loadu_si256(reinterpret_cast<const Vec*>(g.data() + 2 * j)),
 								 _mm256_loadu_si256(reinterpret_cast<const Vec*>(g.data() + 2 * j + 8)));
 		store(t1.data() + j, negate(twice_mod(x)));
 	}
 	for (; j < even; ++j) t1[j] = minus_twice(g[2 * j]);
 	t1[0] = 0;
-	std::fill(t1.begin() + std::ptrdiff_t(even), t1.begin() + std::ptrdiff_t(h), 0);
+	std::fill(t1.data() + even, t1.data() + h, 0);
 	const Words q = levels.work().first(m);
 	for (size_t i = 0; i < quarter; i += 8)
 		store(q.data() + quarter + i, twice_mod(even_lanes(load(t1.data() + 2 * i), load(t1.data() + 2 * i + 8))));
@@ -3210,12 +3365,12 @@ inline void y_transform(Words a, size_t width, const Word* table) {
 	}
 }
 
-template <bool graeffe>
+template <bool graeffe, size_t rows = 1>
 inline void x_forward(const Tables& t, ConstWords src, Words out, Word* next) {
 	const size_t n = out.size() / 8;
 	auto* v = reinterpret_cast<Vec*>(out.data());
 	const auto* from = reinterpret_cast<const Vec*>(src.data());
-	const bool split = std::countr_zero(n) % 2;
+	const bool split = std::countr_zero(n / rows) % 2;
 	if (split) {
 		const size_t h = n / 8;
 		const Group g(t.roots, 1);
@@ -3243,6 +3398,10 @@ inline void x_forward(const Tables& t, ConstWords src, Words out, Word* next) {
 		}
 	}
 	const size_t left = split ? n / 8 : n / 4;
+	if constexpr (rows == 8) {
+		for (size_t h = left / 4; h >= 8; h /= 4) row_stage<false>(v, n, h, 0, t.roots);
+		return;
+	}
 	for (size_t h = left / 4; h >= 4; h /= 4) row_stage<false>(v, n, h, 0, t.roots);
 	if constexpr (graeffe) {
 		if (!next) {
@@ -3261,26 +3420,26 @@ inline void x_forward(const Tables& t, ConstWords src, Words out, Word* next) {
 	} else row_stage<false>(v, n, 1, 0, t.roots);
 }
 
-template <bool graeffe>
-inline void x_inverse(const Tables& t, Words a, Words dst, Word scale, const CompositionBottom& op) {
+template <bool graeffe, size_t rows = 1>
+inline void x_inverse(const Tables& t, Words a, Words dst, const CompositionBottom& op) {
 	const size_t n = a.size() / 8;
 	auto* v = reinterpret_cast<Vec*>(a.data());
 	auto* out = reinterpret_cast<Vec*>(dst.data());
-	const Factor factor(scale);
-
-	if constexpr (graeffe) row_stage<true>(v, n, 1, 0, t.inverse_roots);
-	else op(a.data(), n / 4, 0);
-	for (size_t h = 4; h * 4 < n; h *= 4) row_stage<true>(v, n, h, 0, t.inverse_roots);
-	if (std::countr_zero(n) % 2) {
-		for (size_t i = 0; i < n / 2; ++i) out[i] = times(add(v[i], v[i + n / 2]), factor);
+	if constexpr (rows == 1) {
+		if constexpr (graeffe) row_stage<true>(v, n, 1, 0, t.inverse_roots);
+		else op(a.data(), n / 4, 0);
+	}
+	for (size_t h = rows == 1 ? 4 : 8; h * 4 < n; h *= 4) row_stage<true>(v, n, h, 0, t.inverse_roots);
+	if (std::countr_zero(n / rows) % 2) {
+		for (size_t i = 0; i < n / 2; ++i) out[i] = low(add(v[i], v[i + n / 2]));
 	} else {
 		const size_t h = n / 4;
 		const Factor z = entry(t.inverse_roots, 1);
 		for (size_t i = 0; i < h; ++i) {
 			const Vec x0 = v[i], x1 = v[i + h], x2 = v[i + 2 * h], x3 = v[i + 3 * h];
 			const Vec u = low(add(x0, x1)), v2 = low(add(x2, x3));
-			out[i] = times(add(u, v2), factor);
-			out[i + h] = times(add(low_difference(x0, x1), times(diff(x2, x3), z)), factor);
+			out[i] = low(add(u, v2));
+			out[i + h] = low(add(low_difference(x0, x1), times(diff(x2, x3), z)));
 		}
 	}
 }
@@ -3298,38 +3457,34 @@ inline void shift_y(Words a, size_t width, const Tables& tables, size_t constant
 	const size_t h = n / (split ? 2 : 4);
 	const auto* t = reverse ? tables.inverse_roots : tables.roots;
 	for (size_t j = w; j < h; j *= 4) row_stage<true>(v, n, j, reverse ? n / (4 * j) : 0, tables.inverse_roots);
-	const Factor angle = entry(t, 1);
+	const int lg = std::countr_zero(n / w) + (constant_width == 4);
+	const Word s = reverse ? kP - kInverseScales[0][lg + 3] : kInverseScales[0][lg + 3];
+	const Factor scale(s), angle(multiply_mod(s, t[1]));
+	const auto adjust = [=](Vec x, size_t i) __attribute__((target("avx2"))) {
+		if (reverse || i >= w) return x;
+		Vec neg = low_difference(_mm256_setzero_si256(), x);
+		if (!i) neg = _mm256_blend_epi32(neg, x, 1);
+		return constant_width == 4 ? _mm256_blend_epi32(x, neg, 0x0f) : neg;
+	};
 	if (split) {
 		for (size_t i = 0; i < h; ++i) {
 			const Vec x = v[i], y = v[i + h];
-			Vec u = low(add(x, y));
-			if (!reverse && i < w) {
-				const Vec neg = low_difference(_mm256_setzero_si256(), u);
-				u = constant_width == 4 ? _mm256_blend_epi32(u, neg, 0x0f) : neg;
-			}
+			const Vec u = adjust(times(add(x, y), scale), i);
 			const Vec z = times(diff(x, y), angle);
 			v[i] = add(u, z), v[i + h] = diff(u, z);
 		}
 	} else {
-		const Word c = blocked_ntt::detail::multiply_mod(1 + t[1], t[2]);
-		const Factor mix(c);
+		const Word c = multiply_mod(1 + t[1], t[2]);
+		const Factor mix(multiply_mod(s, c));
 		for (size_t i = 0; i < h; ++i) {
 			const Vec x = v[i], y = v[i + h], z = v[i + 2 * h], d = v[i + 3 * h];
 			const Vec u = low(add(x, y)), v2 = low(add(z, d)), b = low_difference(x, y), e = low_difference(z, d);
-			Vec sum = low(add(u, v2));
-			if (!reverse && i < w) {
-				const Vec neg = low_difference(_mm256_setzero_si256(), sum);
-				sum = constant_width == 4 ? _mm256_blend_epi32(sum, neg, 0x0f) : neg;
-			}
+			const Vec sum = adjust(times(add(u, v2), scale), i);
 			const Vec t0 = times(diff(u, v2), angle), j = low(add(sum, t0)), k = low_difference(sum, t0);
 			const Vec l = times(reverse ? add(b, e) : diff(b, e), mix), r = times(reverse ? diff(e, b) : add(b, e), mix);
 			v[i] = add(j, l), v[i + h] = diff(j, l);
 			v[i + 2 * h] = add(k, r), v[i + 3 * h] = diff(k, r);
 		}
-	}
-	if constexpr (!reverse) {
-		const Word fix = Word(2 * (n / w));
-		for (size_t i = 0; i < n; i += h) a[8 * i] = (a[8 * i] + fix) % kP;
 	}
 	for (size_t j = h / 4; j >= w; j /= 4) row_stage<false>(v, n, j, reverse ? 0 : n / (4 * j), tables.roots);
 }
@@ -3344,13 +3499,19 @@ inline void small_stage(Words a, size_t start, const Word* table) {
 			x = _mm256_permute2x128_si256(v[i], v[i], 0);
 			y = _mm256_permute2x128_si256(v[i], v[i], 0x11);
 			w = broadcast(e[0]), q = broadcast(e[8]);
-		} else {
+		} else if constexpr (width == 2) {
 			x = _mm256_permute4x64_epi64(v[i], 0xa0);
 			y = _mm256_permute4x64_epi64(v[i], 0xf5);
 			w = _mm256_set_m128i(_mm_set1_epi32(e[1]), _mm_set1_epi32(e[0]));
 			q = _mm256_set_m128i(_mm_set1_epi32(e[9]), _mm_set1_epi32(e[8]));
+		} else {
+			x = _mm256_shuffle_epi32(v[i], 0xa0);
+			y = _mm256_shuffle_epi32(v[i], 0xf5);
+			const auto lanes = _mm256_setr_epi32(0, 0, 1, 1, 2, 2, 3, 3);
+			w = _mm256_permutevar8x32_epi32(_mm256_broadcastsi128_si256(_mm_load_si128(reinterpret_cast<const __m128i*>(e))), lanes);
+			q = _mm256_permutevar8x32_epi32(_mm256_broadcastsi128_si256(_mm_load_si128(reinterpret_cast<const __m128i*>(e + 8))), lanes);
 		}
-		constexpr int mask = width == 4 ? 0xf0 : 0xcc;
+		constexpr int mask = width == 4 ? 0xf0 : width == 2 ? 0xcc : 0xaa;
 		if constexpr (inverse) v[i] = _mm256_blend_epi32(low(add(x, y)), mint_detail::Ops::fixed_mul8(diff(x, y), w, q), mask);
 		else {
 			x = low(x);
@@ -3385,32 +3546,32 @@ inline void short_shift(Words a, const Tables& t) {
 	store(a + 16, _mm256_permute2x128_si256(b0, b1, 0x31)), store(a + 24, _mm256_permute2x128_si256(b2, b3, 0x31));
 }
 
-template <size_t size>
-[[gnu::always_inline]] inline void gather(const Word* p, Vec (&v)[size]) {
-	if constexpr (size == 4) return unpack_four(p, v);
-	else {
-#pragma GCC unroll 4
-		for (size_t j = 0; j < size; j += 8) {
-			Vec r[8];
-			for (int k = 0; k < 8; ++k) r[k] = load(p + size * k + j);
-			transpose(r);
-			for (int k = 0; k < 8; ++k) v[k + j] = r[k];
+template <bool unpack, bool sum = false>
+[[gnu::always_inline]] inline void transpose_rows(const Word* src, Word* dst, size_t width, const Word* term = nullptr) {
+	for (size_t i = 0; i < width; i += 8) {
+		Vec a[8];
+#pragma GCC unroll 8
+		for (int j = 0; j < 8; ++j) a[j] = load(src + (unpack ? 8 * (i + j) : width * j + i));
+		transpose(a);
+#pragma GCC unroll 8
+		for (int j = 0; j < 8; ++j) {
+			const size_t k = unpack ? width * j + i : 8 * (i + j);
+			if constexpr (sum) a[j] = low(add(load(term + k), low(a[j])));
+			store(dst + k, a[j]);
 		}
 	}
 }
 
 template <size_t size>
-[[gnu::always_inline]] inline void scatter(Word* p, Vec (&v)[size]) {
-	if constexpr (size == 4) return pack_four(p, v);
-	else {
-#pragma GCC unroll 4
-		for (size_t j = 0; j < size; j += 8) {
-			Vec r[8];
-			for (int k = 0; k < 8; ++k) r[k] = v[k + j];
-			transpose(r);
-			for (int k = 0; k < 8; ++k) store(p + size * k + j, r[k]);
-		}
-	}
+[[gnu::always_inline]] inline void gather(const Word* p, Vec (&v)[size]) {
+	if constexpr (size == 4) unpack_four(p, v);
+	else transpose_rows<false>(p, reinterpret_cast<Word*>(v), size);
+}
+
+template <size_t size>
+[[gnu::always_inline]] inline void scatter(Word* p, const Vec (&v)[size]) {
+	if constexpr (size == 4) pack_four(p, v);
+	else transpose_rows<true>(reinterpret_cast<const Word*>(v), p, size);
 }
 
 [[gnu::always_inline]] inline Vec bound_sum(Vec value) {
@@ -3419,7 +3580,7 @@ template <size_t size>
 }
 
 [[gnu::always_inline]] inline Vec dot_product(Vec even, Vec odd, int terms) {
-	constexpr int limit = int((UINT64_MAX - (std::uint64_t(kP) << 32)) / (std::uint64_t(kP) * kP));
+	constexpr int limit = int((3ULL << 32) / kP);
 	if (terms > limit) even = bound_sum(even), odd = bound_sum(odd);
 	return reduce_sums(even, odd);
 }
@@ -3433,19 +3594,17 @@ template <int length>
 inline void short_build(const Levels& levels, Words s) {
 	static_assert(length >= 4 && length <= 32 && std::has_single_bit(unsigned(length)));
 	const size_t m = levels.m;
-	const int lg = levels.lg - std::countr_zero(unsigned(length));
 	const Tables& t = levels.tables;
 	const Words lo = s.first(m), hi = s.subspan(m), save = levels.short_level(length);
 	std::copy_n(lo.data(), m, hi.data());
 	short_shift<length, false>(hi, t);
-	y_scale(hi, kInverseScales[0][lg + 3]);
 	const Factor scale(length == 32 ? 2 * kR : kR);
 	for (size_t i = 0; i < 2 * m; i += 8 * length) {
 		Vec a[length], b[length / 2];
 		gather(s.data() + i, a);
 		Vec negated[length];
 		for (int k = 1; k < length; ++k) {
-			a[k] = reduce(a[k], kP);
+			a[k] = canonical(a[k]);
 			negated[k] = k % 2 ? _mm256_sub_epi32(broadcast(kP), a[k]) : a[k];
 			store(save.data() + (i - i / length) + 8 * (k - 1), negated[k]);
 		}
@@ -3475,13 +3634,17 @@ inline void short_build(const Levels& levels, Words s) {
 	}
 }
 
-inline void build_tail(const Transform& t, const Levels& levels) {
+inline void build_tail(const Transform& t, const Levels& levels, size_t stop) {
 	const size_t m = levels.m;
 	const Words s = levels.work().first(2 * m);
 	short_build<32>(levels, s);
+	if (stop == 16) return;
 	short_build<16>(levels, s);
+	if (stop == 8) return;
 	short_build<8>(levels, s);
+	if (stop == 4) return;
 	short_build<4>(levels, s);
+	if (stop == 2) return;
 	const Words data = s.first(m);
 	const auto* roots = levels.tables.inverse_roots;
 	small_stage<2, true>(data, 0, roots);
@@ -3499,11 +3662,8 @@ template <int length>
 inline void short_reverse(const Levels& levels, ConstWords src, Words out) {
 	static_assert(length >= 4 && length <= 32 && std::has_single_bit(unsigned(length)));
 	const size_t m = levels.m;
-	const int lg = levels.lg - std::countr_zero(unsigned(length));
 	const Words q = levels.short_level(length);
-	const Factor factors[2] = {Factor(kR / 2), Factor(kP - kInverseScales[1][lg + 4])};
 	for (size_t i = 0; i < 2 * m; i += 8 * length) {
-		const Factor& c = factors[i >= m];
 		Vec a[length], p[length / 2], b[length];
 		a[0] = broadcast(1);
 		for (int k = 1; k < length; ++k) a[k] = load(q.data() + (i - i / length) + 8 * (k - 1));
@@ -3521,7 +3681,7 @@ inline void short_reverse(const Levels& levels, ConstWords src, Words out) {
 				const Vec x = p[l], y = a[k - 2 * l];
 				e = plus(e, product(x, y)), o = plus(o, product(_mm256_srli_epi64(x, 32), _mm256_srli_epi64(y, 32)));
 			}
-			b[k] = times(dot_product(e, o, k / 2 + 1), c);
+			b[k] = low(dot_product(e, o, k / 2 + 1));
 		}
 		scatter(out.data() + i, b);
 	}
@@ -3529,92 +3689,181 @@ inline void short_reverse(const Levels& levels, ConstWords src, Words out) {
 	for (size_t i = 0; i < m; i += 8) store(out.data() + i, low(add(load(out.data() + i), low(load(out.data() + m + i)))));
 }
 
-inline void reverse_tail(const Levels& levels, ConstWords p, ConstWords pq) {
+template <size_t length>
+inline void short_quotient(Words q, ConstWords f) {
+	constexpr Word c = blocked_ntt::detail::power(kR / 2, kP - std::countr_zero(length));
+	const Factor scale(c), negative(kP - kR);
+	for (size_t i = 0; i < f.size(); i += 8) {
+		Vec a[length], b[length];
+		gather(q.data() + length * i, a);
+		b[0] = reduce(times(load(f.data() + i), scale), kP);
+		for (size_t k = 1; k < length; ++k) {
+			Vec even = _mm256_setzero_si256(), odd = even;
+			for (size_t j = 1; j <= k; ++j) {
+				const Vec x = a[j], y = b[k - j];
+				even = plus(even, product(x, y));
+				odd = plus(odd, product(_mm256_srli_epi64(x, 32), _mm256_srli_epi64(y, 32)));
+			}
+			b[k] = reduce(times(dot_product(even, odd, k), negative), kP);
+		}
+		scatter(q.data() + length * i, b);
+	}
+}
+
+inline void reverse_tail(const Levels& levels, Words p, ConstWords pq, size_t stop) {
 	const size_t m = levels.m;
 	const Words s = levels.work().first(2 * m), work = levels.work().subspan(m, 2 * m);
-	auto lo = s.first(m);
-	for (size_t i = m / 2; i < m; i += 8) {
-		const Vec x = load(p.data() + i), y = load(pq.data() + i);
-		const Vec a = _mm256_unpacklo_epi32(x, y), b = _mm256_unpackhi_epi32(x, y);
-		store(lo.data() + 2 * i - m, _mm256_permute2x128_si256(a, b, 0x20));
-		store(lo.data() + 2 * i - m + 8, _mm256_permute2x128_si256(a, b, 0x31));
-	}
+	const Words lo = s.first(m), data = stop == 1 ? lo : p;
 	const auto* roots = levels.tables.roots;
-	y_transform<false>(lo, 8, roots);
-	small_stage<4, false>(lo, 0, roots);
-	small_stage<2, false>(lo, 0, roots);
-	short_reverse<4>(levels, lo, work);
-	short_reverse<8>(levels, work.first(m), s);
-	short_reverse<16>(levels, s.first(m), work);
+	const auto put = [&](size_t i, Vec x, Vec y) __attribute__((target("avx2"))) {
+		const Vec a = _mm256_unpacklo_epi32(x, y), b = _mm256_unpackhi_epi32(x, y);
+		store(lo.data() + 2 * i, _mm256_permute2x128_si256(a, b, 0x20));
+		store(lo.data() + 2 * i + 8, _mm256_permute2x128_si256(a, b, 0x31));
+	};
+	if (stop == 1)
+		for (size_t i = m / 2; i < m; i += 8) put(i - m / 2, load(p.data() + i), load(pq.data() + i));
+	y_transform<false>(data, 8, roots);
+	small_stage<4, false>(data, 0, roots);
+	small_stage<2, false>(data, 0, roots);
+	if (stop > 1) small_stage<1, false>(p, 0, roots);
+	if (stop == 2) {
+		for (size_t i = 0; i < m / 2; i += 8) {
+			const Vec x = load(p.data() + i), d = even_lanes(load(lo.data() + 2 * i), load(lo.data() + 2 * i + 8));
+			put(i, x, times(montgomery(x, d), Factor(kR)));
+		}
+	}
+	if (stop <= 2) short_reverse<4>(levels, lo, work);
+	else {
+		if (stop == 4) short_quotient<4>(lo, p);
+		else if (stop == 8) short_quotient<8>(lo, p);
+		else short_quotient<16>(lo, p);
+		if (stop != 8) std::copy_n(lo.data(), m, work.data());
+	}
+	if (stop < 8) short_reverse<8>(levels, work.first(m), s);
+	if (stop < 16) short_reverse<16>(levels, s.first(m), work);
 	short_reverse<32>(levels, work.first(m), s);
+}
+
+template <bool negative>
+[[gnu::always_inline]] inline void row_graeffe(Vec* q, const Factor& s, Vec (&v)[4]) {
+	Vec c[8], tc[8]{};
+#pragma GCC unroll 8
+	for (int i = 0; i < 8; ++i) {
+		c[i] = canonical(q[i]);
+		q[i] = i % 2 ? _mm256_sub_epi32(broadcast(kP), c[i]) : c[i];
+		if (i >= 4) {
+			const Vec x = reduce(times(c[i], s), kP);
+			tc[i] = negative ? _mm256_sub_epi32(broadcast(kP), x) : x;
+		}
+	}
+	graeffe_leaf(c, tc, v);
+}
+
+template <bool reverse>
+[[gnu::noinline, gnu::flatten]] inline void row_products(const Tables& t, size_t k, const Vec* p, Vec* q, Vec* out) {
+	const Factor s = entry(t.roots, k);
+	if constexpr (reverse) {
+		CompositionBottom::pair(p, s, q, 1, out, out + 8);
+	} else {
+		Vec a[4], b[4];
+		row_graeffe<false>(q, s, a);
+		row_graeffe<true>(q + 8, s, b);
+		const Factor inv = entry(t.inverse_roots, k);
+#pragma GCC unroll 4
+		for (int i = 0; i < 4; ++i) out[i] = low(add(a[i], b[i])), out[i + 4] = times(diff(a[i], b[i]), inv);
+	}
+}
+
+template <bool reverse>
+inline void eight_rows(const Tables& t, const Word* src, Word* dst, size_t length, Word* saved, Word* scratch, bool packed, bool keep) {
+	const size_t a = reverse ? length : 2 * length, b = reverse ? 2 * length : length;
+	Word *f = reverse ? scratch : saved, *r = reverse ? saved : scratch;
+	if (!packed) transpose_rows<false>(src, f, a / 2);
+	x_forward<false, 8>(t, ConstWords(packed ? src : f, 4 * a), Words(f, 8 * a), nullptr);
+	for (size_t j = 0; j < length / 8; ++j) {
+		row_products<reverse>(t, j, reinterpret_cast<Vec*>(f) + 8 * j, reinterpret_cast<Vec*>(saved) + 16 * j,
+							  reinterpret_cast<Vec*>(r) + (reverse ? 16 : 8) * j);
+	}
+	x_inverse<true, 8>(t, Words(r, 8 * b), Words(keep ? dst : r, 4 * b), {});
+	if (!keep) transpose_rows<true>(r, dst, b / 2);
 }
 
 inline void build_middle(Levels& levels) {
 	const size_t m = levels.m;
 	const Tables& t = levels.tables;
-	const Words s = levels.work().first(2 * m), tmp = levels.short_level(32);
+	const Words s = levels.work().first(2 * m), tmp = levels.row_scratch();
 	const Words lo = s.first(m), hi = s.subspan(m);
 	y_transform<false>(lo, m / 4, t.roots);
 	for (size_t i = 0; i < m; i += 8) store(lo.data() + i, low(load(lo.data() + i)));
 	for (int j = 2; j <= levels.lg - 6; ++j) {
 		const size_t length = m >> j;
 		const Words saved = levels.middle(j);
-		const bool compact = saved.size() == m;
+		const bool compact = saved.size() == m, packed = !compact && j > 2 && length < 4096;
 		if (compact) std::copy_n(lo.data(), m, saved.data());
-		std::copy_n(lo.data(), m, hi.data());
+		if (packed) {
+			for (size_t i = 0; i < m; i += 8 * length) transpose_rows<true>(lo.data() + i, hi.data() + i, length);
+		} else std::copy_n(lo.data(), m, hi.data());
 		shift_y<false>(hi, length, t);
-		const Word c = graeffe_scale(levels.lg - j), inv = kInverseScales[0][j + 3];
-		const Word d = blocked_ntt::detail::multiply_mod(c, blocked_ntt::detail::multiply_mod(inv, inv));
+		if (!compact && length <= 4096) {
+			for (size_t i = 0; i < 2 * m; i += 8 * length)
+				eight_rows<false>(t, s.data() + i, lo.data() + i / 2, length, saved.data() + 2 * i, tmp.data(), packed && i < m, length > 64);
+			continue;
+		}
 		for (size_t i = 0; i < 2 * m; i += length) {
 			const Words q = compact ? tmp.subspan(m / 4, 2 * length) : saved.subspan(2 * i, 2 * length);
 			x_forward<true>(t, s.subspan(i, length), q, tmp.data());
-			x_inverse<true>(t, tmp.first(length), lo.subspan(i / 2, length / 2), i < m ? c : d, {});
+			x_inverse<true>(t, tmp.first(length), lo.subspan(i / 2, length / 2), {});
 		}
 	}
+	y_scale(lo, levels.middle_scale());
 }
 
 inline Words reverse_middle(const Levels& levels) {
 	const size_t m = levels.m;
 	const Tables& t = levels.tables;
-	const Words scratch = levels.short_level(32), p = scratch.first(m / 4), tmp = scratch.subspan(m / 4, m / 2);
+	const Words scratch = levels.row_scratch(), p = scratch.first(m / 4), tmp = scratch.subspan(m / 4, m / 2);
 	const Words lo = levels.work().first(m), s = levels.work().subspan(m, 2 * m), hi = s.subspan(m);
 	for (int j = levels.lg - 6; j >= 2; --j) {
 		const size_t length = m >> j;
 		const Words saved = levels.middle(j);
-		const bool compact = saved.size() == m;
-		const Word c = kInverseScales[1][levels.lg - j + 2], inv = kInverseScales[0][j + 3];
-		const Word d = kP - blocked_ntt::detail::multiply_mod(c, blocked_ntt::detail::multiply_mod(inv, inv));
-		for (size_t i = 0; i < 2 * m; i += length) {
-			const Words q = compact ? scratch.subspan(m, 2 * length) : saved.subspan(2 * i, 2 * length);
-			if (compact) {
-				if (i == m) shift_y<false>(saved, length, t);
-				x_forward<true>(t, saved.subspan(i < m ? i : i - m, length), q, nullptr);
+		const bool compact = saved.size() == m, packed = !compact && j > 2 && length < 4096;
+		if (!compact && length <= 4096) {
+			for (size_t i = 0; i < 2 * m; i += 8 * length)
+				eight_rows<true>(t, lo.data() + i / 2, s.data() + i, length, saved.data() + 2 * i, scratch.data(), length > 64, packed && i < m);
+		} else {
+			for (size_t i = 0; i < 2 * m; i += length) {
+				const Words q = compact ? scratch.subspan(m, 2 * length) : saved.subspan(2 * i, 2 * length);
+				if (compact) {
+					if (i == m) shift_y<false>(saved, length, t);
+					x_forward<true>(t, saved.subspan(i < m ? i : i - m, length), q, nullptr);
+				}
+				const CompositionBottom op{&t, p.data(), q.data()};
+				x_forward<false>(t, lo.subspan(i / 2, length / 2), p.first(length), nullptr);
+				x_inverse<false>(t, tmp.first(2 * length), s.subspan(i, length), op);
 			}
-			const CompositionBottom op{&t, p.data(), q.data()};
-			x_forward<false>(t, lo.subspan(i / 2, length / 2), p.first(length), nullptr);
-			x_inverse<false>(t, tmp.first(2 * length), s.subspan(i, length), i < m ? c : d, op);
 		}
 		shift_y<true>(hi, length, t);
-		for (size_t i = 0; i < m; i += 8) store(lo.data() + i, low(add(load(s.data() + i), low(load(hi.data() + i)))));
+		if (packed) {
+			for (size_t i = 0; i < m; i += 8 * length) transpose_rows<false, true>(hi.data() + i, lo.data() + i, length, s.data() + i);
+		} else for (size_t i = 0; i < m; i += 8) store(lo.data() + i, low(add(load(s.data() + i), low(load(hi.data() + i)))));
 	}
 	y_transform<true>(lo, m / 4, t.inverse_roots);
-	y_scale(lo, kInverseScales[0][5]);
+	const Word factor = multiply_mod(kInverseScales[0][levels.lg + 2], blocked_ntt::detail::power(kR, 4));
+	y_scale(lo, multiply_mod(factor, levels.middle_scale()));
 	return lo;
 }
 
-inline void build_levels(const Transform& t, ConstWords g, Levels& levels) {
+inline void build_levels(const Transform& t, ConstWords g, Levels& levels, size_t stop) {
 	const size_t m = levels.m;
 	const Words v = levels.first_scratch().first(m), q0 = levels.initial();
-	q0[0] = 0;
-	std::fill(q0.begin() + std::min(g.size(), m), q0.begin() + m, 0);
-	std::copy(g.begin() + std::ptrdiff_t(std::min<size_t>(g.size(), 1)), g.begin() + std::ptrdiff_t(std::min(g.size(), m)),
-			  q0.begin() + 1);
+	std::copy(g.begin(), g.end(), q0.begin());
+	std::fill(q0.begin() + g.size(), q0.begin() + m, 0);
 	const Tables& tables = levels.tables;
 	forward_with(q0, m, tables, LevelBottom<true>{&tables, v.data()});
 	inverse_with(v, tables, InverseBottom{tables.inverse_roots, v.data()}, graeffe_scale(levels.lg), Half::kLower);
 	first_level(t, g, levels);
 	build_middle(levels);
-	build_tail(t, levels);
+	build_tail(t, levels, stop);
 }
 
 }
@@ -3629,61 +3878,96 @@ inline size_t compose_scratch(size_t n) {
 	return detail::Levels::scratch(detail::compose_length(n));
 }
 
-inline Word outer_word(Word x) {
-	return x;
-}
-inline Word outer_word(const mint& x) {
-	return std::min(x.v, x.v - mint::mod());
-}
-
 template <class Coefficient>
 void compose_imported(const Transform& t, std::span<const Coefficient> f, ConstWords g, Words h, detail::Levels& levels) {
 	static_assert(std::is_same_v<Coefficient, Word> || std::is_same_v<Coefficient, mint>);
+	using namespace detail;
+	using blocked_poly::mint_scalar;
 	const size_t n = h.size();
-	if (f.empty() || g.size() <= 1) {
+	while (!g.empty() && !g.back()) g = g.first(g.size() - 1);
+	while (!f.empty() && !mint_scalar(f.back())) f = f.first(f.size() - 1);
+	size_t v = 1;
+	while (v < g.size() && g[v] == 0) ++v;
+	if (f.size() <= 1 || v >= g.size()) {
 		std::fill(h.begin(), h.end(), 0u);
-		if (n && !f.empty()) h[0] = outer_word(f[0]);
+		if (n && !f.empty()) h[0] = mint_scalar(f[0]);
 		return;
 	}
-	detail::build_levels(t, g, levels);
+	const size_t degree = (n - 1) / v;
+	if (g.size() == v + 1) {
+		const Word r = g[v];
+		std::fill(h.begin(), h.end(), 0);
+		Word p = 1;
+		for (size_t i = 0; i < std::min(f.size(), degree + 1); ++i) {
+			h[i * v] = multiply_mod(mint_scalar(f[i]), p);
+			p = multiply_mod(p, r);
+		}
+		return;
+	}
+	const size_t limit = degree >= f.size() || n < 512 ? 8 : n < 32768 ? 16 : 24;
+	if (size_t k = std::min(f.size() - 1, degree); k <= limit) {
+		const Words a = k == 1 ? h : levels.work().first(n);
+		const size_t last = n - (k - 1) * v, hi = std::min(last, g.size());
+		std::fill_n(a.data(), v, 0u);
+		const Word scale = mint_scalar(f[k]);
+		for (size_t i = v; i < hi; ++i) a[i] = multiply_mod(g[i], scale);
+		std::fill(a.data() + hi, a.data() + last, 0u);
+		size_t built = 0;
+		while (--k) {
+			const size_t count = n - k * v, len = std::max<size_t>(64, 2 * std::bit_ceil(count));
+			const Words x = levels.initial().first(len), y = levels.first().first(len);
+			if (built != len) {
+				t.forward(g.subspan(v, std::min(g.size() - v, len / 2)), 0, x);
+				built = len;
+			}
+			a[0] = mint_scalar(f[k]);
+			t.cyclic_product(a.first(count), 0, y, x, Half::kLower);
+			std::copy_n(y.data(), count, a.data() + v);
+		}
+		a[0] = mint_scalar(f[0]);
+		if (a.data() != h.data()) std::copy_n(a.data(), n, h.data());
+		return;
+	}
+	const size_t stop = std::min<size_t>(16, std::bit_floor(v));
+	build_levels(t, g, levels, stop);
 	const size_t m = levels.m;
 
 	const Words last = levels.work();
-	const Words p = last.subspan(Arena::footprint(m), m), pq = last.subspan(2 * Arena::footprint(m), m);
+	const Words p = last.subspan(Arena::footprint(m), m / stop), pq = last.subspan(2 * Arena::footprint(m), m);
 	{
-		const size_t size = std::min(f.size(), m);
+		const size_t size = std::min(f.size(), p.size());
 		std::fill(p.begin(), p.end() - std::ptrdiff_t(size), 0);
-		Word* const to = p.data() + (m - size);
-		const detail::Vec reverse = _mm256_setr_epi32(7, 6, 5, 4, 3, 2, 1, 0);
+		Word* const to = p.data() + (p.size() - size);
+		const Vec reverse = _mm256_setr_epi32(7, 6, 5, 4, 3, 2, 1, 0);
 		size_t j = 0;
 		for (; j + 8 <= size; j += 8) {
 			static_assert(sizeof(Coefficient) == sizeof(Word));
-			detail::Vec x;
+			Vec x;
 			std::memcpy(&x, f.data() + size - 8 - j, sizeof(x));
-			if constexpr (std::is_same_v<Coefficient, mint>) x = detail::reduce(x, detail::kP);
-			_mm256_storeu_si256(reinterpret_cast<detail::Vec*>(to + j), _mm256_permutevar8x32_epi32(x, reverse));
+			if constexpr (std::is_same_v<Coefficient, mint>) x = reduce(x, kP);
+			_mm256_storeu_si256(reinterpret_cast<Vec*>(to + j), _mm256_permutevar8x32_epi32(x, reverse));
 		}
-		for (; j < size; ++j) to[j] = outer_word(f[size - 1 - j]);
+		for (; j < size; ++j) to[j] = mint_scalar(f[size - 1 - j]);
 	}
-	t.cyclic_product(p, 0, pq, last.first(m), Half::kUpper);
+	if (stop == 1) t.cyclic_product(p, 0, pq, last.first(m), Half::kUpper);
 
-	detail::reverse_tail(levels, p, pq);
-	Words in = detail::reverse_middle(levels);
-	detail::first_level_transposed(t, levels, in, levels.last_scratch());
+	reverse_tail(levels, p, pq, stop);
+	Words in = reverse_middle(levels);
+	first_level_transposed(t, levels, in, levels.last_scratch());
 	in = levels.last_scratch();
 	const Words out = levels.first();
 
 	const Words p0 = in.subspan(2 * m, m), r = out.first(2 * m);
 	t.forward(p0.first(m / 2), 0, p0);
-	detail::inverse_with(r, levels.tables, detail::CompositionBottom{&levels.tables, p0.data(), levels.initial().data()},
-						 detail::kInverseScales[1][levels.lg + 1], Half::kLower);
+	inverse_with(r, levels.tables, CompositionBottom{&levels.tables, p0.data(), levels.initial().data()},
+						 kInverseScales[1][levels.lg + 1], Half::kLower);
 	size_t k = 0;
 	for (; k + 16 <= n; k += 16) {
-		detail::Vec a[2];
-		detail::spread(detail::load(in.data() + 3 * m + k / 2), a);
+		Vec a[2];
+		spread(load(in.data() + 3 * m + k / 2), a);
 		for (size_t t = 0; t < 2; ++t)
-			_mm256_storeu_si256(reinterpret_cast<detail::Vec*>(h.data() + k + 8 * t),
-								detail::difference(a[t], detail::load(r.data() + k + 8 * t)));
+			_mm256_storeu_si256(reinterpret_cast<Vec*>(h.data() + k + 8 * t),
+								difference(a[t], load(r.data() + k + 8 * t)));
 	}
 	for (; k < n; ++k) {
 		const Word a = k % 2 ? 0 : in[3 * m + k / 2];
@@ -4669,43 +4953,52 @@ std::vector<CompositionStage<F>> composition_stages(const F &f, int n, int count
 
 namespace fps_detail::composition_fallback {
 template<class F>
-F composition_correlation(const F &a, const F &b) {
-	if (b.empty()) return {};
-	return multiply(a, F(b.rbegin(), b.rend()));
-}
-template<class F>
-F compose(const F &outer, const F &inner, int deg = -1) {
+F compose(const F &f, const F &g, int deg = -1) {
 	using T = typename F::value_type;
-	if (deg < 0) deg = int(outer.size());
-	assert(0 <= deg && deg <= (1 << 22) && (inner.empty() || inner[0] == T(0)));
-	F result(deg);
-	if (!deg || outer.empty()) return result;
-	const int count = std::min(deg, int(outer.size()));
-	if (count == 1) { result[0] = outer[0]; return result; }
-	auto stages = composition_stages(inner, deg, count);
-	F value(count);
-	std::copy_n(outer.begin(), count, value.begin());
-	if (!stages.empty()) value.resize(stages.back().after);
-	for (int level = int(stages.size()) - 1; level >= 0; --level) {
-		const auto &stage = stages[level];
-		const int n = stage.width, next = (n + 1) / 2;
-		F weights(n * stage.after);
-		for (int y = 0; y < stage.after; ++y) for (int x = 0; x < next; ++x)
-			weights[y * n + x] = value[y * next + x];
-		trim(weights);
-		F even = composition_correlation(weights, stage.even);
-		F odd = composition_correlation(weights, stage.odd);
-		auto get = [](const F &a, int i) { return 0 <= i && i < int(a.size()) ? a[i] : T(0); };
-		value.assign(n * stage.before, T(0));
-		for (int y = 0; y < stage.before; ++y) for (int x = 0; x < n; ++x) {
-			int i = y * n + x / 2;
-			if ((x & 1) == stage.parity)
-				value[y * n + x] = get(even, i + int(stage.even.size()) - 1);
-			else value[y * n + x] = -get(odd, i + int(stage.odd.size()) - 1 + (stage.parity == 0));
+	if (deg < 0) deg = int(f.size());
+	assert(0 <= deg && deg <= (1 << 22) && (g.empty() || g[0] == T(0)));
+	const int count = std::min(deg, int(f.size()));
+	if (count <= 1 || deg <= 32) {
+		F r(deg);
+		if (!count) return r;
+		r[0] = f[count - 1];
+		for (int i = count - 1; i-- > 0;) {
+			for (int k = deg - i; k-- > 1;) {
+				T a = 0, b = 0;
+				const int m = std::min(k, int(g.size()) - 1);
+				int j = 1;
+				for (; j < m; j += 2) {
+					a = a + g[j] * r[k - j];
+					b = b + g[j + 1] * r[k - j - 1];
+				}
+				if (j == m) a = a + g[j] * r[k - j];
+				r[k] = a + b;
+			}
+			r[0] = f[i];
+		}
+		return r;
+	}
+	auto stages = composition_stages(g, deg, count);
+	F r(f.begin(), f.begin() + count);
+	r.resize(stages.back().after);
+	for (int level = int(stages.size()); level-- > 0;) {
+		const auto &s = stages[level];
+		const int n = s.width, next = (n + 1) / 2;
+		F w(n * s.after);
+		for (int y = 0; y < s.after; ++y)
+			std::copy_n(r.begin() + y * next, next, w.begin() + y * n);
+		trim(w);
+		std::reverse(w.begin(), w.end());
+		F even = multiply(w, s.even), odd = multiply(w, s.odd);
+		auto get = [](const F &a, int i) { return std::size_t(i) < a.size() ? a[i] : T(0); };
+		r.resize(n * s.before);
+		for (int y = 0; y < s.before; ++y) for (int x = 0; x < n; ++x) {
+			int i = int(w.size()) - 1 - y * n - x / 2;
+			r[y * n + x] = (x & 1) == s.parity ? get(even, i) : -get(odd, i - (s.parity == 0));
 		}
 	}
-	std::reverse_copy(value.begin(), value.begin() + deg, result.begin());
-	return result;
+	std::reverse(r.begin(), r.end());
+	return r;
 }
 }
 
@@ -4843,21 +5136,36 @@ using light_fps_algorithms::compositional_inverse;
 
 #line 4 "fps/compose_light.hpp"
 
-#line 8 "test/fixtures/fps_compose_io.hpp"
+#line 10 "test/fixtures/fps_compose_io.hpp"
 
 inline void solve_composition() {
 	fast_io_detail::ResidueInput input;
-	FastOutput output;
 	int n = 0;
 	input.read(n);
 #if CP_GCC_LINUX64
-	if (n > int(fps_detail::composition_poly::detail::kComposeBase) && mint_detail::Ops::vectorized()) {
+	if (mint_detail::Ops::vectorized()) {
 		using namespace fps_detail::composition_poly;
+		constexpr std::size_t base = detail::kComposeBase;
+		if (n <= int(base)) {
+			Word a[base], b[base], c[base];
+			const std::size_t size = n;
+			read_unsigned(input, Words(a, size));
+			read_unsigned(input, Words(b, size));
+			detail::compose_direct(ConstWords(a, size), ConstWords(b, size), Words(c, size));
+			char text[10 * base], *p = text;
+			for (int i = 0; i < n; ++i) {
+				p = std::to_chars(p, p + 9, c[i]).ptr;
+				*p++ = i + 1 == n ? '\n' : ' ';
+			}
+			std::fwrite(text, 1, p - text, stdout);
+			return;
+		}
 		ComposeWorkspace work(n);
 		auto f = work.outer(), g = work.inner();
 		read_unsigned(input, f);
 		read_unsigned(input, g);
 		work.run(ConstWords(f), n);
+		FastOutput output;
 		fps_detail::write_coefficients_native(output, g.data(), n);
 		return;
 	}
@@ -4868,6 +5176,7 @@ inline void solve_composition() {
 		input.read(v);
 		x = mint::raw(v);
 	}
+	FastOutput output;
 	for (auto x : compose(f, g)) {
 		output.write(x.val());
 		output.write(' ');

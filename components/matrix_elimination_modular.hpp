@@ -3,168 +3,250 @@
 
 #include "simd_capabilities.hpp"
 #include "matrix_arithmetic.hpp"
-#include <array>
 
 namespace matrix_detail {
+#if CP_GCC_X86
+#pragma GCC push_options
+#pragma GCC optimize("O3")
+#endif
 template <class Ops>
 struct ModularElimination {
 	using V = typename Ops::V;
-	static void hessenberg(vector<V> &b, int n, int k, V inverse, vector<V> &factors) {
-		bool any = false;
-		for (int i = k + 1; i < n; ++i) {
-			V factor = factors[i] = Ops::mul(b[size_t(i) * n + k - 1], inverse);
-			if (!factor) continue;
-			any = true;
-			Ops::axpy(b.data() + size_t(i) * n + k, b.data() + size_t(k) * n + k, n - k, Ops::neg(factor));
-			b[size_t(i) * n + k - 1] = 0;
-		}
-		if (!any) return;
-		for (int j = 0; j < n; ++j) {
-			auto *row = b.data() + size_t(j) * n;
-			row[k] = Ops::add(row[k], Ops::dot(row + k + 1, factors.data() + k + 1, n - k - 1));
-		}
-	}
-
-	static constexpr V negative_inverse = [] { V v = Ops::mod; for (int i = 0; i < 4; ++i) v *= 2 - Ops::mod * v; return V(0) - v; }();
-	static constexpr int batch = int(std::min<uint64_t>(8, (std::numeric_limits<int64_t>::max() - (Ops::mod - 1)) / (uint64_t(Ops::mod - 1) * (Ops::mod - 1))));
+	using Rows = const V *const *;
+	static constexpr V mod = Ops::mod;
+	static constexpr V inv32 = [] { V v = mod; for (int i = 0; i < 4; ++i) v *= 2 - mod * v; return v; }();
+	static constexpr int batch = mod <= (1u << 30) ? 16 : 4;
 #if CP_GNU_X86
-#if CP_LIBRARY_AVX512
-	__attribute__((target("avx512f,avx512dq"))) static __m512i reduce512(__m512i sum) {
-		sum = _mm512_add_epi64(sum, _mm512_mul_epu32(_mm512_mul_epu32(sum, _mm512_set1_epi32(negative_inverse)), _mm512_set1_epi32(Ops::mod)));
-		sum = _mm512_srli_epi64(sum, 32);
-		for (int i = 0; i < 2; ++i) sum = _mm512_min_epu32(sum, _mm512_sub_epi32(sum, _mm512_set1_epi32(Ops::mod)));
-		return sum;
-	}
-	__attribute__((target("avx512f,avx512dq"))) static void update512(V *dst, const V *const *src, const V *coeff, int count, int first, int length) {
-		std::array<V, batch> encoded;
-		for (int k = 0; k < count; ++k) encoded[k] = uint64_t(coeff[k]) * ((uint64_t(1) << 32) % Ops::mod) % Ops::mod;
+	template <int width>
+	[[gnu::always_inline]] static inline void panel(V *dst, Rows src, const V *coeff, int count, int first, int length) {
+		typedef V D __attribute__((vector_size(width * 4)));
+		typedef uint64_t Q __attribute__((vector_size(width * 4)));
+		V enc[batch];
+		for (int k = 0; k < count; ++k) enc[k] = (uint64_t(coeff[k]) << 32) % mod;
 		int j = 0;
-		for (; j + 16 <= length; j += 16) {
-			auto x = _mm512_loadu_si512(dst + j);
-			auto even = _mm512_setzero_si512(), odd = even;
+		if constexpr (mod % 2) for (; j + width <= length; j += width) {
+			Q e{}, o{};
 			for (int k = 0; k < count; ++k) {
-				auto a = _mm512_loadu_si512(src[k] + first + j), b = _mm512_set1_epi32(Ops::mod % 2 ? encoded[k] : coeff[k]);
-				even = _mm512_add_epi64(even, _mm512_mul_epu32(a, b));
-				odd = _mm512_add_epi64(odd, _mm512_mul_epu32(_mm512_srli_epi64(a, 32), b));
+				Q a, x, y, b = Q(D{} + enc[k]);
+				__builtin_memcpy(&a, src[k] + first + j, sizeof(a));
+				Ops::wide_mul(x, a, b);
+				Ops::wide_mul(y, a >> 32, b);
+				e += x;
+				o += y;
 			}
-			if constexpr (Ops::mod % 2) even = reduce512(even), odd = reduce512(odd);
-			else even = reduce_product_avx512<Ops::mod>(even), odd = reduce_product_avx512<Ops::mod>(odd);
-			x = _mm512_add_epi32(x, _mm512_or_si512(even, _mm512_slli_epi64(odd, 32)));
-			_mm512_storeu_si512(dst + j, _mm512_min_epu32(x, _mm512_sub_epi32(x, _mm512_set1_epi32(Ops::mod))));
-		}
-		for (; j < length; ++j) {
-			uint64_t sum = dst[j];
-			for (int k = 0; k < count; ++k) sum += uint64_t(src[k][first + j]) * coeff[k];
-			dst[j] = sum % Ops::mod;
-		}
-	}
-#endif
-	__attribute__((target("avx2"))) static __m256i reduce256(__m256i sum) {
-		sum = _mm256_add_epi64(sum, _mm256_mul_epu32(_mm256_mul_epu32(sum, _mm256_set1_epi32(negative_inverse)), _mm256_set1_epi32(Ops::mod)));
-		sum = _mm256_srli_epi64(sum, 32);
-		for (int i = 0; i < 2; ++i) sum = _mm256_min_epu32(sum, _mm256_sub_epi32(sum, _mm256_set1_epi32(Ops::mod)));
-		return sum;
-	}
-	__attribute__((target("avx2"))) static void update256(V *dst, const V *const *src, const V *coeff, int count, int first, int length) {
-		std::array<V, batch> encoded;
-		for (int k = 0; k < count; ++k) encoded[k] = uint64_t(coeff[k]) * ((uint64_t(1) << 32) % Ops::mod) % Ops::mod;
-		int j = 0;
-		for (; j + 8 <= length; j += 8) {
-			auto even = _mm256_setzero_si256(), odd = even;
-			for (int k = 0; k < count; ++k) {
-				auto a = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(src[k] + first + j));
-				auto b = _mm256_set1_epi32(Ops::mod % 2 ? encoded[k] : coeff[k]);
-				even = _mm256_add_epi64(even, _mm256_mul_epu32(a, b));
-				odd = _mm256_add_epi64(odd, _mm256_mul_epu32(_mm256_srli_epi64(a, 32), b));
-			}
-			if constexpr (Ops::mod % 2) {
-				even = reduce256(even), odd = reduce256(odd);
-				auto value = _mm256_add_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(dst + j)), _mm256_or_si256(even, _mm256_slli_epi64(odd, 32)));
-				_mm256_storeu_si256(reinterpret_cast<__m256i *>(dst + j), _mm256_min_epu32(value, _mm256_sub_epi32(value, _mm256_set1_epi32(Ops::mod))));
+			D r = D((e >> 32) | (o & 0xffffffff00000000ULL)), d;
+			auto split = [&](Q &v) __attribute__((always_inline)) {
+				Q t;
+				Ops::wide_mul(t, v, Q(D{} + inv32));
+				Ops::wide_mul(v, t, Q(D{} + mod));
+			};
+			split(e);
+			split(o);
+			D v = D{} + mod - D((e >> 32) | (o & 0xffffffff00000000ULL));
+			__builtin_memcpy(&d, dst + j, sizeof(d));
+			if constexpr (mod <= (1u << 30)) {
+				Ops::reduce(r, 2 * mod);
+				r += d + v;
+				Ops::reduce(r, 2 * mod);
 			} else {
-				uint64_t x[4], y[4];
-				_mm256_storeu_si256(reinterpret_cast<__m256i *>(x), even);
-				_mm256_storeu_si256(reinterpret_cast<__m256i *>(y), odd);
-				for (int k = 0; k < 4; ++k) {
-					dst[j + 2 * k] = (x[k] + dst[j + 2 * k]) % Ops::mod;
-					dst[j + 2 * k + 1] = (y[k] + dst[j + 2 * k + 1]) % Ops::mod;
-				}
+				Ops::reduce(r, mod);
+				r += v;
+				Ops::reduce(r, mod);
+				r += d;
 			}
+			Ops::reduce(r, mod);
+			__builtin_memcpy(dst + j, &r, sizeof(r));
 		}
-		for (; j < length; ++j) {
-			uint64_t sum = dst[j];
-			for (int k = 0; k < count; ++k) sum += uint64_t(src[k][first + j]) * coeff[k];
-			dst[j] = sum % Ops::mod;
-		}
+		if (j < length) (width == 16 && j + 8 <= length ? update256 : scalar)(dst + j, src, coeff, count, first + j, length - j);
+	}
+	[[gnu::target("avx2")]] static void update256(V *dst, Rows src, const V *coeff, int count, int first, int length) {
+		panel<8>(dst, src, coeff, count, first, length);
+	}
+#if CP_LIBRARY_AVX512
+	[[gnu::target("avx512f")]] static void update512(V *dst, Rows src, const V *coeff, int count, int first, int length) {
+		panel<16>(dst, src, coeff, count, first, length);
 	}
 #endif
-	static void update(V *dst, const V *const *src, const V *coeff, int count, int first, int length) {
-		if (!count || !length || std::none_of(coeff, coeff + count, [](V x) { return x != 0; })) return;
-		if (count == 1) { if (coeff[0]) Ops::axpy(dst, src[0] + first, length, coeff[0]); return; }
+#endif
+	[[gnu::noinline]] static void update(V *dst, Rows src, const V *coeff, int count, int first, int length) {
+		if (!length || std::none_of(coeff, coeff + count, [](V x) { return x != 0; })) return;
+		if (count == 1) return Ops::axpy(dst, src[0] + first, length, coeff[0]);
 #if CP_GNU_X86
 #if CP_LIBRARY_AVX512
-		if (length >= 32 && avx512_product()) { update512(dst, src, coeff, count, first, length); return; }
+		if (length >= 32 && avx512_product()) return update512(dst, src, coeff, count, first, length);
 #endif
-		if (length >= 16 && avx2()) { update256(dst, src, coeff, count, first, length); return; }
+		if (length >= 16 && avx2()) return update256(dst, src, coeff, count, first, length);
 #endif
+		scalar(dst, src, coeff, count, first, length);
+	}
+	static void scalar(V *dst, Rows src, const V *coeff, int count, int first, int length) {
 		for (int j = 0; j < length; ++j) {
 			uint64_t sum = dst[j];
 			for (int k = 0; k < count; ++k) sum += uint64_t(src[k][first + j]) * coeff[k];
-			dst[j] = sum % Ops::mod;
+			dst[j] = sum % mod;
 		}
 	}
+#if CP_GCC_LINUX64
+#if defined(__AVX512F__)
+	static constexpr int lanes = 16;
+#else
+	static constexpr int lanes = 8;
+#endif
+	typedef V U __attribute__((vector_size(lanes * 4), aligned(1), may_alias));
+	typedef uint64_t X __attribute__((vector_size(lanes * 4)));
+	[[gnu::target("avx2")]] static X pair(X x) {
+		asm("vpmuldq {%2,%1,%0|%0,%1,%2}" : "=v"(x) : "v"(x), "v"(x >> 32));
+		return x;
+	}
+	[[gnu::target("avx2")]] static X mont(X x) {
+		X t;
+		Ops::wide_mul(t, x, X{} + inv32);
+		Ops::wide_mul(t, t, X{} + mod);
+		return x - t;
+	}
+	[[gnu::target("avx2")]] static U centered(const V *a) {
+		U x = *reinterpret_cast<const U *>(a);
+		return x - ((x > mod / 2) & mod);
+	}
+	[[gnu::target("avx2")]] static int update_rows(V *a, int n, int stride, Rows src, V **f, int first) {
+		constexpr int tile = 512;
+		const int start = first;
+		first -= (first - stride) & (lanes - 1);
+		const int len = stride - first;
+		n -= n % 4;
+		for (int k = 0; k < batch; ++k) Ops::scale(f[k], n, (1ULL << 32) % mod);
+		for (int l = 0; l < len; l += tile) {
+			X b[tile / lanes][batch + 2];
+			int cols = min(tile, len - l) / lanes;
+			for (int j = 0; j < cols; ++j) {
+				X *y = b[j];
+				y[batch] = y[batch + 1] = X{};
+				int at = first + l + lanes * j;
+				U mask;
+				for (int i = 0; i < lanes; ++i) mask[i] = -V(at + i >= start);
+				for (int k = 0; k < batch; k += 2) {
+					U x = centered(src[k] + at) & mask, z = centered(src[k + 1] + at) & mask;
+					asm("vpunpckldq {%2,%1,%0|%0,%1,%2}" : "=v"(y[k]) : "v"(z), "v"(x));
+					asm("vpunpckhdq {%2,%1,%0|%0,%1,%2}" : "=v"(y[k + 1]) : "v"(z), "v"(x));
+					for (int v = 0; v < 2; ++v) y[batch + v] += pair(y[k + v]);
+				}
+			}
+			for (int i = 0; i < n; i += 4) {
+				int r[4][batch];
+				V any = 0;
+				int64_t sum[4]{};
+				for (int u = 0; u < 4; ++u) {
+					for (int k = 0; k < batch; ++k) any |= (r[u][k] = center<mod>(f[k][i + u]));
+					for (int k = 0; k < batch; k += 2) sum[u] += int64_t(r[u][k]) * r[u][k + 1];
+				}
+				if (!any) continue;
+				for (int j = 0; j < cols; ++j) {
+					X *y = b[j], s[4][2];
+					for (int u = 0; u < 4; ++u)
+						for (int v = 0; v < 2; ++v) s[u][v] = X{} - uint64_t(sum[u]) - y[batch + v];
+#pragma GCC unroll 2
+					for (int k = 0; k < batch; k += 2)
+						for (int u = 0; u < 4; ++u) {
+							uint64_t w;
+							__builtin_memcpy(&w, r[u] + k, 8);
+							for (int v = 0; v < 2; ++v) s[u][v] += pair(X(U(X{} + w) + U(y[k + v])));
+						}
+					for (int u = 0; u < 4; ++u) {
+						U *to = reinterpret_cast<U *>(a + size_t(i + u) * stride + first + l + j * lanes);
+						alignas(lanes * 4) U x;
+						asm("vshufps {$221,%2,%1,%0|%0,%1,%2,221}" : "=v"(x) : "v"(mont(s[u][0])), "v"(mont(s[u][1])));
+						x += *to + 2 * mod;
+						Ops::reduce(x, 2 * mod);
+						Ops::reduce(x, mod);
+						*to = x;
+					}
+				}
+			}
+		}
+		return n;
+	}
+#endif
+	static void update_many(V *a, int n, int stride, Rows src, V **f, int first, int count) {
+		int next = 0;
+		V c[batch];
+#if CP_GCC_LINUX64
+		if constexpr (mod < (1u << 30) && mod % 2)
+			if (first >= (stride & (lanes - 1)) && count == batch && stride - first >= 24 && n >= 16 && avx2())
+				next = update_rows(a, n, stride, src, f, first);
+#endif
+		for (int i = next; i < n; ++i) {
+			for (int k = 0; k < count; ++k) c[k] = f[k][i];
+			update(a + size_t(i) * stride + first, src, c, count, first, stride - first);
+		}
+	}
+	template <bool det_only = false>
 	static Elimination<Ops> run(vector<V> &a, int h, int stride, int columns, bool reduced) {
+		auto at = [&](size_t i) { return a.data() + i * stride; };
 		Elimination<Ops> result;
 		result.pivots.reserve(min(h, columns));
-		vector<std::array<V, batch>> factors(h);
-		std::array<const V *, batch> source;
+		vector<V> factors(size_t(h) * batch);
+		V *f[batch], c[batch];
+		const V *src[batch];
 		int rank = 0;
 		for (int first = 0; first < columns && rank < h; first += batch) {
 			int end = min(columns, first + batch), start = rank;
+			V active = 0;
 			for (int col = first; col < end && rank < h; ++col) {
-				int p = rank;
-				while (p < h && !a[size_t(p) * stride + col]) ++p;
-				if (p == h) continue;
-				V *row = a.data() + size_t(rank) * stride;
+				int p = rank, done = rank - start;
+				V *v = f[done] = factors.data() + size_t(done) * h;
+				for (int i = rank; i < h; ++i) v[i] = det_only ? at(i)[col] : std::exchange(at(i)[col], V{});
+				if (active) {
+					for (int k = 0; k < done; ++k) c[k] = src[k][col];
+					update(v + rank, f, c, done, rank, h - rank);
+				}
+				while (p < h && !v[p]) ++p;
+				if (p == h) {
+					if constexpr (det_only) return {{}, 0};
+					continue;
+				}
+				V *row = at(rank);
 				if (p != rank) {
-					std::swap_ranges(row, row + stride, a.data() + size_t(p) * stride);
-					std::swap(factors[p], factors[rank]);
+					std::swap_ranges(row + col + 1, row + stride, at(p) + col + 1);
 					result.determinant = Ops::neg(result.determinant);
 				}
-				update(row + end, source.data(), factors[rank].data(), rank - start, end, stride - end);
-				result.determinant = Ops::mul(result.determinant, row[col]);
-				Ops::scale(row + col + 1, stride - col - 1, Ops::inv(row[col]));
-				row[col] = 1;
-				source[rank - start] = row;
-				for (int i = rank + 1; i < h; ++i) {
-					V *dst = a.data() + size_t(i) * stride;
-					V x = factors[i][rank - start] = Ops::neg(dst[col]);
-					if (x) Ops::axpy(dst + col + 1, row + col + 1, end - col - 1, x);
-					dst[col] = 0;
+				V pivot = std::exchange(v[p], v[rank]);
+				if (active) {
+					for (int k = 0; k < done; ++k) c[k] = std::exchange(f[k][p], f[k][rank]);
+					update(row + col + 1, src, c, done, col + 1, stride - col - 1);
 				}
+				result.determinant = Ops::mul(result.determinant, pivot);
+				V inv = Ops::inv(pivot);
+				Ops::scale(row + col + 1, stride - col - 1, det_only ? Ops::neg(inv) : inv);
+				row[col] = 1;
+				src[done] = row;
+				if constexpr (det_only) active = active || std::any_of(v + rank + 1, v + h, [](V x) { return x; });
+				else for (int i = rank + 1; i < h; ++i) active |= (v[i] = Ops::neg(v[i]));
 				result.pivots.push_back(col);
 				++rank;
 			}
-			for (int i = rank; i < h; ++i) update(a.data() + size_t(i) * stride + end, source.data(), factors[i].data(), rank - start, end, stride - end);
+			if (!active) continue;
+			int count = rank - start;
+			for (int k = 0; k < count; ++k) f[k] += rank;
+			update_many(at(rank), h - rank, stride, src, f, end, count);
 		}
 		bool full = rank == columns;
 		if (reduced) for (int end = rank; end > 0;) {
 			int start = std::max(0, end - batch);
 			for (int k = end - 1; k >= start; --k) {
 				int col = result.pivots[k], first = full ? columns : col + 1;
-				const V *row = a.data() + size_t(k) * stride;
+				const V *row = at(k);
 				for (int i = start; i < k; ++i) {
-					V *dst = a.data() + size_t(i) * stride;
+					V *dst = at(i);
 					if (V x = dst[col]) Ops::axpy(dst + first, row + first, stride - first, Ops::neg(x));
 					dst[col] = 0;
 				}
 			}
 			int first = full ? columns : result.pivots[start] + 1;
-			for (int k = start; k < end; ++k) source[k - start] = a.data() + size_t(k) * stride;
+			for (int k = start; k < end; ++k) src[k - start] = at(k);
 			for (int i = 0; i < start; ++i) {
-				V *dst = a.data() + size_t(i) * stride;
-				for (int k = start; k < end; ++k) factors[i][k - start] = Ops::neg(dst[result.pivots[k]]);
-				update(dst + first, source.data(), factors[i].data(), end - start, first, stride - first);
+				V *dst = at(i);
+				for (int k = start; k < end; ++k) c[k - start] = Ops::neg(dst[result.pivots[k]]);
+				update(dst + first, src, c, end - start, first, stride - first);
 				for (int k = start; k < end; ++k) dst[result.pivots[k]] = 0;
 			}
 			end = start;
@@ -172,6 +254,9 @@ struct ModularElimination {
 		return result;
 	}
 };
+#if CP_GCC_X86
+#pragma GCC pop_options
+#endif
 }
 
 #endif

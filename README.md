@@ -220,6 +220,7 @@
 | `fps/power_projection_light.hpp` | 軽量 FPS の冪ごとの係数・重み付き和 | [使い方](docs/power_projection_light.md) |
 | `fps/compositional_inverse.hpp` | 形式的冪級数の合成逆元 | [使い方](docs/compositional_inverse.md) |
 | `fps/compositional_inverse_light.hpp` | 軽量 FPS の合成逆元 | [使い方](docs/compositional_inverse_light.md) |
+| `fps/compositional_power.hpp` | 形式的冪級数の合成冪 | [使い方](docs/compositional_power.md) |
 | `fps/multipoint_eval.hpp` | 多点評価 | [使い方](docs/multipoint_eval.md) |
 | `fps/interpolate.hpp` | 多項式補間 | [使い方](docs/interpolate.md) |
 | `fps/taylor_shift.hpp` | Taylor Shift | [使い方](docs/taylor_shift.md) |
@@ -393,6 +394,7 @@
 | ファイル | 内容 | 使い方 |
 | --- | --- | --- |
 | `math/matrix.hpp` | 行列積・累乗和・行列式・逆行列・連立一次方程式など | [使い方](docs/matrix.md) |
+| `math/matrix_product.hpp` | mod 998244353 の大きな行列の積 | [使い方](docs/matrix_product.md) |
 | `math/matrix_mod2.hpp` | mod 2 専用の行列積・階数・逆行列・連立方程式 | [使い方](docs/matrix_mod2.md) |
 | `math/matrix_light.hpp` | 軽量な行列演算 | [使い方](docs/matrix_light.md) |
 | `math/xor_basis.hpp` | XOR 基底・順序統計・共通部分・復元・ロールバック・区間クエリ | [使い方](docs/xor_basis.md) |
@@ -759,6 +761,7 @@
 | `components/multiplicative_sum_backend.hpp` | 乗法的関数の和の内部処理 | [使い方](docs/multiplicative_sum_backend.md) |
 | `components/mod_linear_prefix_min.hpp` | Mod of Linear の prefix minimum の内部走査 | [使い方](docs/mod_linear_prefix_min.md) |
 | `components/matrix_arithmetic.hpp` | 行列の内部演算 | [使い方](docs/matrix_arithmetic.md) |
+| `components/matrix_winograd.hpp` | Strassen–Winograd 法による行列積 | [使い方](docs/matrix_winograd.md) |
 | `components/matrix_block_inverse.hpp` | 行列のブロック逆行列・余因子行列 | [使い方](docs/matrix_block_inverse.md) |
 | `components/matrix_elimination_modular.hpp` | 固定法の行列消去 | [使い方](docs/matrix_elimination_modular.md) |
 | `components/fixed_size_subset_sum.hpp` | 個数指定の部分和集合の NTT・厳密判定 | [使い方](docs/fixed_size_subset_sum_core.md) |

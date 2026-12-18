@@ -9,9 +9,9 @@ namespace matrix_detail {
 template <class T>
 struct GaussianMatrixArithmetic {
 	static constexpr bool modular = small_modint<T>;
-	template <class Ops>
+	template <class Ops, bool det_only = false>
 	static auto eliminate(vector<typename Ops::V> &a, int h, int stride, int columns, bool reduced, long double eps) {
-		if constexpr (modular) if (h >= 32 && columns >= 32) return ModularElimination<Ops>::run(a, h, stride, columns, reduced);
+		if constexpr (modular) if (h >= 32 && columns >= 32) return ModularElimination<Ops>::template run<det_only>(a, h, stride, columns, reduced);
 		return matrix_detail::eliminate<Ops, modular>(a, h, stride, columns, reduced, eps);
 	}
 	template <class F>
