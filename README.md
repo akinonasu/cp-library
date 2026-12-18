@@ -220,6 +220,7 @@
 | `fps/power_projection_light.hpp` | 軽量 FPS の冪ごとの係数・重み付き和 | [使い方](docs/power_projection_light.md) |
 | `fps/compositional_inverse.hpp` | 形式的冪級数の合成逆元 | [使い方](docs/compositional_inverse.md) |
 | `fps/compositional_inverse_light.hpp` | 軽量 FPS の合成逆元 | [使い方](docs/compositional_inverse_light.md) |
+| `fps/compositional_power.hpp` | 形式的冪級数の合成冪 | [使い方](docs/compositional_power.md) |
 | `fps/multipoint_eval.hpp` | 多点評価 | [使い方](docs/multipoint_eval.md) |
 | `fps/interpolate.hpp` | 多項式補間 | [使い方](docs/interpolate.md) |
 | `fps/taylor_shift.hpp` | Taylor Shift | [使い方](docs/taylor_shift.md) |
