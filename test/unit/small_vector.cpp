@@ -35,7 +35,45 @@ void moves() {
 	}
 }
 
+struct alignas(64) Record {
+	const int value;
+	explicit Record(int x) : value(x) {}
+	bool operator==(const Record &) const = default;
+};
+
+void records() {
+	static_assert(std::is_trivially_copyable_v<Record> && !std::is_default_constructible_v<Record>);
+	static_assert(!std::is_copy_assignable_v<Record>);
+	SmallVector<Record> v;
+	v.push_back(Record(6));
+	assert(reinterpret_cast<std::uintptr_t>(v.data()) % alignof(Record) == 0);
+	v.reserve(4);
+	assert(reinterpret_cast<std::uintptr_t>(v.data()) % alignof(Record) == 0);
+	v.push_back(Record(1));
+	v.insert(v.begin() + 1, 2, Record(9));
+	auto copy = v;
+	auto moved = std::move(copy);
+	assert(copy.empty() && moved == v && moved[0].value == 6 && moved[1].value == 9 && moved[3].value == 1);
+	copy.push_back(Record(8));
+	moved = std::move(copy);
+	assert(moved.size() == 1 && moved[0].value == 8);
+	v.insert(v.begin(), moved.begin(), moved.end());
+	assert(v.size() == 5 && v[0].value == 8 && v[1].value == 6);
+	v.erase(v.begin() + 1, v.end());
+	assert(v == moved);
+	v.assign(3, Record(7));
+	assert(v.size() == 3 && v[2].value == 7);
+	v.assign(moved.begin(), moved.end());
+	assert(v == moved);
+	try {
+		v.insert(v.begin(), std::numeric_limits<std::size_t>::max(), Record(1));
+		assert(false);
+	} catch (const std::bad_array_new_length &) {}
+	assert(v == moved);
+}
+
 int main() {
+	records();
 	moves<1>(); moves<2>(); moves<16>();
 	static_assert(sizeof(SmallVector<std::uint64_t>) == 3 * sizeof(std::uint64_t));
 	std::mt19937 rng(5678);
