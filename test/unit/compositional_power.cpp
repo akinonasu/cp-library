@@ -29,6 +29,7 @@ void check(const fps &f, int k) {
 }
 
 int main() {
+	check(fps{0, -1, 1, -1, 1, 0}, 2);
 	std::mt19937 rng(3885);
 	for (int n : {2, 3, 4, 7, 14, 23, 34, 50, 65, 97, 131}) {
 		for (int q : {1, 2, 4, 7, 16, 998244352}) {
