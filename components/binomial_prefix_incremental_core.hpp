@@ -29,7 +29,7 @@ template<class Mint, class Table, bool FastHalf> class IncrementalPrefixSum {
 		assert(n <= max_n());
 		return table_->binom(n, k);
 	}
-	[[gnu::always_inline]] Mint query(int n, std::int64_t k) {
+	Mint query(int n, std::int64_t k) {
 		assert(0 <= n && n <= max_n());
 		int m = int(std::clamp(k, std::int64_t(0), std::int64_t(n) + 1));
 		if (m <= 1 || m == n + 1) {
