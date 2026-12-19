@@ -56,7 +56,7 @@ int main() {
 | `add_edge(u,v,idx,xdi)` | 無向辺を追加し、追加順の 0 始まりの辺 ID を `int` で返す。`idx` は `u` から見た `v` 側の寄与、`xdi` は `v` から見た `u` 側の寄与に使う番号 | 償却 $$O(1)$$ |
 | `build(root = 0)` | `root` を根にして、各頂点の部分木の DP 値を `vector<V>` で返す | $$O(n)$$ |
 | `reroot()` | 各頂点を根にした連結成分全体の DP 値を `vector<V>` で返す。先に `build` が必要 | $$O(n)$$ |
-| `subtree(u,v)` | 頂点 `u` を根としたときの頂点 `v` の部分木の DP 値を `const V&` で返す。先に `build`・`reroot` が必要 | $$O(\log n)$$ |
+| `subtree(u,v)` | 頂点 `u` を根としたときの頂点 `v` の部分木の DP 値を `const V&`（`V = bool` では `bool`） で返す。先に `build`・`reroot` が必要 | $$O(\log n)$$ |
 | `size()` / `empty()` / `edge_count()` | 頂点数／頂点数が 0 か／辺数 | $$O(1)$$ |
 | `Edge` / `Vertex` | それぞれ `E` / `V` の型別名 | $$O(1)$$ |
 
@@ -118,9 +118,9 @@ auto from_zero = tree.edge_dp(0); // {2, 1}
 | `Rerooting<T,E = T>(n = 0)` | `n` 頂点の空の森を作る | $$O(n)$$ |
 | `add_edge(u,v)` | 無向辺を追加し、0 始まりの辺 ID を返す | 償却 $$O(1)$$ |
 | `build(unit,merge,add_vertex,lift,root = 0)` | 全方位木 DP を計算し、全頂点の答えを `const vector<T>&` で返す | $$O(n)$$ |
-| `tree[v]` | 頂点 `v` を根とした答えを `const T&` で返す | $$O(1)$$ |
+| `tree[v]` | 頂点 `v` を根とした答えを `const T&`（`T = bool` では `bool`） で返す | $$O(1)$$ |
 | `values()` | 全頂点の答えを `const vector<T>&` で返す | $$O(1)$$ |
-| `edge_dp(id,reverse = false)` | 辺を通した寄与を `const E&` で返す。`add_edge(u,v)` に対して `false` は `u → v`、`true` は `v → u` | $$O(1)$$ |
+| `edge_dp(id,reverse = false)` | 辺を通した寄与を `const E&`（`E = bool` では `bool`） で返す。`add_edge(u,v)` に対して `false` は `u → v`、`true` は `v → u` | $$O(1)$$ |
 | `edge(id)` | 入力した辺の両端 `(u,v)` を `const pair<int,int>&` で返す | $$O(1)$$ |
 | `size()` / `empty()` / `edge_count()` | 頂点数／頂点数が 0 か／辺数 | $$O(1)$$ |
 | `Vertex` / `Edge` | それぞれ `T` / `E` の型別名 | $$O(1)$$ |

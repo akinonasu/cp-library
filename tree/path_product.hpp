@@ -202,7 +202,7 @@ template<class S, auto op, auto e, auto reverse = nullptr> class TreePathProduct
 	}
 	int size() const { return int(index_.size()); }
 	bool empty() const { return index_.empty(); }
-	const S& get(int v) const {
+	typename std::vector<S>::const_reference get(int v) const {
 		int id = index(v);
 		return flat_ ? dense_[base_ + unsigned(id - 1)] : nodes_[id].value;
 	}

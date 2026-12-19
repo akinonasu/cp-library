@@ -13,33 +13,37 @@ class DoubleEndedPriorityQueue {
 	std::vector<T> data;
 	[[no_unique_address]] Compare compare;
 	void up_min(std::size_t i) {
+		using std::swap;
 		while (i >= 2) {
 			std::size_t p = ((i / 2 - 1) / 2) * 2;
 			if (!compare(data[i], data[p])) break;
-			std::swap(data[i], data[p]);
+			swap(data[i], data[p]);
 			i = p;
 		}
 	}
 	void up_max(std::size_t i) {
+		using std::swap;
 		while (i >= 3) {
 			std::size_t p = ((i / 2 - 1) / 2) * 2 + 1;
 			if (!compare(data[p], data[i])) break;
-			std::swap(data[i], data[p]);
+			swap(data[i], data[p]);
 			i = p;
 		}
 	}
 	void down_min(std::size_t i, T value) {
+		using std::swap;
 		while (2 * i + 2 < data.size()) {
 			std::size_t child = 2 * i + 2;
 			if (child + 2 < data.size() && compare(data[child + 2], data[child])) child += 2;
 			if (!compare(data[child], value)) break;
 			data[i] = std::move(data[child]);
 			i = child;
-			if (i + 1 < data.size() && compare(data[i + 1], value)) std::swap(value, data[i + 1]);
+			if (i + 1 < data.size() && compare(data[i + 1], value)) swap(value, data[i + 1]);
 		}
 		data[i] = std::move(value);
 	}
 	void down_max(std::size_t i, T value) {
+		using std::swap;
 		while (2 * i < data.size()) {
 			std::size_t child = 2 * i + 1;
 			if (child == data.size()) --child;
@@ -51,7 +55,7 @@ class DoubleEndedPriorityQueue {
 			if (!compare(value, data[child])) break;
 			data[i] = std::move(data[child]);
 			i = child;
-			if ((i & 1) && compare(value, data[i - 1])) std::swap(value, data[i - 1]);
+			if ((i & 1) && compare(value, data[i - 1])) swap(value, data[i - 1]);
 		}
 		data[i] = std::move(value);
 	}
@@ -63,8 +67,9 @@ public:
 	explicit DoubleEndedPriorityQueue(Compare compare = Compare{}) : compare(std::move(compare)) {}
 	explicit DoubleEndedPriorityQueue(std::vector<T> values, Compare compare = Compare{})
 		: data(std::move(values)), compare(std::move(compare)) {
+		using std::swap;
 		for (size_type i = 1; i < data.size(); i += 2)
-			if (this->compare(data[i], data[i - 1])) std::swap(data[i], data[i - 1]);
+			if (this->compare(data[i], data[i - 1])) swap(data[i], data[i - 1]);
 		for (size_type k = (data.size() / 2 + 1) / 2; k--;) {
 			down_min(k * 2, std::move(data[k * 2]));
 			if (k * 2 + 1 < data.size()) down_max(k * 2 + 1, std::move(data[k * 2 + 1]));
@@ -80,23 +85,24 @@ public:
 	size_type size() const { return data.size(); }
 	bool empty() const { return data.empty(); }
 	void reserve(size_type n) { data.reserve(n); }
-	const T& min() const { assert(!empty()); return data[0]; }
-	const T& max() const { assert(!empty()); return data[data.size() > 1]; }
+	typename std::vector<T>::const_reference min() const { assert(!empty()); return data[0]; }
+	typename std::vector<T>::const_reference max() const { assert(!empty()); return data[data.size() > 1]; }
 	void push(T value) {
+		using std::swap;
 		data.push_back(std::move(value));
 		size_type i = data.size() - 1;
 		if (i & 1) {
 			if (compare(data[i], data[i - 1])) {
-				std::swap(data[i], data[i - 1]);
+				swap(data[i], data[i - 1]);
 				up_min(i - 1);
 			} else up_max(i);
 		} else if (i) {
 			size_type p = ((i / 2 - 1) / 2) * 2;
 			if (compare(data[i], data[p])) {
-				std::swap(data[i], data[p]);
+				swap(data[i], data[p]);
 				up_min(p);
 			} else if (compare(data[p + 1], data[i])) {
-				std::swap(data[i], data[p + 1]);
+				swap(data[i], data[p + 1]);
 				up_max(p + 1);
 			}
 		}

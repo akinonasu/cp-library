@@ -25,7 +25,7 @@ auto n = queue.size();    // 3
 | `DoubleEndedPriorityQueue(compare = Compare{})` | 空のキューを構築 | $$O(1)$$ |
 | `DoubleEndedPriorityQueue(values,compare = Compare{})` | `std::vector<T>` の全要素から構築。配列は値渡し | $$O(n)$$ |
 | `push(value)` | `T` を値渡しで 1 個追加 | 償却 $$O(\log n)$$ |
-| `min()` / `max()` | 比較順で先頭／末尾の値を `const T&` で取得。空でないことが必要 | $$O(1)$$ |
+| `min()` / `max()` | 比較順で先頭／末尾の値を `const T&`（`T = bool` では `bool`） で取得。空でないことが必要 | $$O(1)$$ |
 | `pop_min()` / `pop_max()` | 比較順で先頭／末尾の値を 1 個削除し、`T` で返す。空でないことが必要 | $$O(\log n)$$ |
 | `size()` / `empty()` | 要素数を `std::size_t`／空判定を `bool` で返す | $$O(1)$$ |
 | `reserve(n)` | 要素数 `n` の領域を予約。内容は維持 | 再確保時 $$O(n)$$ |
