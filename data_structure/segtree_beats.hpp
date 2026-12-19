@@ -6,6 +6,7 @@
 #include <cassert>
 #include <cstddef>
 #include <limits>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -24,7 +25,13 @@ class SegtreeBeats {
 			lazy_[k] = dirty_[k] ? composition(f, lazy_[k]) : f;
 			dirty_[k] = 1;
 		}
-		if (mapping(f, data_[k])) return;
+		if constexpr (std::is_same_v<S, bool>) {
+			bool value = data_[k];
+			if (mapping(f, value)) {
+				data_[k] = value;
+				return;
+			}
+		} else if (mapping(f, data_[k])) return;
 		assert(k < base_);
 		push(k);
 		pull(k);

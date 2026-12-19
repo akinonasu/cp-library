@@ -239,7 +239,26 @@ void sequence_test() {
 	}
 }
 
+void bool_test() {
+	constexpr auto any = [](bool a, bool b) { return a || b; };
+	constexpr auto none = [] { return false; };
+	constexpr auto keep = [](bool f, bool &x) { x &= f; return true; };
+	constexpr auto compose = [](bool f, bool g) { return f && g; };
+	constexpr auto id = [] { return true; };
+	SegtreeBeats<bool, any, none, bool, keep, compose, id> tree(7, true);
+	tree.apply(1, 6, false);
+	tree.apply(2, 5, true);
+	require(!tree.get(4) && tree.prod(5, 7));
+	require(tree.max_right(1, [](bool x) { return !x; }) == 6);
+	tree.apply(false);
+	require(!tree.all_prod());
+	tree.set(3, true);
+	tree.apply(0, false);
+	require(tree.values() == std::vector<bool>({false, false, false, true, false, false, false}));
+}
+
 int main() {
+	bool_test();
 	division_test();
 	bitwise_test();
 	clamp_test();
