@@ -245,7 +245,7 @@ struct Coordinates {
 		mint c = w[0];
 		auto t = w.inv() * c;
 		flow = {g, c, c * mint(g + 1) / 2 + (int(t.size()) > g ? t[g] : mint(0))};
-		if (order == g || std::all_of(t.begin() + 1, t.begin() + g, [](mint x) { return x == 0; })) return;
+		if (order == g || std::all_of(t.begin() + 1, t.begin() + std::min(g, int(t.size())), [](mint x) { return x == 0; })) return;
 		t.resize(n - 1);
 		const auto &inv = Operations<mint>::inverses(g);
 		for (int i = 1; i < g; ++i) t[i] *= mint(g) * inv[g - i];
