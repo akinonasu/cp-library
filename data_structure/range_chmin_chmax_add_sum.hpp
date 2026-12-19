@@ -11,6 +11,8 @@
 template <class T = long long, class Sum = T>
 class RangeChminChmaxAddSum {
 	static_assert(std::is_integral_v<T> && std::is_signed_v<T>);
+	using Unsigned = typename std::conditional_t<std::is_integral_v<Sum>, std::make_unsigned<Sum>, std::type_identity<Sum>>::type;
+	using Acc = std::conditional_t<std::is_integral_v<Sum> && (sizeof(Sum) < sizeof(unsigned)), unsigned, Unsigned>;
 	static constexpr T inf = std::numeric_limits<T>::max();
 	static constexpr T neg_inf = std::numeric_limits<T>::lowest();
 	struct Node {
@@ -23,24 +25,24 @@ class RangeChminChmaxAddSum {
 	static Node *left(Node *p) { return p + 1; }
 	static Node *right(Node *p, int l, int m) { return p + 2 * (m - l); }
 	static void fill(Node &a, T x, int len) {
-		a = {Sum(x) * len, x, x, inf, neg_inf, 0, len, len};
+		a = {Sum(Sum(x) * len), x, x, inf, neg_inf, 0, len, len};
 	}
 	static void add_node(Node &a, T x, int len) {
-		a.sum += Sum(x) * len;
+		a.sum = Sum(Acc(a.sum) + Acc(x) * len);
 		a.lo += x;
 		a.hi += x;
 		if (a.lo2 != inf) a.lo2 += x;
 		if (a.hi2 != neg_inf) a.hi2 += x;
-		a.add += x;
+		if (a.lo != a.hi) a.add += x;
 	}
 	static void lower(Node &a, T x) {
-		a.sum += (Sum(x) - Sum(a.hi)) * a.nhi;
+		a.sum = Sum(Acc(a.sum) + (Acc(x) - Acc(a.hi)) * a.nhi);
 		if (a.lo == a.hi) a.lo = x;
 		else if (a.lo2 == a.hi) a.lo2 = x;
 		a.hi = x;
 	}
 	static void raise(Node &a, T x) {
-		a.sum += (Sum(x) - Sum(a.lo)) * a.nlo;
+		a.sum = Sum(Acc(a.sum) + (Acc(x) - Acc(a.lo)) * a.nlo);
 		if (a.hi == a.lo) a.hi = x;
 		else if (a.hi2 == a.lo) a.hi2 = x;
 		a.lo = x;
@@ -64,20 +66,21 @@ class RangeChminChmaxAddSum {
 			a.add = 0;
 			return;
 		}
+		const T lo = a.lo - a.add, hi = a.hi - a.add;
+		if (b.hi > hi) lower(b, hi);
+		if (b.lo < lo) raise(b, lo);
+		if (c.hi > hi) lower(c, hi);
+		if (c.lo < lo) raise(c, lo);
 		if (a.add) {
 			add_node(b, a.add, m - l);
 			add_node(c, a.add, r - m);
 			a.add = 0;
 		}
-		if (b.hi > a.hi) lower(b, a.hi);
-		if (b.lo < a.lo) raise(b, a.lo);
-		if (c.hi > a.hi) lower(c, a.hi);
-		if (c.lo < a.lo) raise(c, a.lo);
 	}
 	template <class F>
 	static void build(Node *p, int l, int r, const F &f) {
 		if (r - l == 1) return fill(*p, f(l), 1);
-		int m = (l + r) / 2;
+		int m = l + (r - l) / 2;
 		auto lc = left(p), rc = right(p, l, m);
 		build(lc, l, m, f);
 		build(rc, m, r, f);
@@ -102,7 +105,7 @@ class RangeChminChmaxAddSum {
 			if constexpr (op == 2) return add_node(a, x, r - l);
 			if constexpr (op == 3) return fill(a, x, r - l);
 		}
-		int m = (l + r) / 2;
+		int m = l + (r - l) / 2;
 		auto lc = left(p), rc = right(p, l, m);
 		push(p, l, m, r);
 		if (ql < m) update<op>(lc, l, m, ql, qr, x);
@@ -123,7 +126,7 @@ class RangeChminChmaxAddSum {
 			if constexpr (op == 0) return Sum(a.lo) * (std::min(r, qr) - std::max(l, ql));
 			else return a.lo;
 		}
-		int m = (l + r) / 2;
+		int m = l + (r - l) / 2;
 		push(p, l, m, r);
 		if (qr <= m) return query<op>(left(p), l, m, ql, qr);
 		if (m <= ql) return query<op>(right(p, l, m), m, r, ql, qr);
@@ -137,7 +140,7 @@ class RangeChminChmaxAddSum {
 			std::fill(a.begin() + l, a.begin() + r, p->lo);
 			return;
 		}
-		int m = (l + r) / 2;
+		int m = l + (r - l) / 2;
 		push(p, l, m, r);
 		collect(left(p), l, m, a);
 		collect(right(p, l, m), m, r, a);
