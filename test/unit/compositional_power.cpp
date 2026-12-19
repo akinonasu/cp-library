@@ -41,6 +41,17 @@ int main() {
 			check(f, 3);
 		}
 	}
+	for (int q : {2, 4, 7}) {
+		mint a = mint(3).pow((mint::mod() - 1) / q);
+		int g = 6 * q;
+		for (int n : {g + 2, 2 * g, 2 * g + 1, 2 * g + 2, 3 * g + 5}) {
+			fps f(n);
+			f[1] = a;
+			for (int i = 2; i <= g; ++i) f[i] = f[i - 1] * (1 - a);
+			for (int i = g + 1; i < n; ++i) f[i] = rng();
+			check(f, q + 3);
+		}
+	}
 	for (int n : {2, 4, 37, 129}) {
 		fps f(n);
 		check(f, 0);
