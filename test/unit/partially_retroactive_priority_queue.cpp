@@ -106,6 +106,7 @@ struct Item {
 	Item() = delete;
 	Item(int priority, std::string payload) : priority(priority), payload(std::move(payload)) {}
 	bool operator==(const Item &) const = default;
+	const Item *operator&() const = delete;
 };
 struct CompareItem {
 	int sign;

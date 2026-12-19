@@ -227,7 +227,7 @@ public:
 		using reference = const value_type &;
 		const_iterator() = default;
 		reference operator*() const { return node(p)->entry; }
-		pointer operator->() const { return &**this; }
+		pointer operator->() const { return std::addressof(**this); }
 		const_iterator &operator++() { p = p->next; return *this; }
 		const_iterator &operator--() { p = p->prev; return *this; }
 		const_iterator operator++(int) { auto old = *this; ++*this; return old; }

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -221,7 +222,7 @@ public:
 		return found && erase_at(rank, [&](int key, bool added) { notify(key, added, on_change); });
 	}
 	bool contains_time(Time time) const { return locate(time).second != 0; }
-	const T *top_ptr() const { int x = nodes[root].alive; return x ? &*nodes[x].value : nullptr; }
+	const T *top_ptr() const { int x = nodes[root].alive; return x ? std::addressof(*nodes[x].value) : nullptr; }
 	std::optional<T> top() const { auto p = top_ptr(); return p ? std::optional<T>(*p) : std::nullopt; }
 	int size() const { return nodes[root].count; }
 	bool empty() const { return size() == 0; }

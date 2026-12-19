@@ -147,6 +147,9 @@ struct Equal {
 	bool operator()(const Value &a, const Value &b) const { return a.value % modulus == b.value % modulus; }
 };
 
+using Entry = IntervalMap<int, Value, std::uint64_t, Equal>::const_iterator::value_type;
+const Entry *operator&(const Entry &) = delete;
+
 int main() {
 	boundaries<std::int8_t>(); boundaries<std::uint8_t>();
 	boundaries<int>(); boundaries<std::uint32_t>();
