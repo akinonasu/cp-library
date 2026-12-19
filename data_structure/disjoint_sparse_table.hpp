@@ -66,7 +66,7 @@ class DisjointSparseTable {
 		assert(0 <= i && i < n);
 		return data[0][i];
 	}
-	[[gnu::always_inline]] S prod(int l, int r) const {
+	S prod(int l, int r) const {
 		assert(0 <= l && l <= r && r <= n);
 		if constexpr (std::is_same_v<decltype(e), std::nullptr_t>) assert(l < r);
 		else if (l == r) return e();

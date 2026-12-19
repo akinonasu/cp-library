@@ -33,6 +33,9 @@ void check(const fps &a, const fps &b, bool bounded) {
 }
 
 int main() {
+	OnlineConvolution<> one(1);
+	auto push = &OnlineConvolution<>::push;
+	assert((one.*push)(3, 4) == 12);
 	std::mt19937_64 rng(682341);
 	OnlineConvolution<> empty(0);
 	empty.reserve(0); empty.clear();

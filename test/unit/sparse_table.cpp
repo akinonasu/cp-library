@@ -22,11 +22,15 @@ const MoveArgument &min_moved_ref(MoveArgument &&a, MoveArgument &&b) { return a
 int main() {
 	std::mt19937 rng(91);
 	SparseTable<int, minimum, identity> table;
+	auto prod = &decltype(table)::prod;
+	auto unchecked = &decltype(table)::prod_unchecked;
+	assert((table.*prod)(0, 0) == identity());
 	assert(table.empty() && table.all_prod() == identity());
 	for (int n = 0; n <= 150; ++n) {
 		std::vector<int> a(n);
 		for (auto &x : a) x = rng() % 1000;
 		table.build(a);
+		if (n) assert((table.*unchecked)(0, 1) == a[0]);
 		assert(table.size() == n);
 		for (int l = 0; l <= n; ++l) {
 			int value = identity();

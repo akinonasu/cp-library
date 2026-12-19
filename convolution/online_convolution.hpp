@@ -184,7 +184,7 @@ public:
 		if (small_size) return export_value(dot(small->a + 1, small->b + n - 1, n - 1));
 		return export_value(storage.front().c[n]);
 	}
-	[[gnu::always_inline]] T push(T x, T y) {
+	T push(T x, T y) {
 		int n = size();
 		assert(n < limit);
 		if (n < block_size) {

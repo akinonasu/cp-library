@@ -10,6 +10,8 @@ using namespace std;
 int main() {
 	constexpr int64_t mod = 998244353;
 	const mint two = 2;
+	auto val = &mint::val;
+	assert((two.*val)() == 2);
 	assert(two.pow(-1).val() == (mod + 1) / 2);
 	assert(two.pow(std::numeric_limits<long long>::min()) * two.pow(std::numeric_limits<long long>::max()) * two == mint(1));
 	auto normalize = [](int64_t x) { x %= mod; return x < 0 ? x + mod : x; };
