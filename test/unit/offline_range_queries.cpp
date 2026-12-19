@@ -14,6 +14,7 @@
 struct Key {
 	int value;
 	explicit Key(int x) : value(x) {}
+	explicit operator int() const { return value; }
 	bool operator==(const Key &) const = default;
 	bool operator<(const Key &other) const { return value < other.value; }
 };
@@ -143,6 +144,12 @@ int main() {
 	narrow.add_query(1, 3, INT64_MAX);
 	narrow.add_query(2, 3, INT64_MAX);
 	assert((narrow.solve() == std::vector<std::pair<std::int64_t, int>>{{INT64_MAX - 1, 1}, {0, 2}, {1 - INT64_MAX, 1}}));
+	OfflineRangeSum<__int128_t, __int128_t> minimum({std::numeric_limits<__int128_t>::min(), 1});
+	minimum.add_query(1, 2, 2);
+	assert((minimum.solve()[0] == std::pair<__int128_t, int>{1, 1}));
+	OfflineRangeSum<Key, int> converted({Key(1), Key(-2)});
+	converted.add_query(0, 2, Key(2));
+	assert((converted.solve()[0] == std::pair{-1, 2}));
 	OfflineRangeSum<Key, Group> generic({Key(3), Key(1), Key(5), Key(3)});
 	generic.add_query(0, 4, Key(4));
 	generic.add_query(1, 3, Key(2));

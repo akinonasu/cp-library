@@ -28,8 +28,8 @@ class OfflineRectangleSum {
 				++p;
 			}
 			auto value = tree.prod(event.down, event.up);
-			if (event.query < 0) answers[~event.query] -= value;
-			else answers[event.query] += value;
+			if (event.query < 0) fenwick_sum_detail::accumulate<true>(answers[~event.query], value);
+			else fenwick_sum_detail::accumulate(answers[event.query], value);
 		}
 	}
 
