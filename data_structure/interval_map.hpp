@@ -10,6 +10,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -61,17 +62,17 @@ public:
 		if (first != end() && first->first <= l && r <= first->second.right && equal(first->second.value, value)) return;
 		auto last = end_of_overlap(first, r);
 		typename Tree::Replacement entries;
-		const V *stored = &value;
+		const V *stored = std::addressof(value);
 		T left = l, right = r;
 		if (first != end() && first->first < l) {
-			if (equal(first->second.value, value)) { left = first->first; stored = &first->second.value; }
+			if (equal(first->second.value, value)) { left = first->first; stored = std::addressof(first->second.value); }
 			else entries[0].emplace(first->first, segment_type{l, first->second.value});
 		} else if (first != begin()) {
 			auto previous = std::prev(first);
 			if (previous->second.right == l && equal(previous->second.value, value)) {
 				first = previous;
 				left = first->first;
-				stored = &first->second.value;
+				stored = std::addressof(first->second.value);
 			}
 		}
 		if (first != last && r < std::prev(last)->second.right) {

@@ -6,6 +6,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -193,7 +194,7 @@ class LazyReversibleTreap {
 		F combined = id();
 		if (v.pending) {
 			combined = carry ? composition(*carry, v.lazy) : v.lazy;
-			carry = &combined;
+			carry = std::addressof(combined);
 		}
 		int a = reversed ? v.right : v.left, b = reversed ? v.left : v.right;
 		int left = count(a);

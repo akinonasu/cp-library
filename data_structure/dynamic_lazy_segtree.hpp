@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -108,7 +109,7 @@ class DynamicLazySegtree {
 		};
 		if (k && nodes[k].dirty) {
 			F pending = carry ? composition(*carry, nodes[k].lazy) : nodes[k].lazy;
-			return descend(&pending);
+			return descend(std::addressof(pending));
 		}
 		return descend(carry);
 	}

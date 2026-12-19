@@ -26,6 +26,7 @@ using Text = LazyReversibleTreap<std::string, concat, empty_string, Shift, shift
 struct Box {
 	int x;
 	Box() = delete;
+	const Box *operator&() const = delete;
 	explicit Box(int x) : x(x) {}
 };
 Box box_add(Box a, Box b) { return Box(a.x + b.x); }
@@ -184,6 +185,7 @@ int main() {
 	LazyReversibleTreap<Box, box_add, box_zero, Box, box_map, box_add, box_id, true> boxes;
 	boxes.insert(0, Box(2)); boxes.insert(1, Box(3));
 	boxes.apply(0, 2, Box(7)); boxes.reverse(0, 2);
+	assert(boxes.prod(0, 1).x == 10);
 	assert(boxes.get(0).x == 10 && boxes.all_prod().x == 19 && boxes.erase(1).x == 9);
 	Tree<true> recycled;
 	std::size_t initial_bytes = 0;

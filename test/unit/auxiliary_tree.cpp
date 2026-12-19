@@ -102,7 +102,11 @@ int main() {
 	require(empty_vt.build({}).empty() && empty_vt.root() == -1);
 	require(empty_vt.to_graph().empty());
 	{
-		LCA tree(5);
+		struct Tree : LCA {
+			using LCA::LCA;
+			const Tree *operator&() const = delete;
+		};
+		Tree tree(5);
 		for (auto [u, v] : std::vector<std::pair<int, int>>{ {0, 1}, {1, 2}, {1, 3}, {3, 4} }) tree.add_edge(u, v);
 		tree.build();
 		AuxiliaryTree vt(tree);

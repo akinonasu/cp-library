@@ -140,6 +140,7 @@ struct Value {
 	int value;
 	Value() = delete;
 	explicit Value(int x) : value(x) {}
+	const Value *operator&() const = delete;
 };
 struct Equal {
 	int modulus;
