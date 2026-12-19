@@ -276,7 +276,7 @@ class WeightedWaveletMatrix {
 		weights[p] += delta;
 		std::uint32_t x = index.original[p];
 		Node change{delta, Sum(0)};
-		if constexpr (supports_sum) change.sum = sum_ready ? Sum(index.values[x]) * delta : Sum(0);
+		if constexpr (supports_sum) change.sum = sum_ready ? Sum(__int128_t(index.values[x]) * delta) : Sum(0);
 		add(0, p, change);
 		for (int d = 0; d < levels; ++d) {
 			int digit = (x >> (2 * (levels - 1 - d))) & 3;
@@ -298,7 +298,7 @@ class WeightedWaveletMatrix {
 		std::uint32_t x = index.original[from], y = index.original[to];
 		Node minus{Count(-amount), Sum(0)}, plus{amount, Sum(0)};
 		if constexpr (supports_sum) {
-			minus.sum = sum_ready ? -Sum(index.values[x]) * amount : Sum(0);
+			minus.sum = sum_ready ? Sum(-__int128_t(index.values[x]) * amount) : Sum(0);
 			plus.sum = sum_ready ? Sum(index.values[y]) * amount : Sum(0);
 		}
 		add_pair(0, from, minus, to, plus);
