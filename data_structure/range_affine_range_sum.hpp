@@ -1,6 +1,7 @@
 #ifndef RANGE_AFFINE_RANGE_SUM_HPP
 #define RANGE_AFFINE_RANGE_SUM_HPP
 
+#include "../components/range_affine.hpp"
 #include "../components/range_affine_sum_simd.hpp"
 #include "../math/mint.hpp"
 #include "lazy_segtree.hpp"
@@ -15,18 +16,15 @@
 template<class Mint = mint>
 class RangeAffineRangeSum {
 	struct Summary { Mint sum; int length; };
-	struct Affine { Mint a, b; };
-	static Summary op(Summary a, Summary b) { return {a.sum + b.sum, a.length + b.length}; }
+	using Affine = range_affine_detail::Affine<Mint>;
+	static Summary op(Summary a, Summary b) { return {Mint(a.sum + b.sum), a.length + b.length}; }
 	static Summary e() { return {Mint(0), 0}; }
-	static Summary mapping(Affine f, Summary x) { return {f.a * x.sum + f.b * Mint(x.length), x.length}; }
-	static Affine composition(Affine f, Affine g) { return {f.a * g.a, f.a * g.b + f.b}; }
-	static Affine id() { return {Mint(1), Mint(0)}; }
-	using Fallback = LazySegtree<Summary, op, e, Affine, mapping, composition, id>;
-	static constexpr unsigned modulus = [] {
-		if constexpr (requires { std::integral_constant<unsigned, Mint::mod()>{}; }) return unsigned(Mint::mod());
-		else return 0U;
-	}();
-	static constexpr bool supported = modulus >= 3 && modulus < (1U << 30) && (modulus & 1);
+	static Summary mapping(Affine f, Summary x) {
+		return {Mint(Affine::product(f.a, x.sum) + Affine::product(f.b, Mint(x.length))), x.length};
+	}
+	using Fallback = LazySegtree<Summary, op, e, Affine, mapping, Affine::composition, Affine::id>;
+	static constexpr unsigned modulus = Affine::modulus;
+	static constexpr bool supported = Affine::supported;
 	using Fast = range_affine_sum_detail::SimdTree<supported ? modulus : 998244353>;
 	int n = 0;
 	Fast fast;
@@ -34,7 +32,11 @@ class RangeAffineRangeSum {
 	void range([[maybe_unused]] int l, [[maybe_unused]] int r) const { assert(0 <= l && l <= r && r <= n); }
 	static Mint import(unsigned value) {
 		if constexpr (supported) return Mint(value >= modulus ? value - modulus : value);
-		else return Mint(value);
+		else return Mint(0);
+	}
+	static unsigned encode(Mint value) {
+		if constexpr (supported) return unsigned(value.val());
+		else return 0;
 	}
 	static std::vector<Mint> repeated(int size, const Mint &value) {
 		assert(size >= 0);
@@ -49,7 +51,7 @@ public:
 		n = int(values.size());
 		if (supported && range_affine_sum_detail::simd_available()) {
 			std::vector<unsigned> canonical(values.size());
-			for (std::size_t i = 0; i < values.size(); ++i) canonical[i] = unsigned(values[i].val());
+			for (std::size_t i = 0; i < values.size(); ++i) canonical[i] = encode(values[i]);
 			fast.build(canonical);
 		} else {
 			std::vector<Summary> a;
@@ -67,7 +69,7 @@ public:
 		range(l, r);
 		if (l == r) return;
 		if (fallback) fallback->apply(l, r, {a, b});
-		else fast.apply(unsigned(l), unsigned(r), unsigned(a.val()), unsigned(b.val()));
+		else fast.apply(unsigned(l), unsigned(r), encode(a), encode(b));
 	}
 	void apply(int p, Mint a, Mint b) { assert(0 <= p && p < n); apply(p, p + 1, a, b); }
 	Mint prod(int l, int r) const {

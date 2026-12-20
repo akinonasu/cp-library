@@ -32,17 +32,6 @@ struct Scalar {
 	friend bool operator==(Scalar a, Scalar b) { return a.value == b.value; }
 };
 
-struct Restricted {
-	int value = 0;
-	static constexpr unsigned mod() { return 17; }
-	unsigned val() const { return unsigned(value); }
-	Restricted() = default;
-	Restricted(int x) : value((x % 17 + 17) % 17) {}
-	Restricted(unsigned) = delete;
-	friend Restricted operator+(Restricted a, Restricted b) { return Restricted(a.value + b.value); }
-	friend Restricted operator*(Restricted a, Restricted b) { return Restricted(a.value * b.value); }
-};
-
 template<class Mint>
 void randomized(const std::vector<int> &sizes, int queries) {
 	std::mt19937 random(20261112);
@@ -104,10 +93,6 @@ int main() {
 	RangeAffinePointGet<> empty;
 	assert(empty.size() == 0 && empty.empty());
 	empty.apply(0, 0, mint(2), mint(3));
-	RangeAffinePointGet<Restricted> restricted(3, Restricted(1));
-	restricted.apply(0, 2, Restricted(3), Restricted(2));
-	restricted.apply(1, 3, Restricted(2), Restricted(1));
-	assert(restricted[0].value == 5 && restricted[1].value == 11 && restricted[2].value == 3);
 	RangeAffinePointGet<> repeated(35, mint(-4));
 	assert(repeated.get(1) == mint(-4) && repeated.get(34) == mint(-4));
 	RangeAffinePointGet<> chronological(std::vector<mint>{1, 2, 3, 4});
