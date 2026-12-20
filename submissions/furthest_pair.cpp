@@ -112,10 +112,11 @@ void sort_by_key(std::vector<T> &values, Key key) {
 #include <cmath>
 #line 7 "geometry/point.hpp"
 #include <istream>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <ostream>
-#line 12 "geometry/point.hpp"
+#line 13 "geometry/point.hpp"
 
 namespace geometry {
 using Real = long double;
@@ -131,6 +132,21 @@ template<class T> struct Scalar {
 	static constexpr bool exact = integer<T>;
 	using Wide = std::conditional_t<integer<T>, __int128_t, Real>;
 };
+template<class T>
+std::istream& read_coordinates(std::istream& in, T& x, T& y) {
+	if constexpr (std::is_same_v<T, char> || std::is_same_v<T, signed char> || std::is_same_v<T, wchar_t>) {
+		auto read = [&](T& v) {
+			long long value;
+			if (in >> value) {
+				if (value < std::numeric_limits<T>::lowest() || value > std::numeric_limits<T>::max()) in.setstate(std::ios::failbit);
+				else v = T(value);
+			}
+		};
+		read(x);
+		if (in) read(y);
+		return in;
+	} else return in >> x >> y;
+}
 }
 template<class T>
 using wide_t = typename point_detail::Scalar<T>::Wide;
@@ -144,7 +160,7 @@ struct Point {
 	template<class U> explicit constexpr Point(const Point<U>& p) : x(static_cast<T>(p.x)), y(static_cast<T>(p.y)) {}
 	constexpr bool operator==(const Point&) const = default;
 	constexpr bool operator<(const Point& p) const { return x < p.x || (x == p.x && y < p.y); }
-	constexpr Point operator-() const { return {-x, -y}; }
+	constexpr Point operator-() const { return {T(-x), T(-y)}; }
 	constexpr Point& operator+=(const Point& p) { x += p.x; y += p.y; return *this; }
 	constexpr Point& operator-=(const Point& p) { x -= p.x; y -= p.y; return *this; }
 	constexpr Point& operator*=(T c) { x *= c; y *= c; return *this; }
@@ -154,8 +170,11 @@ struct Point {
 	friend constexpr Point operator*(Point p, T c) { p *= c; return p; }
 	friend constexpr Point operator*(T c, Point p) { p *= c; return p; }
 	friend constexpr Point operator/(Point p, T c) { p /= c; return p; }
-	friend std::istream& operator>>(std::istream& in, Point& p) { return in >> p.x >> p.y; }
-	friend std::ostream& operator<<(std::ostream& out, const Point& p) { return out << p.x << ' ' << p.y; }
+	friend std::istream& operator>>(std::istream& in, Point& p) { return point_detail::read_coordinates(in, p.x, p.y); }
+	friend std::ostream& operator<<(std::ostream& out, const Point& p) {
+		if constexpr (integer<T>) return out << +p.x << ' ' << +p.y;
+		else return out << p.x << ' ' << p.y;
+	}
 };
 
 using IPoint = Point<std::int64_t>;
@@ -212,7 +231,7 @@ constexpr bool almost_equal(Point<T> a, Point<T> b, Real eps = epsilon) {
 	else return a == b;
 }
 template<class T>
-constexpr Point<T> rotate90(Point<T> p) { return {-p.y, p.x}; }
+constexpr Point<T> rotate90(Point<T> p) { return {T(-p.y), p.x}; }
 template<class T>
 Real argument(Point<T> p) { return std::atan2(Real(p.y), Real(p.x)); }
 template<class T>
@@ -316,10 +335,12 @@ constexpr bool on_segment(Segment<T> s, Point<T> p, Real eps = epsilon) {
 }
 template<class T>
 constexpr bool intersects(Segment<T> s, Segment<T> t, Real eps = epsilon) {
-	int a = orientation(s.a, s.b, t.a, eps), b = orientation(s.a, s.b, t.b, eps);
-	int c = orientation(t.a, t.b, s.a, eps), d = orientation(t.a, t.b, s.b, eps);
-	return (!a && on_segment(s, t.a, eps)) || (!b && on_segment(s, t.b, eps))
-		|| (!c && on_segment(t, s.a, eps)) || (!d && on_segment(t, s.b, eps)) || (a * b < 0 && c * d < 0);
+	int a = orientation(s.a, s.b, t.a, 0), b = orientation(s.a, s.b, t.b, 0);
+	int c = orientation(t.a, t.b, s.a, 0), d = orientation(t.a, t.b, s.b, 0);
+	if (a * b < 0 && c * d < 0) return true;
+	bool approximate = std::is_floating_point_v<T> && eps > 0;
+	return ((approximate || !a) && on_segment(s, t.a, eps)) || ((approximate || !b) && on_segment(s, t.b, eps))
+		|| ((approximate || !c) && on_segment(t, s.a, eps)) || ((approximate || !d) && on_segment(t, s.b, eps));
 }
 template<class T>
 constexpr bool intersects(Line<T> l, Segment<T> s, Real eps = epsilon) {
@@ -332,7 +353,10 @@ template<class T>
 constexpr bool intersects(Line<T> l, Line<T> m, Real eps = epsilon) {
 	if (l.a == l.b) return on_line(m, l.a, eps);
 	if (m.a == m.b) return on_line(l, m.a, eps);
-	return !parallel(l, m, eps) || on_line(l, m.a, eps);
+	if (!parallel(l, m, eps)) return true;
+	if constexpr (std::is_floating_point_v<T>)
+		return intersects(l, Segment<T>{m.a, m.b}, eps) && intersects(m, Segment<T>{l.a, l.b}, eps);
+	else return on_line(l, m.a, eps);
 }
 template<class T>
 FPoint projection(Line<T> l, Point<T> p) {
@@ -358,7 +382,9 @@ std::optional<FPoint> intersection(Line<T> l, Line<T> m, Real eps = epsilon) {
 template<class T>
 std::vector<FPoint> intersection(Segment<T> s, Segment<T> t, Real eps = epsilon) {
 	if (!intersects(s, t, eps)) return {};
-	if (auto p = intersection(Line<T>{s.a, s.b}, Line<T>{t.a, t.b}, eps)) return {*p};
+	if (!std::is_floating_point_v<T> || !eps || intersects(s, t, 0)) {
+		if (auto p = intersection(Line<T>{s.a, s.b}, Line<T>{t.a, t.b}, 0)) return {*p};
+	}
 	std::array<Point<T>, 4> candidates{s.a, s.b, t.a, t.b};
 	std::sort(candidates.begin(), candidates.end());
 	std::vector<FPoint> result;
@@ -376,7 +402,13 @@ std::vector<FPoint> intersection(Segment<T> s, Segment<T> t, Real eps = epsilon)
 template<class T>
 std::vector<FPoint> intersection(Line<T> l, Segment<T> s, Real eps = epsilon) {
 	if (!intersects(l, s, eps)) return {};
-	if (auto p = intersection(l, Line<T>{s.a, s.b}, eps)) return {*p};
+	if (l.a == l.b) return {to_real(l.a)};
+	if (!std::is_floating_point_v<T> || !eps || intersects(l, s, 0)) {
+		if (auto p = intersection(l, Line<T>{s.a, s.b}, 0)) return {*p};
+	} else {
+		if (!on_line(l, s.a, eps)) return {to_real(s.b)};
+		if (!on_line(l, s.b, eps)) return {to_real(s.a)};
+	}
 	if (almost_equal(s.a, s.b, eps)) return {to_real(s.a)};
 	return {to_real(s.a), to_real(s.b)};
 }
@@ -407,7 +439,11 @@ template<class T> Real distance_squared(Point<T> p, Segment<T> s) { return dista
 template<class T>
 Real distance_squared(Line<T> l, Line<T> m, Real eps = epsilon) {
 	if (intersects(l, m, eps)) return 0;
-	return l.a == l.b ? distance_squared(m, l.a) : distance_squared(l, m.a);
+	if (l.a == l.b) return distance_squared(m, l.a);
+	if constexpr (std::is_floating_point_v<T>) if (m.a != m.b)
+		return std::max(std::min(distance_squared(l, m.a), distance_squared(l, m.b)),
+			std::min(distance_squared(m, l.a), distance_squared(m, l.b)));
+	return distance_squared(l, m.a);
 }
 template<class T>
 Real distance_squared(Line<T> l, Segment<T> s, Real eps = epsilon) {
@@ -477,10 +513,8 @@ Location contains(const std::vector<Point<T>> &polygon, Point<T> p, Real eps = e
 	for (std::size_t i = 0; i < polygon.size(); ++i) {
 		const auto &a = polygon[i], &b = polygon[(i + 1) % polygon.size()];
 		if (on_segment(Segment<T>{a, b}, p, eps)) return Location::boundary;
-		int ay = sign(wide_t<T>(a.y) - p.y, eps), by = sign(wide_t<T>(b.y) - p.y, eps);
-		int turn = orientation(a, b, p, eps);
-		if (ay <= 0 && by > 0 && turn > 0) ++winding;
-		if (ay > 0 && by <= 0 && turn < 0) --winding;
+		if (a.y <= p.y && p.y < b.y && orientation(a, b, p, 0) > 0) ++winding;
+		if (b.y <= p.y && p.y < a.y && orientation(a, b, p, 0) < 0) --winding;
 	}
 	return winding ? Location::inside : Location::outside;
 }
@@ -636,9 +670,7 @@ inline std::optional<std::pair<std::uint64_t, std::uint64_t>> packed(std::vector
 
 
 
-#line 8 "components/packed_convex_hull.hpp"
-#include <limits>
-#line 12 "components/packed_convex_hull.hpp"
+#line 13 "components/packed_convex_hull.hpp"
 
 namespace packed_convex_hull_detail {
 struct Entry {
@@ -701,7 +733,14 @@ std::optional<Pair> diameter(const std::vector<P> &polygon, Greater greater) {
 		for (;;) {
 			Index after = j + 1 == n ? 0 : j + 1;
 			auto candidate = cross(polygon[i], polygon[next], polygon[after]);
-			if (!greater(candidate, area)) break;
+			if constexpr (std::is_floating_point_v<decltype(area)>) {
+				if (!greater(candidate, area) && !greater(area, candidate)) {
+					Index other = candidate > area ? j : after;
+					update(i, other);
+					update(next, other);
+				}
+				if (candidate <= area) break;
+			} else if (!greater(candidate, area)) break;
 			area = std::move(candidate);
 			j = after;
 		}
@@ -835,6 +874,54 @@ template <class T>
 Location convex_contains(const std::vector<Point<T>> &polygon, Point<T> p, Real eps = epsilon) {
 	if (polygon.empty()) return Location::outside;
 	if (polygon.size() <= 2) return on_segment(Segment<T>{polygon.front(), polygon.back()}, p, eps) ? Location::boundary : Location::outside;
+	if constexpr (std::is_floating_point_v<T>) {
+		const std::size_t n = polygon.size();
+		auto on_edge = [&](std::size_t i) { return on_segment(Segment<T>{polygon[i], polygon[(i + 1) % n]}, p, eps); };
+		int winding = 0;
+		auto check_chains = [&](auto axis, auto other) {
+			auto less = [&](std::size_t i, std::size_t j) {
+				const auto &a = polygon[i], &b = polygon[j];
+				return a.*axis != b.*axis ? a.*axis < b.*axis : a.*other < b.*other;
+			};
+			auto extreme = [&](bool maximum) {
+				bool forward = less(0, 1) == maximum;
+				auto index = [&](std::size_t i) { return forward || !i ? i : n - i; };
+				std::size_t l = 0, r = n;
+				while (r - l > 1) {
+					std::size_t m = (l + r) / 2;
+					if (less(0, index(m)) == maximum && less(index(m - 1), index(m)) == maximum) l = m;
+					else r = m;
+				}
+				return index(l);
+			};
+			std::size_t lo = extreme(false), hi = extreme(true);
+			for (bool forward : {true, false}) {
+				auto index = [&](std::size_t i) { return forward ? (lo + i) % n : (lo + n - i) % n; };
+				auto edge = [&](std::size_t i) { return index(i + !forward); };
+				auto search = [&](auto before) {
+					std::size_t l = 0, r = forward ? (hi + n - lo) % n : (lo + n - hi) % n;
+					while (r - l > 1) {
+						std::size_t m = (l + r) / 2;
+						if (before(polygon[index(m)].*axis)) l = m;
+						else r = m;
+					}
+					return l;
+				};
+				std::size_t first = search([&](Real value) { return value + eps < p.*axis; });
+				std::size_t last = search([&](Real value) { return value - eps <= p.*axis; });
+				if (on_edge(edge(first)) || on_edge(edge(last)) || (first + 1 < last && on_edge(edge(first + 1)))) return true;
+				if (axis == &Point<T>::y && polygon[lo].y <= p.y && p.y < polygon[hi].y) {
+					std::size_t i = edge(search([&](Real y) { return y <= p.y; }));
+					int turn = orientation(polygon[i], polygon[(i + 1) % n], p, 0);
+					if (forward && turn > 0) ++winding;
+					if (!forward && turn < 0) --winding;
+				}
+			}
+			return false;
+		};
+		if (check_chains(&Point<T>::x, &Point<T>::y) || check_chains(&Point<T>::y, &Point<T>::x)) return Location::boundary;
+		return winding ? Location::inside : Location::outside;
+	}
 	int first = orientation(polygon[0], polygon[1], p, eps), last = orientation(polygon[0], polygon.back(), p, eps);
 	if (first < 0 || last > 0) return Location::outside;
 	if (!first) return on_segment(Segment<T>{polygon[0], polygon[1]}, p, eps) ? Location::boundary : Location::outside;
@@ -1005,7 +1092,7 @@ std::optional<PointPair<T>> closest_pair(const std::vector<Point<T>> &points) {
 			std::sort(sorted.begin() + l, sorted.begin() + r, by_y);
 			return;
 		}
-		int m = (l + r) / 2;
+		int m = std::midpoint(l, r);
 		T middle_x = sorted[m].point.x;
 		self(self, l, m), self(self, m, r);
 		std::merge(sorted.begin() + l, sorted.begin() + m, sorted.begin() + m, sorted.begin() + r, buffer.begin() + l, by_y);

@@ -35,10 +35,12 @@ constexpr bool on_segment(Segment<T> s, Point<T> p, Real eps = epsilon) {
 }
 template<class T>
 constexpr bool intersects(Segment<T> s, Segment<T> t, Real eps = epsilon) {
-	int a = orientation(s.a, s.b, t.a, eps), b = orientation(s.a, s.b, t.b, eps);
-	int c = orientation(t.a, t.b, s.a, eps), d = orientation(t.a, t.b, s.b, eps);
-	return (!a && on_segment(s, t.a, eps)) || (!b && on_segment(s, t.b, eps))
-		|| (!c && on_segment(t, s.a, eps)) || (!d && on_segment(t, s.b, eps)) || (a * b < 0 && c * d < 0);
+	int a = orientation(s.a, s.b, t.a, 0), b = orientation(s.a, s.b, t.b, 0);
+	int c = orientation(t.a, t.b, s.a, 0), d = orientation(t.a, t.b, s.b, 0);
+	if (a * b < 0 && c * d < 0) return true;
+	bool approximate = std::is_floating_point_v<T> && eps > 0;
+	return ((approximate || !a) && on_segment(s, t.a, eps)) || ((approximate || !b) && on_segment(s, t.b, eps))
+		|| ((approximate || !c) && on_segment(t, s.a, eps)) || ((approximate || !d) && on_segment(t, s.b, eps));
 }
 template<class T>
 constexpr bool intersects(Line<T> l, Segment<T> s, Real eps = epsilon) {
@@ -51,7 +53,10 @@ template<class T>
 constexpr bool intersects(Line<T> l, Line<T> m, Real eps = epsilon) {
 	if (l.a == l.b) return on_line(m, l.a, eps);
 	if (m.a == m.b) return on_line(l, m.a, eps);
-	return !parallel(l, m, eps) || on_line(l, m.a, eps);
+	if (!parallel(l, m, eps)) return true;
+	if constexpr (std::is_floating_point_v<T>)
+		return intersects(l, Segment<T>{m.a, m.b}, eps) && intersects(m, Segment<T>{l.a, l.b}, eps);
+	else return on_line(l, m.a, eps);
 }
 template<class T>
 FPoint projection(Line<T> l, Point<T> p) {
@@ -77,7 +82,9 @@ std::optional<FPoint> intersection(Line<T> l, Line<T> m, Real eps = epsilon) {
 template<class T>
 std::vector<FPoint> intersection(Segment<T> s, Segment<T> t, Real eps = epsilon) {
 	if (!intersects(s, t, eps)) return {};
-	if (auto p = intersection(Line<T>{s.a, s.b}, Line<T>{t.a, t.b}, eps)) return {*p};
+	if (!std::is_floating_point_v<T> || !eps || intersects(s, t, 0)) {
+		if (auto p = intersection(Line<T>{s.a, s.b}, Line<T>{t.a, t.b}, 0)) return {*p};
+	}
 	std::array<Point<T>, 4> candidates{s.a, s.b, t.a, t.b};
 	std::sort(candidates.begin(), candidates.end());
 	std::vector<FPoint> result;
@@ -95,7 +102,13 @@ std::vector<FPoint> intersection(Segment<T> s, Segment<T> t, Real eps = epsilon)
 template<class T>
 std::vector<FPoint> intersection(Line<T> l, Segment<T> s, Real eps = epsilon) {
 	if (!intersects(l, s, eps)) return {};
-	if (auto p = intersection(l, Line<T>{s.a, s.b}, eps)) return {*p};
+	if (l.a == l.b) return {to_real(l.a)};
+	if (!std::is_floating_point_v<T> || !eps || intersects(l, s, 0)) {
+		if (auto p = intersection(l, Line<T>{s.a, s.b}, 0)) return {*p};
+	} else {
+		if (!on_line(l, s.a, eps)) return {to_real(s.b)};
+		if (!on_line(l, s.b, eps)) return {to_real(s.a)};
+	}
 	if (almost_equal(s.a, s.b, eps)) return {to_real(s.a)};
 	return {to_real(s.a), to_real(s.b)};
 }
@@ -126,7 +139,11 @@ template<class T> Real distance_squared(Point<T> p, Segment<T> s) { return dista
 template<class T>
 Real distance_squared(Line<T> l, Line<T> m, Real eps = epsilon) {
 	if (intersects(l, m, eps)) return 0;
-	return l.a == l.b ? distance_squared(m, l.a) : distance_squared(l, m.a);
+	if (l.a == l.b) return distance_squared(m, l.a);
+	if constexpr (std::is_floating_point_v<T>) if (m.a != m.b)
+		return std::max(std::min(distance_squared(l, m.a), distance_squared(l, m.b)),
+			std::min(distance_squared(m, l.a), distance_squared(m, l.b)));
+	return distance_squared(l, m.a);
 }
 template<class T>
 Real distance_squared(Line<T> l, Segment<T> s, Real eps = epsilon) {

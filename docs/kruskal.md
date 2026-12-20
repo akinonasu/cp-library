@@ -29,7 +29,7 @@ for (int id : result.edges) {
 | --- | --- | --- |
 | `Kruskal<Cost,Sum>(n = 0)` | 頂点数を指定。既定値は `Cost=int64_t`、`Sum=Cost` | $$O(1)$$ |
 | `add_edge(u,v,cost)` | 無向辺を追加し、0 始まりの辺 ID を返す | 償却 $$O(1)$$ |
-| `solve()` | 最小全域森の `Result` を返す | 64 bit 以下の整数重みは $$O(n+m\alpha(n))$$、その他は $$O(n+m\log m)$$ |
+| `solve()` | 最小全域森の `Result` を返す | 64 bit 以下の組み込み整数重みは $$O(n+m\alpha(n))$$、その他は $$O(n+m\log m)$$ |
 | `result.cost` | 採用した辺の重みの総和（`Sum`） | $$O(1)$$ |
 | `result.edges` | 採用した辺 ID の `vector<int>` | $$O(1)$$ |
 | `result.components` | 元のグラフの連結成分数。孤立点も数える | $$O(1)$$ |
@@ -47,5 +47,7 @@ for (int id : result.edges) {
 `Cost` は各辺の重みの型、`Sum` は総和の型です。どちらも整数型、またはどちらも浮動小数点型とし、`Sum` は `Cost` の全ての値を表現できる型を指定します。例えば `Kruskal<uint32_t,uint64_t>` は辺を 32 bit、総和を 64 bit で扱います。128 bit の総和には `Kruskal<int64_t,__int128_t>` を使えます。
 
 整数の加算結果が `Sum` に収まらない場合は `std::overflow_error` を送出します。採用順の途中の総和も表現できる型を選んでください。浮動小数点の重みに NaN は使えず、総和には通常の丸め誤差があります。
+`Cost` と `Sum` には Boost.Multiprecision の整数型も使えます。例えば `Kruskal<__int128_t, boost::multiprecision::cpp_int>` は 128 bit の辺重みを任意精度で合計します。
 
-頂点数・辺数はそれぞれ `INT_MAX` 以下とします。構築全体は 64 bit 以下の整数の `Cost` で $$O(n+m\alpha(n))$$、それ以外で $$O(n+m\log m)$$ 時間です。入力・結果・作業領域を含めて $$O(n+m)$$ 空間です。
+頂点数・辺数はそれぞれ `INT_MAX` 以下とします。構築全体は 64 bit 以下の組み込み整数の `Cost` で $$O(n+m\alpha(n))$$、それ以外で $$O(n+m\log m)$$ 時間です。入力・結果・作業領域を含めて $$O(n+m)$$ 空間です。
+計算量は重みと総和の比較・加算・コピーを定数時間とした場合です。任意精度整数では、さらに各値のビット長に応じた演算時間と保存領域が必要です。

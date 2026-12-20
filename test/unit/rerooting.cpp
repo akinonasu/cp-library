@@ -4,6 +4,7 @@
 #include <numeric>
 #include <random>
 #include <string>
+#include <type_traits>
 
 void require(bool ok) {
 	if (!ok) std::abort();
@@ -184,6 +185,30 @@ void check() {
 
 int main() {
 	article::check();
+	{
+		constexpr auto combine = [](bool x, bool y) { return x || y; };
+		constexpr auto unit = [] { return false; };
+		constexpr auto vertex = [](bool x, int v) { return x || v == 2; };
+		constexpr auto edge = [](bool x, int) { return x; };
+		Rerooting<bool> tree(5);
+		RerootingDP<bool, bool, combine, unit, edge, vertex> dp(5);
+		static_assert(std::is_same_v<decltype(tree[0]), bool>);
+		static_assert(std::is_same_v<decltype(tree.edge_dp(0)), bool>);
+		static_assert(std::is_same_v<decltype(dp.subtree(0, 1)), bool>);
+		for (int v : {0, 2, 3}) {
+			tree.add_edge(1, v);
+			dp.add_edge(1, v, 0, 0);
+		}
+		for (int root : {0, 2, 4}) {
+			tree.build(false, combine, vertex, [](bool x, int, int, int) { return x; }, root);
+			dp.build(root);
+			require(dp.reroot() == tree.values());
+			for (int v = 0; v < 5; ++v) require(tree[v] == (v != 4));
+			require(tree.edge_dp(0) && !tree.edge_dp(0, true));
+			require(!tree.edge_dp(1) && tree.edge_dp(1, true));
+			require(dp.subtree(0, 1) && !dp.subtree(2, 1) && !dp.subtree(4, 4));
+		}
+	}
 	std::mt19937 rng(973401);
 	Rerooting<int> empty;
 	require(empty.empty() && empty.size() == 0 && empty.edge_count() == 0);

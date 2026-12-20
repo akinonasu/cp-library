@@ -124,6 +124,54 @@ template <class T>
 Location convex_contains(const std::vector<Point<T>> &polygon, Point<T> p, Real eps = epsilon) {
 	if (polygon.empty()) return Location::outside;
 	if (polygon.size() <= 2) return on_segment(Segment<T>{polygon.front(), polygon.back()}, p, eps) ? Location::boundary : Location::outside;
+	if constexpr (std::is_floating_point_v<T>) {
+		const std::size_t n = polygon.size();
+		auto on_edge = [&](std::size_t i) { return on_segment(Segment<T>{polygon[i], polygon[(i + 1) % n]}, p, eps); };
+		int winding = 0;
+		auto check_chains = [&](auto axis, auto other) {
+			auto less = [&](std::size_t i, std::size_t j) {
+				const auto &a = polygon[i], &b = polygon[j];
+				return a.*axis != b.*axis ? a.*axis < b.*axis : a.*other < b.*other;
+			};
+			auto extreme = [&](bool maximum) {
+				bool forward = less(0, 1) == maximum;
+				auto index = [&](std::size_t i) { return forward || !i ? i : n - i; };
+				std::size_t l = 0, r = n;
+				while (r - l > 1) {
+					std::size_t m = (l + r) / 2;
+					if (less(0, index(m)) == maximum && less(index(m - 1), index(m)) == maximum) l = m;
+					else r = m;
+				}
+				return index(l);
+			};
+			std::size_t lo = extreme(false), hi = extreme(true);
+			for (bool forward : {true, false}) {
+				auto index = [&](std::size_t i) { return forward ? (lo + i) % n : (lo + n - i) % n; };
+				auto edge = [&](std::size_t i) { return index(i + !forward); };
+				auto search = [&](auto before) {
+					std::size_t l = 0, r = forward ? (hi + n - lo) % n : (lo + n - hi) % n;
+					while (r - l > 1) {
+						std::size_t m = (l + r) / 2;
+						if (before(polygon[index(m)].*axis)) l = m;
+						else r = m;
+					}
+					return l;
+				};
+				std::size_t first = search([&](Real value) { return value + eps < p.*axis; });
+				std::size_t last = search([&](Real value) { return value - eps <= p.*axis; });
+				if (on_edge(edge(first)) || on_edge(edge(last)) || (first + 1 < last && on_edge(edge(first + 1)))) return true;
+				if (axis == &Point<T>::y && polygon[lo].y <= p.y && p.y < polygon[hi].y) {
+					std::size_t i = edge(search([&](Real y) { return y <= p.y; }));
+					int turn = orientation(polygon[i], polygon[(i + 1) % n], p, 0);
+					if (forward && turn > 0) ++winding;
+					if (!forward && turn < 0) --winding;
+				}
+			}
+			return false;
+		};
+		if (check_chains(&Point<T>::x, &Point<T>::y) || check_chains(&Point<T>::y, &Point<T>::x)) return Location::boundary;
+		return winding ? Location::inside : Location::outside;
+	}
 	int first = orientation(polygon[0], polygon[1], p, eps), last = orientation(polygon[0], polygon.back(), p, eps);
 	if (first < 0 || last > 0) return Location::outside;
 	if (!first) return on_segment(Segment<T>{polygon[0], polygon[1]}, p, eps) ? Location::boundary : Location::outside;
@@ -294,7 +342,7 @@ std::optional<PointPair<T>> closest_pair(const std::vector<Point<T>> &points) {
 			std::sort(sorted.begin() + l, sorted.begin() + r, by_y);
 			return;
 		}
-		int m = (l + r) / 2;
+		int m = std::midpoint(l, r);
 		T middle_x = sorted[m].point.x;
 		self(self, l, m), self(self, m, r);
 		std::merge(sorted.begin() + l, sorted.begin() + m, sorted.begin() + m, sorted.begin() + r, buffer.begin() + l, by_y);

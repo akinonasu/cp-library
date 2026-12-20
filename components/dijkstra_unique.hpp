@@ -24,8 +24,9 @@ std::pair<T, std::vector<int>> unique_path(const G &g, int st, int target, T inf
 				const auto &[to, weight] = *edge;
 				assert(weight >= 0);
 				if (to == st) break;
-				if (reaches_limit(weight, T(inf - prefix))) break;
+				if constexpr (!std::is_floating_point_v<T>) if (reaches_limit(weight, T(inf - prefix))) break;
 				T next = prefix + weight;
+				if constexpr (std::is_floating_point_v<T>) if (next >= inf) break;
 				if (to == target) {
 					std::vector<int> path{to};
 					for (int u = from; u != st; u = parent[u]) path.push_back(u);

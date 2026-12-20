@@ -81,6 +81,11 @@ int main() {
 	extremes.add_query(INT64_MAX, 0, INT64_MAX, UINT64_MAX);
 	auto answers = extremes.solve();
 	require(answers == std::vector<__int128_t>{(__int128_t(1) << 100) - 3, 0});
+	OfflineRectangleSum<int, int, __int128_t> minimum;
+	minimum.add_point(0, 0, std::numeric_limits<__int128_t>::min());
+	minimum.add_point(1, 0, 1);
+	minimum.add_query(1, 0, 2, 1);
+	require(minimum.solve() == std::vector<__int128_t>{1});
 	OfflineRectangleSum<int> intermediate;
 	intermediate.add_point(-2, 0, INT64_MIN);
 	intermediate.add_point(-1, 0, INT64_MAX);

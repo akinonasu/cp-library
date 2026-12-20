@@ -112,11 +112,10 @@ public:
 		: transform_(arena, log_length(n_max)), stack_(arena.take(scratch_words(n_max))), direct_(direct) {}
 
 	Matrix matrix(size_t k, size_t room) {
-		Matrix r;
+		Matrix r{};
 		for (int i = 0; i < 4; ++i) {
 			r.entry[i] = take(k + 1).data();
 			r.transform[i] = room ? take(room).data() : nullptr;
-			r.length[i] = 0;
 		}
 		r.room = room;
 		return r;

@@ -4,6 +4,7 @@
 #include "../components/radix_sort.hpp"
 #include <algorithm>
 #include <cassert>
+#include <memory>
 #include <span>
 #include <utility>
 #include <vector>
@@ -78,7 +79,7 @@ template <class Tree> class AuxiliaryTree {
 	}
 
   public:
-	explicit AuxiliaryTree(const Tree &tree) : tree_(&tree) {}
+	explicit AuxiliaryTree(const Tree &tree) : tree_(std::addressof(tree)) {}
 	AuxiliaryTree(const Tree &&) = delete;
 	int size() const { return static_cast<int>(nodes_.size()); }
 	bool empty() const { return nodes_.empty(); }

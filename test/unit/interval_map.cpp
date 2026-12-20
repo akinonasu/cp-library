@@ -140,12 +140,16 @@ struct Value {
 	int value;
 	Value() = delete;
 	explicit Value(int x) : value(x) {}
+	const Value *operator&() const = delete;
 };
 struct Equal {
 	int modulus;
 	explicit Equal(int modulus) : modulus(modulus) {}
 	bool operator()(const Value &a, const Value &b) const { return a.value % modulus == b.value % modulus; }
 };
+
+using Entry = IntervalMap<int, Value, std::uint64_t, Equal>::const_iterator::value_type;
+const Entry *operator&(const Entry &) = delete;
 
 int main() {
 	boundaries<std::int8_t>(); boundaries<std::uint8_t>();

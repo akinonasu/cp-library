@@ -88,17 +88,17 @@ struct ProductSums {
 	}
 	[[gnu::always_inline]] Vec finish(size_t terms) const { return montgomery_sums(even, odd, terms); }
 };
-[[gnu::always_inline]] inline void multiply_lanes(const Word* a, size_t m, const Word* b, size_t k,
-												Word* c) {
-	Vec x[33], xo[33], y[33], yo[33];
+template <size_t D>
+[[gnu::always_inline]] inline void multiply_lanes(const Word* a, const Word* b, Word* c) {
+	Vec x[D + 1], xo[D + 1], y[D + 1], yo[D + 1];
+#pragma GCC unroll 17
+	for (size_t i = 0; i <= D; ++i) load_lane_pair(a + 8 * i, x[i], xo[i]);
+#pragma GCC unroll 17
+	for (size_t i = 0; i <= D; ++i) load_lane_pair(b + 8 * i, y[i], yo[i]);
 #pragma GCC unroll 33
-	for (size_t i = 0; i <= m; ++i) load_lane_pair(a + 8 * i, x[i], xo[i]);
-#pragma GCC unroll 33
-	for (size_t j = 0; j <= k; ++j) load_lane_pair(b + 8 * j, y[j], yo[j]);
-#pragma GCC unroll 65
-	for (size_t t = 0; t <= m + k; ++t) {
+	for (size_t t = 0; t <= 2 * D; ++t) {
 		ProductSums sums{};
-		const size_t first = t > k ? t - k : 0, last = std::min(t, m);
+		const size_t first = t > D ? t - D : 0, last = std::min(t, D);
 #pragma GCC unroll 17
 		for (size_t i = first; i <= last; ++i) {
 			sums.add(x[i], xo[i], y[t - i], yo[t - i]);
@@ -109,11 +109,11 @@ struct ProductSums {
 inline void multiply_lanes_any(const Word* a, size_t m, const Word* b, size_t k, Word* c) {
 	if (m == k) {
 		switch (m) {
-			case 1: return multiply_lanes(a, 1, b, 1, c);
-			case 2: return multiply_lanes(a, 2, b, 2, c);
-			case 4: return multiply_lanes(a, 4, b, 4, c);
-			case 8: return multiply_lanes(a, 8, b, 8, c);
-			case 16: return multiply_lanes(a, 16, b, 16, c);
+			case 1: return multiply_lanes<1>(a, b, c);
+			case 2: return multiply_lanes<2>(a, b, c);
+			case 4: return multiply_lanes<4>(a, b, c);
+			case 8: return multiply_lanes<8>(a, b, c);
+			case 16: return multiply_lanes<16>(a, b, c);
 		}
 	}
 	for (size_t t = 0; t <= m + k; ++t) {
@@ -373,7 +373,7 @@ public:
 	Word degree(size_t lo, size_t hi) const { return Word(hi - lo) * leaves_.degree(lo); }
 private:
 	Node coefficients(size_t lo, size_t hi, Word* c) const {
-		if (hi - lo == 1) return leaves_.load(lo, c);
+		if (Layout::kBase == 0 || hi - lo == 1) return leaves_.load(lo, c);
 		constexpr size_t w = Layout::kWords, kMax = std::max<size_t>(Layout::kBase, 1);
 		struct Part {
 			Word* c;
@@ -394,7 +394,7 @@ private:
 			to = count == 2 ? c : memory[level & 1];
 			size_t next = 0;
 			for (size_t k = 0; k + 1 < count; k += 2) {
-				const Part &a = part[k], &b = part[k + 1];
+				const Part a = part[k], b = part[k + 1];
 				Layout::multiply(a.c, a.degree, b.c, b.degree, to);
 				part[next++] = {to, a.degree + b.degree};
 				to += w * (a.degree + b.degree + 1);
@@ -539,7 +539,7 @@ private:
 template <size_t D>
 void product_level(const Word* children, Word* out, size_t nodes) {
 	for (size_t i = 0; i < nodes; ++i)
-		multiply_lanes(children + 8 * (D + 1) * (2 * i), D, children + 8 * (D + 1) * (2 * i + 1), D, out + 8 * (2 * D + 1) * i);
+		multiply_lanes<D>(children + 8 * (D + 1) * (2 * i), children + 8 * (D + 1) * (2 * i + 1), out + 8 * (2 * D + 1) * i);
 }
 constexpr size_t middle_block(size_t d) { return d >= 16 ? 0 : d == 8 ? 3 : d == 4 ? 4 : 2; }
 template <size_t D>

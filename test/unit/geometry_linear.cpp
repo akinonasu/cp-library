@@ -35,6 +35,31 @@ int main() {
 	S wide{IPoint{-big, 0}, IPoint{big, 0}}, tall{IPoint{0, -big}, IPoint{0, big}};
 	assert(intersects(wide, tall) && distance(wide, tall) == 0);
 	assert(almost_equal(intersection(wide, tall)[0], FPoint{}));
+	for (Real radius : {6e-7L, 1e-7L}) {
+		Segment<Real> x{{-radius, 0}, {radius, 0}}, y{{0, -radius}, {0, radius}};
+		assert(intersects(x, y) && intersects(y, x));
+		assert(distance(x, y) == 0);
+		std::vector<FPoint> center{FPoint{}};
+		assert(intersection(x, y) == center && intersection(y, x) == center);
+		assert(intersection(Line<Real>{x.a, x.b}, y) == center);
+	}
+	Segment<Real> flat{{0, 0}, {1, 0}}, near{{0, epsilon / 2}, {1, 1.6L * epsilon}};
+	assert(!intersects(flat, near, 0) && intersects(flat, near));
+	for (auto hit : {intersection(flat, near), intersection(near, flat), intersection(Line<Real>{flat.a, flat.b}, near)}) {
+		assert(hit.size() == 1 && on_segment(flat, hit[0]) && on_segment(near, hit[0]));
+	}
+	Line<Real> short_line{{0, 0}, {1e-6L, 0}}, shifted{{0, 1e-7L}, {1, 1e-7L}};
+	for (int i = 0; i < 2; ++i) {
+		assert(parallel(short_line, shifted) && !intersects(short_line, shifted));
+		assert(std::abs(distance(short_line, shifted) - 1e-7L) < 1e-20L);
+		assert(intersects(short_line, shifted, 1e-6L) && distance(short_line, shifted, 1e-6L) == 0);
+		std::swap(short_line, shifted);
+	}
+	Line<Real> tilted{{1, 5e-8L}, {2, 4e-8L}};
+	assert(parallel(short_line, tilted) && !parallel(short_line, tilted, 0));
+	assert(!intersects(short_line, tilted) && !intersects(tilted, short_line));
+	assert(distance(short_line, tilted) == distance(tilted, short_line));
+	assert(distance(short_line, tilted, 0) == 0);
 	std::mt19937_64 random(1293);
 	for (int i = 0; i < 30000; ++i) {
 		auto p = [&] { return IPoint{std::int64_t(random() % 101) - 50, std::int64_t(random() % 101) - 50}; };

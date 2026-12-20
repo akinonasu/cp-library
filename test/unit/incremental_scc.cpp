@@ -67,6 +67,15 @@ int main() {
 		std::shuffle(edges.begin(), edges.end(), random);
 		check(n, edges);
 	}
+	Edges hierarchy;
+	for (int width = 1; width < 64; width *= 2)
+		for (int i = 0; i < 64; i += 2 * width) {
+			hierarchy.emplace_back(i, i + width);
+			hierarchy.emplace_back(i + width, i);
+		}
+	check(64, hierarchy);
+	for (int i = 0; i < 64; ++i) hierarchy.emplace_back(i, i ^ 1);
+	check(64, hierarchy);
 	const int n = 100000;
 	Edges path;
 	IncrementalSCC graph(n);

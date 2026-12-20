@@ -508,7 +508,9 @@ inline int suffix(const T *first_end, const T *second_end, int limit) {
 
 
 
-#line 7 "components/sequence_view.hpp"
+#line 5 "components/sequence_view.hpp"
+#include <functional>
+#line 10 "components/sequence_view.hpp"
 
 namespace sequence_view_detail {
 template<class R>
@@ -520,6 +522,19 @@ template<CharSequence R>
 std::string_view char_view(const R &s) {
 	std::span<const char> view(s);
 	return {view.data(), view.size()};
+}
+
+template<class View, class Push>
+void append_with_prefix(View s, const std::vector<int> &prefix, Push push) {
+	if constexpr (std::is_same_v<typename View::value_type, int>) {
+		std::less<const int *> less;
+		if (!s.empty() && !prefix.empty() && !less(s.data(), prefix.data()) && less(s.data(), prefix.data() + prefix.size())) {
+			std::size_t start = s.data() - prefix.data(), end = start + s.size();
+			for (std::size_t i = start; i < end; ++i) push(prefix[i]);
+			return;
+		}
+	}
+	for (auto c : s) push(c);
 }
 }
 
@@ -619,13 +634,13 @@ class SparseTable {
 		assert(0 <= i && i < n);
 		return data[0][i];
 	}
-	[[gnu::always_inline]] S prod(int l, int r) const {
+	S prod(int l, int r) const {
 		assert(0 <= l && l <= r && r <= n);
 		if constexpr (std::is_same_v<decltype(e), std::nullptr_t>) assert(l < r);
 		else if (l == r) return e();
 		return prod_unchecked(l, r);
 	}
-	[[gnu::always_inline]] S prod_unchecked(int l, int r) const {
+	S prod_unchecked(int l, int r) const {
 		int k = std::bit_width(unsigned(r - l)) - 1;
 		return combine(data[k][l], data[k][r - (1U << k)]);
 	}

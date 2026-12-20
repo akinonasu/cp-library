@@ -49,6 +49,20 @@ void primitive_cases() {
 	assert(common_tangents(c, Circle{{0, 0}, 0})->empty());
 	assert(common_tangents(c, Circle{{1, 0}, 0})->size() == 1);
 	assert(common_tangents(c, Circle{{2, 0}, 0})->size() == 2);
+	for (Real d : {epsilon / 2, 2 * epsilon}) {
+		Circle a = c, b{{d, 0}, 1 + d + 0.75L * epsilon};
+		for (int i = 0; i < 2; ++i) {
+			assert(relation(a, b) == CircleRelation::internal_tangent);
+			auto contact = intersection(a, b);
+			assert(contact && contact->size() == 1 && near(contact->front(), {-1, 0}, epsilon));
+			auto lines = common_tangents(a, b);
+			assert(lines && lines->size() == 1);
+			assert(near(distance(lines->front(), a.center), a.radius, epsilon));
+			assert(near(distance(lines->front(), b.center), b.radius, epsilon));
+			assert(intersection(a, b, 0)->empty() && common_tangents(a, b, 0)->empty());
+			std::swap(a, b);
+		}
+	}
 	assert(tangent_points(c, FPoint{0, 0}).empty());
 	assert(tangent_points(c, FPoint{1, 0}).size() == 1);
 	assert(tangent_points(c, FPoint{2, 0}).size() == 2);
@@ -59,6 +73,11 @@ void primitive_cases() {
 	assert(inner && near(inner->center, {1, 1}) && near(inner->radius, 1));
 	assert(!circumcircle(IPoint{0, 0}, IPoint{1, 0}, IPoint{2, 0}));
 	assert(!incircle(IPoint{0, 0}, IPoint{1, 0}, IPoint{2, 0}));
+	std::vector<FPoint> flat{{-1, 0}, {0, epsilon * 0.75L}, {1, 0}};
+	do {
+		assert(!circumcircle(flat[0], flat[1], flat[2]));
+		assert(circumcircle(flat[0], flat[1], flat[2], 0));
+	} while (std::next_permutation(flat.begin(), flat.end()));
 	Circle small{{0, 0}, 1}, large{{1e12L, 0}, 1e12L};
 	auto unbalanced = intersection(small, large, 0);
 	assert(unbalanced && unbalanced->size() == 2 && near((*unbalanced)[0], {5e-13L, -1}, 1e-10L));
@@ -66,6 +85,26 @@ void primitive_cases() {
 	Circle huge{{0, 0}, 1e12L};
 	unbalanced = intersection(huge, Circle{{1, 0}, 1e12L}, 0);
 	assert(unbalanced && unbalanced->size() == 2 && near((*unbalanced)[0].x, Real(0.5L)));
+	Real r = std::ldexp(Real(1), std::numeric_limits<Real>::digits + 3);
+	Circle big{{0, 0}, r}, shifted{{1, 0}, r};
+	assert(relation(big, shifted) == CircleRelation::intersecting);
+	auto pair = intersection(big, shifted);
+	assert(pair && pair->size() == 2 && near((*pair)[0], {0.5L, -r}) && near((*pair)[1], {0.5L, r}));
+	auto lines = common_tangents(c, Circle{{r, 0}, r});
+	assert(lines && lines->size() == 2 && (*lines)[0].a != (*lines)[1].a);
+	for (int direction = 0; direction < 2; ++direction) {
+		FPoint center = direction ? FPoint(0, r) : FPoint(r, 0);
+		FPoint delta = direction ? FPoint(1, 0) : FPoint(0, 1);
+		for (int k : {1, 2}) {
+			FPoint p = center + delta * k;
+			auto tangents = common_tangents(Circle{center, 1}, Circle{p, 0});
+			assert(tangents && tangents->size() == std::size_t(k));
+			for (auto line : *tangents) {
+				assert(line.a != line.b && near(distance(line, center), 1));
+				assert(near(distance(line, p), 0));
+			}
+		}
+	}
 }
 
 CircleRelation exact_relation(IPoint a, int ra, IPoint b, int rb) {

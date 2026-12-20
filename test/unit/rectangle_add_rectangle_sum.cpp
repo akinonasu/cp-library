@@ -242,7 +242,28 @@ void small_value_types() {
 	}
 }
 
+void large_coordinates() {
+	using C = std::int64_t;
+	RectangleAddRectangleSum<C, C> grid;
+	const C lo = std::numeric_limits<C>::min(), hi = std::numeric_limits<C>::max();
+	for (int i = 0; i < 1024; ++i) {
+		C y = i == 0 ? lo : i == 1 ? hi - 1 : i - 512;
+		grid.reserve(i % 63, y, 64, y + 1);
+	}
+	grid.build();
+	C sum = 0;
+	for (int i = 0; i < 1024; ++i) {
+		C y = i == 0 ? lo : i == 1 ? hi - 1 : i - 512;
+		grid.add(i % 63, y, 64, y + 1, 1);
+		sum += 64 - i % 63;
+		assert(grid.sum(0, y, 64, y + 1) == 64 - i % 63);
+		assert(grid.prefix_sum(64, hi) == sum);
+	}
+	assert(grid.sum(0, lo, 64, hi) == sum);
+}
+
 int main() {
+	large_coordinates();
 	randomized(); empty_and_boundaries(); exhaustive_queries(); extreme_query_ranges();
 	small_value_types<std::int8_t>(); small_value_types<std::uint8_t>();
 	small_value_types<std::int16_t>(); small_value_types<std::uint16_t>();

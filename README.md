@@ -95,6 +95,7 @@
 | `data_structure/parallel_binary_search.hpp` | 並列二分探索・条件が初めて成立する更新回数 | [使い方](docs/parallel_binary_search.md) |
 | `data_structure/partially_retroactive_priority_queue.hpp` | Partially Retroactive Priority Queue（応用） | [使い方](docs/partially_retroactive_priority_queue.md) |
 | `data_structure/retroactive_priority_queue.hpp` | Fully Retroactive Priority Queue（応用） | [使い方](docs/retroactive_priority_queue.md) |
+| `data_structure/dynamic_interval_scheduling.hpp` | 動的区間スケジューリング（応用） | [使い方](docs/dynamic_interval_scheduling.md) |
 
 ### data_structure/associative
 
@@ -144,6 +145,7 @@
 | `data_structure/offline_range_sum.hpp` | 値の上限付き区間和（クエリ一括処理） | [使い方](docs/offline_range_sum.md) |
 | `data_structure/offline_range_kth_smallest.hpp` | 区間の k 番目の値（クエリ一括処理） | [使い方](docs/offline_range_kth_smallest.md) |
 | `data_structure/range_lis_query.hpp` | Range LIS Query（区間の最長増加部分列） | [使い方](docs/range_lis_query.md) |
+| `data_structure/range_mode_query.hpp` | Range Mode Query（区間最頻値） | [使い方](docs/range_mode_query.md) |
 | `data_structure/static_range_inversions.hpp` | 静的区間の転倒数 | [使い方](docs/static_range_inversions.md) |
 
 ### data_structure/rectangle_query
@@ -179,6 +181,7 @@
 | --- | --- | --- |
 | `data_structure/lazy_reversible_treap.hpp` | 遅延伝搬・反転可能な乱択平衡二分木 | [使い方](docs/lazy_reversible_treap.md) |
 | `data_structure/lazy_reversible_sequence.hpp` | 遅延伝搬・反転可能なブロック列 | [使い方](docs/lazy_reversible_sequence.md) |
+| `data_structure/dynamic_lis.hpp` | 動的最長増加部分列（応用） | [使い方](docs/dynamic_lis.md) |
 
 ### data_structure/union_find
 
@@ -431,6 +434,7 @@
 | `math/multiplicative_divisors.hpp` | 約数ごとの乗法的関数の値 | [使い方](docs/multiplicative_divisors.md) |
 | `math/divisor_transform.hpp` | 約数包除（約数・倍数のゼータ変換・メビウス変換） | [使い方](docs/divisor_transform.md) |
 | `math/is_prime.hpp` | 素数判定 | [使い方](docs/is_prime.md) |
+| `math/is_prime_batch.hpp` | 複数の整数の素数判定 | [使い方](docs/is_prime_batch.md) |
 | `math/is_prime_light.hpp` | 軽量版の素数判定 | [使い方](docs/is_prime_light.md) |
 | `math/prime_sieve.hpp` | 素数列挙・間引き列挙 | [使い方](docs/prime_sieve.md) |
 | `math/prime_count.hpp` | 上限以下の素数の個数 | [使い方](docs/prime_count.md) |
@@ -599,6 +603,7 @@
 | --- | --- | --- |
 | `components/xor_select.hpp` | 64 bit 内の XOR 順位選択 | [使い方](docs/xor_select.md) |
 | `components/range_add_min_node.hpp` | 区間加算・最小値のノード演算 | [使い方](docs/range_add_min_node.md) |
+| `components/range_affine.hpp` | 区間アフィン変換の共通部品 | [使い方](docs/range_affine.md) |
 | `components/range_affine_sum_simd.hpp` | 区間アフィン変換・区間和の共通実装 | [使い方](docs/range_affine_sum_simd.md) |
 | `components/range_affine_point_simd.hpp` | 区間アフィン変換・一点取得の共通実装 | [使い方](docs/range_affine_point_simd.md) |
 | `components/predecessor_set.hpp` | Predecessor Set（64 分木） | [使い方](docs/predecessor_set.md) |
@@ -707,6 +712,7 @@
 | `components/min_cost_simplex.hpp` | 最小費用流の Network Simplex | [使い方](docs/min_cost_simplex.md) |
 | `components/weighted_blossom.hpp` | 最大重みマッチングの内部部品 | [使い方](docs/weighted_blossom.md) |
 | `components/sparse_weighted_blossom.hpp` | 疎な一般グラフの最大重みマッチングの内部部品 | [使い方](docs/sparse_weighted_blossom.md) |
+| `components/weighted_matching_assignment.hpp` | 割当問題による重み付きマッチングの初期化 | [使い方](docs/weighted_matching_assignment.md) |
 | `components/bipartite_matching_core.hpp` | 二部マッチングの内部演算 | [使い方](docs/bipartite_matching_core.md) |
 | `components/dense_assignment.hpp` | 費用行列の最小費用割当の共通処理 | [使い方](docs/dense_assignment.md) |
 | `components/dijkstra_queue.hpp` | Dijkstra の内部キュー | [使い方](docs/dijkstra_queue.md) |
@@ -745,6 +751,7 @@
 | `components/field_base.hpp` | 汎用型の体の演算 | [使い方](docs/field_base.md) |
 | `components/is_prime_core.hpp` | 素数判定の共通処理 | [使い方](docs/is_prime_core.md) |
 | `components/is_prime_bases.hpp` | 素数判定の基数表 | [使い方](docs/is_prime_bases.md) |
+| `components/is_prime_batch_bases.hpp` | 一括素数判定の基数表 | [使い方](docs/is_prime_batch_bases.md) |
 | `components/matrix_core.hpp` | 行列の共通クラス | [使い方](docs/matrix_core.md) |
 | `components/matrix_base_arithmetic.hpp` | 行列の基本演算 | [使い方](docs/matrix_base_arithmetic.md) |
 | `components/matrix_series.hpp` | 行列累乗和の二分法 | [使い方](docs/matrix_series.md) |

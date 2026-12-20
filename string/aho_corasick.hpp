@@ -8,11 +8,13 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <limits>
 #include <map>
 #include <span>
 #include <type_traits>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
@@ -308,12 +310,20 @@ class AhoCorasick {
 template<class T>
 class BasicAhoCorasick {
 	static_assert(std::is_integral_v<T> && !std::is_same_v<T, bool> && sizeof(T) <= 8);
+	using Symbol = std::remove_cv_t<T>;
+	using Edge = std::pair<Symbol, int>;
 	struct Node {
-		std::map<T, int> next;
+		Symbol symbol{};
+		int next = 0;
 		int matches = 0;
 		int parent = 0, depth = 0, link = 0, output = -1, head = -1;
 	};
 	std::vector<Node> nodes_;
+	std::deque<std::map<Symbol, int>> branches_;
+	std::vector<int> offsets_;
+	std::vector<Edge> edges_;
+	std::vector<int> root_children_;
+	Symbol root_min_{};
 	std::vector<int> terminal_, next_pattern_, order_;
 	bool built_ = false;
 	void check_([[maybe_unused]] int v) const { assert(0 <= v && v < node_count()); }
@@ -324,10 +334,25 @@ class BasicAhoCorasick {
 		order_.push_back(u);
 	}
 
+	std::span<const Edge> children_(int next) const {
+		int b = ~next;
+		return {edges_.data() + offsets_[b], edges_.data() + offsets_[b + 1]};
+	}
+	int child_(int v, T c) const {
+		const auto &node = nodes_[v];
+		if (node.next >= 0) return node.next && node.symbol == c ? node.next : -1;
+		if (v == root && !root_children_.empty()) {
+			std::uint64_t pos = std::uint64_t(c) - std::uint64_t(root_min_);
+			return pos < root_children_.size() ? root_children_[pos] : -1;
+		}
+		auto edges = children_(node.next);
+		auto it = std::lower_bound(edges.begin(), edges.end(), c, [](const Edge &e, T x) { return e.first < x; });
+		return it != edges.end() && it->first == c ? it->second : -1;
+	}
 	int advance_(int v, T c) const {
 		for (;;) {
-			auto it = nodes_[v].next.find(c);
-			if (it != nodes_[v].next.end()) return it->second;
+			int u = child_(v, c);
+			if (u >= 0) return u;
 			if (v == root) return root;
 			v = nodes_[v].link;
 		}
@@ -338,6 +363,7 @@ class BasicAhoCorasick {
 	BasicAhoCorasick() { nodes_.emplace_back(); }
 	void clear() {
 		nodes_.clear(), nodes_.emplace_back();
+		branches_.clear(), offsets_.clear(), edges_.clear(), root_children_.clear();
 		terminal_.clear(), next_pattern_.clear(), order_.clear();
 		built_ = false;
 	}
@@ -350,12 +376,22 @@ class BasicAhoCorasick {
 		assert(!built_ && size() < std::numeric_limits<int>::max());
 		int v = root;
 		for (T c : pattern) {
-			auto it = nodes_[v].next.find(c);
-			int u = it == nodes_[v].next.end() ? -1 : it->second;
-			if (u == -1) {
+			auto &node = nodes_[v];
+			int u = node_count();
+			if (!node.next) {
+				node.symbol = c;
+				node.next = u;
+			} else if (node.next > 0 && node.symbol == c) {
+				u = node.next;
+			} else {
+				if (node.next > 0) {
+					branches_.emplace_back().emplace(node.symbol, node.next);
+					node.next = ~int(branches_.size() - 1);
+				}
+				u = branches_[~node.next].try_emplace(c, u).first->second;
+			}
+			if (u == node_count()) {
 				assert(node_count() < std::numeric_limits<int>::max());
-				u = node_count();
-				nodes_[v].next.emplace(c, u);
 				nodes_.emplace_back();
 				nodes_[u].parent = v, nodes_[u].depth = nodes_[v].depth + 1;
 			}
@@ -368,10 +404,28 @@ class BasicAhoCorasick {
 	}
 	void build() {
 		if (built_) return;
+		if (nodes_[root].next < 0) {
+			const auto &branch = branches_[~nodes_[root].next];
+			root_min_ = branch.begin()->first;
+			auto span = std::uint64_t(branch.rbegin()->first) - std::uint64_t(root_min_);
+			if (span < 2 * branch.size()) {
+				root_children_.assign(span + 1, -1);
+				for (auto [c, u] : branch) root_children_[std::uint64_t(c) - std::uint64_t(root_min_)] = u;
+			}
+		}
+		offsets_.reserve(branches_.size() + 1);
+		offsets_.push_back(0);
+		for (const auto &branch : branches_) offsets_.push_back(offsets_.back() + int(branch.size()));
+		edges_.reserve(offsets_.back());
+		for (const auto &branch : branches_) edges_.insert(edges_.end(), branch.begin(), branch.end());
+		branches_.clear();
 		order_.reserve(nodes_.size()), order_.push_back(root);
 		for (std::size_t i = 0; i < order_.size(); ++i) {
 			int v = order_[i];
-			for (auto [c, u] : nodes_[v].next) link_(u, v == root ? root : advance_(nodes_[v].link, c));
+			auto visit = [&](T c, int u) { link_(u, v == root ? root : advance_(nodes_[v].link, c)); };
+			int next = nodes_[v].next;
+			if (next > 0) visit(nodes_[v].symbol, next);
+			else if (next < 0) for (auto [c, u] : children_(next)) visit(c, u);
 		}
 		built_ = true;
 	}
@@ -388,8 +442,10 @@ class BasicAhoCorasick {
 	int depth(int v) const { check_(v); return nodes_[v].depth; }
 	int child(int v, T c) const {
 		check_(v);
-		auto it = nodes_[v].next.find(c);
-		return it == nodes_[v].next.end() ? -1 : it->second;
+		if (built_ || nodes_[v].next >= 0) return child_(v, c);
+		const auto &branch = branches_[~nodes_[v].next];
+		auto it = branch.find(c);
+		return it == branch.end() ? -1 : it->second;
 	}
 	int suffix_link(int v) const { check_(v); assert(built_); return nodes_[v].link; }
 	int output_link(int v) const { check_(v); assert(built_); return nodes_[v].output; }

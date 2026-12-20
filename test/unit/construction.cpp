@@ -232,7 +232,7 @@ static void cycles() {
 			assert(seen.insert(v).second);
 		}
 	}
-	for (int n : {7, 9}) {
+	for (int n : {7, 9, 11}) {
 		auto a = universal_cycle(n, 4).value();
 		std::set<std::set<int>> seen;
 		for (std::size_t i = 0; i < a.size(); ++i) {
@@ -240,12 +240,15 @@ static void cycles() {
 			for (int j = 0; j < 4; ++j) window.insert(a[(i + j) % a.size()]);
 			assert(window.size() == 4 && seen.insert(window).second);
 		}
-		assert(seen.size() == (n == 7 ? 35 : 126));
+		assert(int(seen.size()) == n * (n - 1) * (n - 2) * (n - 3) / 24);
 	}
 	assert(!universal_cycle(7, 5) && !universal_cycle(6, 0));
-	bool stopped = false;
-	try { (void)universal_cycle(9, 4, 1); } catch (const std::runtime_error &) { stopped = true; }
-	assert(stopped);
+	for (int n : {9, 10, 64, 65}) {
+		bool stopped = false;
+		try { (void)universal_cycle(n, n == 64 ? 5 : 4, n == 9 ? 1 : 100); }
+		catch (const std::runtime_error &) { stopped = true; }
+		assert(stopped);
+	}
 }
 
 int main() {

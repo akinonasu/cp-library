@@ -4,6 +4,7 @@
 #include "general_matching.hpp"
 #include "../components/sparse_weighted_blossom.hpp"
 #include "../components/weighted_blossom.hpp"
+#include "../components/weighted_matching_assignment.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
@@ -29,9 +30,9 @@ private:
 		std::deque<Record> records;
 		explicit Index(int n) : root(n) {}
 	};
-	static constexpr int matrix_limit = 512;
+	static constexpr int matrix_limit = weighted_matching_detail::assignment_size;
 	int n;
-	std::vector<weight_type> weights;
+	std::vector<int> weights;
 	std::unique_ptr<Index> index;
 	std::size_t count = 0, at_maximum = 0;
 	weight_type maximum = 0;
@@ -101,6 +102,20 @@ private:
 
 	static constexpr int sparse_limit = 96;
 
+	static bool use_assignment(int n, std::size_t m, weight_type maximum) {
+		return n >= sparse_limit && n <= matrix_limit && maximum <= weighted_matching_detail::assignment_weight &&
+			m * 32 >= std::size_t(n) * n;
+	}
+
+	static void assign(int n, std::size_t m, const std::vector<int> &weights, std::vector<int> &mate) {
+		auto price = weighted_matching_detail::assignment(n, weights.data(), mate, m * 8 >= std::size_t(n) * n * 3);
+		for (int i = 0; i < n; ++i) if (mate[i] < 0 && price[i] > 0) {
+			weighted_matching_detail::SparseBlossom<int>(n, mate, std::move(price), weights.data());
+			break;
+		}
+	}
+
+
 	static void solve(int n, std::vector<Edge> &edges, std::vector<int> &mate) {
 		if (edges.size() <= std::size_t(n)) return pseudoforest(n, edges, mate);
 		weight_type lo = edges.front().w, hi = lo;
@@ -113,10 +128,22 @@ private:
 			mate.swap(graph.mate);
 			return;
 		}
+		if (use_assignment(n, edges.size(), hi)) {
+			std::vector<int> matrix(n * n);
+			for (auto [u, v, w] : edges) matrix[u * n + v] = matrix[v * n + u] = int(w);
+			return assign(n, edges.size(), matrix, mate);
+		}
 		if (n >= sparse_limit) return weighted_matching_detail::sparse_solve(n, edges, mate);
 		std::vector<weight_type> matrix(std::size_t(n) * n);
 		for (auto [u, v, w] : edges) matrix[std::size_t(u) * n + v] = matrix[std::size_t(v) * n + u] = w;
 		dense(n, matrix, hi, mate);
+	}
+
+	weight_type matrix_weight(int u, int v) const {
+		if (u > v) std::swap(u, v);
+		const int hi = weights[u * n + v], lo = weights[v * n + u];
+		if (hi >= 0) return hi;
+		return (weight_type(hi & std::numeric_limits<int>::max()) << 32) | unsigned(lo);
 	}
 
 	void components() {
@@ -139,9 +166,11 @@ private:
 		auto each = [&](int u, const auto &visit) {
 			if (index) {
 				for (std::size_t j = start[u]; j < start[u + 1]; ++j) visit(adj[j].first, adj[j].second);
-			} else {
-				const weight_type *row = weights.data() + std::size_t(u) * n;
+			} else if (maximum <= std::numeric_limits<int>::max()) {
+				const int *row = weights.data() + n * u;
 				for (int v = 0; v < n; ++v) if (row[v]) visit(v, row[v]);
+			} else {
+				for (int v = 0; v < n; ++v) if (auto w = matrix_weight(u, v)) visit(v, w);
 			}
 		};
 		std::fill(mate.begin(), mate.end(), -1);
@@ -160,10 +189,17 @@ private:
 				});
 			const int k = int(vertices.size());
 			if (k <= 1) continue;
-			if (k == n && n < sparse_limit && at_maximum != count && count > std::size_t(n)) {
-				dense(n, weights, maximum, mate);
+			if (k == n && !index && at_maximum != count && count > std::size_t(n) &&
+				(n < sparse_limit || use_assignment(n, count, maximum))) {
+				if (n >= sparse_limit) assign(n, count, weights, mate);
+				else {
+					std::vector<weight_type> wide(n * n);
+					for (int u = 0; u < n; ++u)
+						for (int v = 0; v < n; ++v) wide[u * n + v] = matrix_weight(u, v);
+					dense(n, wide, maximum, mate);
+				}
 				for (int u = 0; u < n; ++u) if (u < mate[u]) {
-					total += weights[std::size_t(u) * n + mate[u]];
+					total += matrix_weight(u, mate[u]);
 					++cardinality;
 				}
 				return;
@@ -203,12 +239,18 @@ public:
 		vertex(u); vertex(v);
 		if (u == v || weight <= 0) return;
 		if (n > matrix_limit) return add_sparse(u, v, weight);
-		auto &current = weights[std::size_t(u) * n + v];
+		if (u > v) std::swap(u, v);
+		auto &hi = weights[u * n + v], &lo = weights[v * n + u];
+		const auto current = hi >= 0 ? weight_type(hi) : matrix_weight(u, v);
 		if (weight <= current) return;
 		count += current == 0;
 		if (weight > maximum) maximum = weight, at_maximum = 1;
 		else at_maximum += weight == maximum;
-		current = weights[std::size_t(v) * n + u] = weight;
+		if (weight <= std::numeric_limits<int>::max()) hi = lo = int(weight);
+		else {
+			hi = int(weight >> 32) | std::numeric_limits<int>::min();
+			lo = int(weight);
+		}
 		built = false;
 	}
 	total_type build() {

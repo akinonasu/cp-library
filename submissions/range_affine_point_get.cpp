@@ -4,6 +4,33 @@
 
 
 
+#line 1 "components/range_affine.hpp"
+
+
+
+#include <type_traits>
+
+namespace range_affine_detail {
+template<class Mint>
+struct Affine {
+	Mint a, b;
+	static constexpr unsigned modulus = [] {
+		if constexpr (requires { std::integral_constant<unsigned, Mint::mod()>{}; }) return unsigned(Mint::mod());
+		else return 0U;
+	}();
+	static constexpr bool supported = modulus >= 3 && modulus < (1U << 30) && (modulus & 1)
+		&& std::is_constructible_v<Mint, unsigned> && requires(Mint value) { unsigned(value.val()); };
+	static auto product(const Mint &x, const Mint &y) {
+		if constexpr (std::is_unsigned_v<Mint> && sizeof(Mint) < sizeof(unsigned)) return unsigned(x) * y;
+		else return x * y;
+	}
+	static Mint mapping(Affine f, Mint x) { return Mint(product(f.a, x) + f.b); }
+	static Affine composition(Affine f, Affine g) { return {Mint(product(f.a, g.a)), Mint(product(f.a, g.b) + f.b)}; }
+	static Affine id() { return {Mint(1), Mint(0)}; }
+};
+}
+
+
 #line 1 "components/range_affine_point_simd.hpp"
 
 
@@ -233,12 +260,7 @@ public:
 #include <cassert>
 #include <istream>
 #include <ostream>
-#include <type_traits>
-
-#if CP_GCC_X86
-#pragma GCC push_options
-#pragma GCC optimize("O3")
-#endif
+#line 8 "math/mint.hpp"
 
 namespace mint_detail {
 template <class I>
@@ -251,25 +273,25 @@ struct [[gnu::warn_unused]] Mint {
 	using mint = Mint;
 	unsigned v = 0;
 	[[nodiscard]] static constexpr unsigned mod() { return 998244353; }
-	[[nodiscard, gnu::always_inline]] static unsigned reduce(unsigned long long x) {
+	[[nodiscard]] static unsigned reduce(unsigned long long x) {
 		return (x + (unsigned long long)(unsigned(x) * 998244351u) * mod()) >> 32;
 	}
-	[[gnu::always_inline]] Mint() = default;
+	Mint() = default;
 	template <class I, std::enable_if_t<mint_integral<I>, int> = 0>
 	Mint(I x) {
 		long long r = x % (long long)mod();
 		if (r < 0) r += mod();
 		v = reduce((unsigned long long)r * 932051910);
 	}
-	[[nodiscard, gnu::always_inline]] static Mint raw(unsigned x) {
+	[[nodiscard]] static Mint raw(unsigned x) {
 		return word(reduce((unsigned long long)x * 932051910));
 	}
-	[[nodiscard, gnu::always_inline]] static Mint word(unsigned x) {
+	[[nodiscard]] static Mint word(unsigned x) {
 		Mint a;
 		a.v = x;
 		return a;
 	}
-	[[nodiscard, gnu::always_inline]] unsigned val() const {
+	[[nodiscard]] unsigned val() const {
 		unsigned r = reduce(v);
 		return r < mod() ? r : r - mod();
 	}
@@ -281,17 +303,17 @@ struct [[gnu::warn_unused]] Mint {
 	friend std::ostream &operator<<(std::ostream &os, const Mint &x) {
 		return os << x.val();
 	}
-	[[gnu::always_inline]] Mint &operator+=(Mint b) {
+	Mint &operator+=(Mint b) {
 		v += b.v;
 		if (v >= 2 * mod()) v -= 2 * mod();
 		return *this;
 	}
-	[[gnu::always_inline]] Mint &operator-=(Mint b) {
+	Mint &operator-=(Mint b) {
 		v -= b.v;
 		if (v >> 31) v += 2 * mod();
 		return *this;
 	}
-	[[gnu::always_inline]] Mint &operator*=(Mint b) {
+	Mint &operator*=(Mint b) {
 		v = reduce((unsigned long long)v * b.v);
 		return *this;
 	}
@@ -308,14 +330,14 @@ struct [[gnu::warn_unused]] Mint {
 		--*this;
 		return a;
 	}
-	[[nodiscard, gnu::always_inline]] Mint operator+() const { return *this; }
-	[[nodiscard, gnu::always_inline]] Mint operator-() const { return word(v ? 2 * mod() - v : 0); }
-	[[nodiscard, gnu::always_inline]] Mint operator+(Mint b) const { return Mint(*this) += b; }
-	[[nodiscard, gnu::always_inline]] Mint operator-(Mint b) const { return Mint(*this) -= b; }
-	[[nodiscard, gnu::always_inline]] Mint operator*(Mint b) const { return Mint(*this) *= b; }
+	[[nodiscard]] Mint operator+() const { return *this; }
+	[[nodiscard]] Mint operator-() const { return word(v ? 2 * mod() - v : 0); }
+	[[nodiscard]] Mint operator+(Mint b) const { return Mint(*this) += b; }
+	[[nodiscard]] Mint operator-(Mint b) const { return Mint(*this) -= b; }
+	[[nodiscard]] Mint operator*(Mint b) const { return Mint(*this) *= b; }
 	[[nodiscard]] Mint operator/(Mint b) const { return Mint(*this) /= b; }
-	[[nodiscard, gnu::always_inline]] bool operator==(Mint b) const { return (v < mod() ? v : v - mod()) == (b.v < mod() ? b.v : b.v - mod()); }
-	[[nodiscard, gnu::always_inline]] bool operator!=(Mint b) const { return !(*this == b); }
+	[[nodiscard]] bool operator==(Mint b) const { return (v < mod() ? v : v - mod()) == (b.v < mod() ? b.v : b.v - mod()); }
+	[[nodiscard]] bool operator!=(Mint b) const { return !(*this == b); }
 	template <class I, std::enable_if_t<mint_integral<I>, int> = 0>
 	[[nodiscard]] friend Mint operator+(I a, Mint b) { return Mint(a) + b; }
 	template <class I, std::enable_if_t<mint_integral<I>, int> = 0>
@@ -337,6 +359,9 @@ struct [[gnu::warn_unused]] Mint {
 			if (k & 1) r *= a;
 		return r * a;
 	}
+#if CP_GCC_X86
+	[[gnu::optimize("O3")]]
+#endif
 	[[nodiscard, gnu::noinline]] Mint inv() const {
 		assert(*this != Mint(0));
 		Mint a2 = *this * *this, a3 = a2 * *this;
@@ -360,10 +385,6 @@ struct [[gnu::warn_unused]] Mint {
 
 using mint = mint_detail::Mint;
 using fps_mint = mint;
-
-#if CP_GCC_X86
-#pragma GCC pop_options
-#endif
 
 
 #line 1 "data_structure/dual_segtree.hpp"
@@ -459,24 +480,16 @@ class DualSegtree {
 };
 
 
-#line 10 "data_structure/range_affine_point_get.hpp"
+#line 11 "data_structure/range_affine_point_get.hpp"
 #include <memory>
-#line 14 "data_structure/range_affine_point_get.hpp"
+#line 15 "data_structure/range_affine_point_get.hpp"
 
 template<class Mint = mint>
 class RangeAffinePointGet {
-	struct Affine { Mint a, b; };
-	static Mint mapping(Affine f, Mint x) { return f.a * x + f.b; }
-	static Affine composition(Affine f, Affine g) { return {f.a * g.a, f.a * g.b + f.b}; }
-	static Affine id() { return {Mint(1), Mint(0)}; }
-	using Fallback = DualSegtree<Mint, Affine, mapping, composition, id>;
-	static constexpr unsigned modulus = [] {
-		if constexpr (requires { std::integral_constant<unsigned, Mint::mod()>{}; }) return unsigned(Mint::mod());
-		else return 0U;
-	}();
-	static constexpr bool supported = modulus >= 3 && modulus < (1U << 30) && (modulus & 1)
-		&& std::is_constructible_v<Mint, unsigned> && requires(Mint value) { unsigned(value.val()); };
-	using Fast = range_affine_point_detail::SimdTree<supported ? modulus : 998244353>;
+	using Affine = range_affine_detail::Affine<Mint>;
+	using Fallback = DualSegtree<Mint, Affine, Affine::mapping, Affine::composition, Affine::id>;
+	static constexpr bool supported = Affine::supported;
+	using Fast = range_affine_point_detail::SimdTree<supported ? Affine::modulus : 998244353>;
 	int n = 0;
 	Fast fast;
 	std::unique_ptr<Fallback> fallback;

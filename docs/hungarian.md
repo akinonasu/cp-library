@@ -26,7 +26,7 @@ Hungarian maximum(a, true);
 | `cost` | 割当の総費用を `Cost` で保持 | $$O(1)$$ |
 | `row_to_col[i]` / `col_to_row[j]` | 行の割当先／列の割当元を `int` で参照。未使用の列は `-1` | $$O(1)$$ |
 
-`Hungarian<Cost = long long>` は整数を扱います。`Cost` は符号付き整数型とし、費用・途中の加減算・総費用が全て収まる型を選びます。最大化では費用を符号反転します。広い計算型が必要な場合は `Hungarian<__int128_t>` などを指定します。
+`Hungarian<Cost = long long>` は整数を扱います。`Cost` は符号付き整数型とし、費用・途中の加減算・総費用が全て収まる型を選びます。最大化では費用を符号反転します。広い計算型が必要な場合は `Hungarian<__int128_t>` や `Hungarian<boost::multiprecision::cpp_int>` を指定できます。多倍長整数を使う場合、計算量は整数 1 個の演算・コピー・保持を定数としたものです。
 
 各行の要素が連続する配列・`vector<array<T,m>>` なども渡せます。平坦な配列は `Hungarian(n, m, a.data(), stride = -1, maximize = false)` で渡し、`stride` は隣の行までの要素数（省略時 `m`）です。明示する `stride` は `m` 以上にし、各行の `m` 要素を読み取れる領域を用意します。入力は変更しません。
 

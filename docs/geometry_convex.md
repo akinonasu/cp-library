@@ -45,6 +45,7 @@ auto sum = minkowski_sum(hull, std::vector<IPoint>{ {0, 0}, {1, 0} });
 `convex_contains` と `convex_diameter` には、3頂点以上なら、同一直線上の連続する3頂点を含まない反時計回りの凸多角形を渡します。
 前処理として `convex_hull(points)` を使えばこの形になります。`convex_hull(points,true)` の結果をそのまま渡せるとは限りません。
 凸であることの検査は省略し、先頭の頂点は任意です。0・1・2頂点もそのまま扱えます。
+実数の `convex_contains` は辺上かどうかを `on_segment` と同じ `eps` で判定します。境界にない点の内外判定には `eps` を使いません。
 
 `closest_pair`・`furthest_pair` は2点未満なら `nullopt` を返します。
 `convex_diameter` は空なら `nullopt`、単点なら `first = second = 0`、距離0を返します。

@@ -104,7 +104,7 @@ class BasicEertree {
 	}
 	void append(View s) {
 		assert(s.size() <= std::size_t(std::numeric_limits<int>::max() - 2 - size()));
-		for (T c : s) push_back(c);
+		sequence_view_detail::append_with_prefix(s, prefix_, [&](T c) { push_back(c); });
 	}
 	template<sequence_view_detail::CharSequence R> requires byte
 	void append(const R &s) { append(sequence_view_detail::char_view(s)); }

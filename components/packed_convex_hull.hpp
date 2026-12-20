@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -71,7 +72,14 @@ std::optional<Pair> diameter(const std::vector<P> &polygon, Greater greater) {
 		for (;;) {
 			Index after = j + 1 == n ? 0 : j + 1;
 			auto candidate = cross(polygon[i], polygon[next], polygon[after]);
-			if (!greater(candidate, area)) break;
+			if constexpr (std::is_floating_point_v<decltype(area)>) {
+				if (!greater(candidate, area) && !greater(area, candidate)) {
+					Index other = candidate > area ? j : after;
+					update(i, other);
+					update(next, other);
+				}
+				if (candidate <= area) break;
+			} else if (!greater(candidate, area)) break;
 			area = std::move(candidate);
 			j = after;
 		}

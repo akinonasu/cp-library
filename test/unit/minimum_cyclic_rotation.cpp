@@ -19,6 +19,8 @@ int brute(Sequence s) {
 }
 
 int main() {
+	auto rotation = &minimum_cyclic_rotation<std::string>;
+	require(rotation("aba") == 2);
 	require(minimum_cyclic_rotation("") == 0);
 	require(minimum_cyclic_rotation("baba") == 1);
 	for (int i = 1; i < (1 << 14); ++i) {

@@ -29,5 +29,14 @@ int main() {
 		}
 		for (int v = 1; v <= n; ++v) if (!linked[v]) tree.link(v);
 		for (int v = n; v >= 0; --v) assert(tree.find(v) == 0);
+		tree.reset();
+		for (int v = 0; v <= n; ++v) assert(tree.find(v) == v);
+		for (int v = 2; v <= n; v += 2) {
+			tree.grow(v - 2, v);
+			if (v > 2) tree.link(v);
+			assert(tree.find(v) == 2 && tree.find(v - 1) == v - 1);
+		}
+		tree.reset();
+		for (int v = 0; v <= n; ++v) assert(tree.find(v) == v);
 	}
 }

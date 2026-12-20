@@ -131,6 +131,29 @@ void cases() {
 int main() {
 	cases<false, UndirectedChinesePostman>();
 	cases<true, DirectedChinesePostman>();
+	UndirectedChinesePostman tree(9);
+	for (int i = 1; i <= 6; ++i) tree.add_edge(0, i, i);
+	auto doubled = tree.solve();
+	assert(doubled && doubled->cost == 42 && doubled->multiplicity == std::vector<int>(6, 2));
+	for (std::int64_t scale : {std::int64_t(1), std::int64_t(1) << 40}) {
+		UndirectedChinesePostman star(70);
+		for (int i = 1; i < 70; ++i) {
+			star.add_edge(0, i, i * scale);
+			star.add_edge(0, i, i * scale);
+		}
+		star.add_edge(0, 69, 69 * scale);
+		auto result = star.solve();
+		assert(result && result->cost == 69 * 72 * scale);
+	}
+	UndirectedChinesePostman cycle(6);
+	for (int i = 0; i < 6; ++i) cycle.add_edge(i, (i + 1) % 6, 1);
+	for (int i : {0, 2, 4}) {
+		cycle.add_edge(i, i + 1, 10);
+		auto result = cycle.solve();
+		assert(result && result->cost == 6 + (i / 2 + 1) * 11);
+		auto tour = cycle.solve_tour();
+		assert(tour && tour->cost == result->cost);
+	}
 	DirectedChinesePostman wheel(13);
 	for (int v = 1; v < wheel.size(); ++v) {
 		wheel.add_edge(0, v, v);

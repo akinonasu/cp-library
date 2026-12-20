@@ -99,6 +99,14 @@ int main() {
 		q.push(numeric_limits<int64_t>::max());
 		q.drain();
 	}
+	{
+		shortest_path_detail::RadixQueue<U> queue;
+		for (U step : {U(1), cycle, U(17), U(1) << 48, U(3)}) {
+			queue.restart();
+			for (int i = 63; i >= 0; --i) queue.push(step * i, i);
+			for (int i = 0; i < 64; ++i) assert(queue.pop() == std::make_pair(step * i, i));
+		}
+	}
 	mt19937_64 random(50231);
 	for (int trial = 0; trial < 96; ++trial) {
 		QueueCheck<U> q;

@@ -148,7 +148,7 @@ public:
 	}
 	void append(View s) {
 		assert(s.size() <= std::size_t(maximum_size - size()));
-		for (T c : s) push_back(c);
+		sequence_view_detail::append_with_prefix(s, prefix_, [&](T c) { push_back(c); });
 	}
 	int walk(int v, View s) const {
 		check_(v);

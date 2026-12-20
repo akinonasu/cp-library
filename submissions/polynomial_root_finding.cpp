@@ -72,11 +72,6 @@
 #include <ostream>
 #line 8 "math/mint.hpp"
 
-#if CP_GCC_X86
-#pragma GCC push_options
-#pragma GCC optimize("O3")
-#endif
-
 namespace mint_detail {
 template <class I>
 constexpr bool mint_integral = std::is_integral_v<I>
@@ -88,25 +83,25 @@ struct [[gnu::warn_unused]] Mint {
 	using mint = Mint;
 	unsigned v = 0;
 	[[nodiscard]] static constexpr unsigned mod() { return 998244353; }
-	[[nodiscard, gnu::always_inline]] static unsigned reduce(unsigned long long x) {
+	[[nodiscard]] static unsigned reduce(unsigned long long x) {
 		return (x + (unsigned long long)(unsigned(x) * 998244351u) * mod()) >> 32;
 	}
-	[[gnu::always_inline]] Mint() = default;
+	Mint() = default;
 	template <class I, std::enable_if_t<mint_integral<I>, int> = 0>
 	Mint(I x) {
 		long long r = x % (long long)mod();
 		if (r < 0) r += mod();
 		v = reduce((unsigned long long)r * 932051910);
 	}
-	[[nodiscard, gnu::always_inline]] static Mint raw(unsigned x) {
+	[[nodiscard]] static Mint raw(unsigned x) {
 		return word(reduce((unsigned long long)x * 932051910));
 	}
-	[[nodiscard, gnu::always_inline]] static Mint word(unsigned x) {
+	[[nodiscard]] static Mint word(unsigned x) {
 		Mint a;
 		a.v = x;
 		return a;
 	}
-	[[nodiscard, gnu::always_inline]] unsigned val() const {
+	[[nodiscard]] unsigned val() const {
 		unsigned r = reduce(v);
 		return r < mod() ? r : r - mod();
 	}
@@ -118,17 +113,17 @@ struct [[gnu::warn_unused]] Mint {
 	friend std::ostream &operator<<(std::ostream &os, const Mint &x) {
 		return os << x.val();
 	}
-	[[gnu::always_inline]] Mint &operator+=(Mint b) {
+	Mint &operator+=(Mint b) {
 		v += b.v;
 		if (v >= 2 * mod()) v -= 2 * mod();
 		return *this;
 	}
-	[[gnu::always_inline]] Mint &operator-=(Mint b) {
+	Mint &operator-=(Mint b) {
 		v -= b.v;
 		if (v >> 31) v += 2 * mod();
 		return *this;
 	}
-	[[gnu::always_inline]] Mint &operator*=(Mint b) {
+	Mint &operator*=(Mint b) {
 		v = reduce((unsigned long long)v * b.v);
 		return *this;
 	}
@@ -145,14 +140,14 @@ struct [[gnu::warn_unused]] Mint {
 		--*this;
 		return a;
 	}
-	[[nodiscard, gnu::always_inline]] Mint operator+() const { return *this; }
-	[[nodiscard, gnu::always_inline]] Mint operator-() const { return word(v ? 2 * mod() - v : 0); }
-	[[nodiscard, gnu::always_inline]] Mint operator+(Mint b) const { return Mint(*this) += b; }
-	[[nodiscard, gnu::always_inline]] Mint operator-(Mint b) const { return Mint(*this) -= b; }
-	[[nodiscard, gnu::always_inline]] Mint operator*(Mint b) const { return Mint(*this) *= b; }
+	[[nodiscard]] Mint operator+() const { return *this; }
+	[[nodiscard]] Mint operator-() const { return word(v ? 2 * mod() - v : 0); }
+	[[nodiscard]] Mint operator+(Mint b) const { return Mint(*this) += b; }
+	[[nodiscard]] Mint operator-(Mint b) const { return Mint(*this) -= b; }
+	[[nodiscard]] Mint operator*(Mint b) const { return Mint(*this) *= b; }
 	[[nodiscard]] Mint operator/(Mint b) const { return Mint(*this) /= b; }
-	[[nodiscard, gnu::always_inline]] bool operator==(Mint b) const { return (v < mod() ? v : v - mod()) == (b.v < mod() ? b.v : b.v - mod()); }
-	[[nodiscard, gnu::always_inline]] bool operator!=(Mint b) const { return !(*this == b); }
+	[[nodiscard]] bool operator==(Mint b) const { return (v < mod() ? v : v - mod()) == (b.v < mod() ? b.v : b.v - mod()); }
+	[[nodiscard]] bool operator!=(Mint b) const { return !(*this == b); }
 	template <class I, std::enable_if_t<mint_integral<I>, int> = 0>
 	[[nodiscard]] friend Mint operator+(I a, Mint b) { return Mint(a) + b; }
 	template <class I, std::enable_if_t<mint_integral<I>, int> = 0>
@@ -174,6 +169,9 @@ struct [[gnu::warn_unused]] Mint {
 			if (k & 1) r *= a;
 		return r * a;
 	}
+#if CP_GCC_X86
+	[[gnu::optimize("O3")]]
+#endif
 	[[nodiscard, gnu::noinline]] Mint inv() const {
 		assert(*this != Mint(0));
 		Mint a2 = *this * *this, a3 = a2 * *this;
@@ -197,10 +195,6 @@ struct [[gnu::warn_unused]] Mint {
 
 using mint = mint_detail::Mint;
 using fps_mint = mint;
-
-#if CP_GCC_X86
-#pragma GCC pop_options
-#endif
 
 
 #line 5 "components/mint_simd.hpp"
@@ -5904,11 +5898,10 @@ public:
 		: transform_(arena, log_length(n_max)), stack_(arena.take(scratch_words(n_max))), direct_(direct) {}
 
 	Matrix matrix(size_t k, size_t room) {
-		Matrix r;
+		Matrix r{};
 		for (int i = 0; i < 4; ++i) {
 			r.entry[i] = take(k + 1).data();
 			r.transform[i] = room ? take(room).data() : nullptr;
-			r.length[i] = 0;
 		}
 		r.room = room;
 		return r;

@@ -30,7 +30,7 @@ std::vector<T> topological_run(const G &g, int start, int target, T inf, std::ve
 		if (!indegree[v]) ready.push_back(int(v));
 	distance[start] = 0;
 	auto improve = [&](int from, const T &cost, const T &allowance, int to, const auto &weight) {
-		if (reaches_limit(weight, allowance)) return false;
+		if constexpr (!std::is_floating_point_v<T>) if (reaches_limit(weight, allowance)) return false;
 		T next = cost + weight;
 		if (next >= distance[to]) return false;
 		if constexpr (Path) {

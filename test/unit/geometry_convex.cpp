@@ -141,8 +141,36 @@ int main() {
 	std::vector<IPoint> vertical;
 	for (int i = 0; i < 10000; ++i) vertical.push_back({0, i});
 	assert(closest_pair(vertical)->squared_distance == 1 && furthest_pair(vertical)->squared_distance == 9999LL * 9999);
+	constexpr Real scale = 1.95e-14L;
+	std::vector<FPoint> thin{{2, 2 * scale}, {4, 0}, {26, 7 * scale}, {38, 19 * scale}, {15, 15 * scale}};
+	assert(convex_hull(thin) == thin);
+	Real expected = distance_squared(thin[0], thin[3]);
+	assert(furthest_pair(thin)->squared_distance == expected);
+	for (std::size_t i = 0; i < thin.size(); ++i) {
+		assert(diameter_squared(thin) == expected);
+		std::rotate(thin.begin(), thin.begin() + 1, thin.end());
+	}
 	std::vector<FPoint> small{{0, 0}, {1e-10L, 0}, {2e-10L, 1e-10L}};
 	assert(std::abs(closest_pair(small)->squared_distance - 1e-20L) < 1e-30L);
+	std::vector<FPoint> triangle{{0, 0}, {1, 0}, {100, 1e-11L}};
+	std::vector<FPoint> narrow{{2, 1.5L * epsilon}, {0, 0}, {1, 0}};
+	for (int i = 0; i < 3; ++i) {
+		assert(convex_contains(triangle, FPoint(1.5L, 1e-13L)) == Location::inside);
+		assert(convex_contains(narrow, FPoint(0, epsilon)) == Location::boundary);
+		assert(convex_contains(narrow, FPoint(0, epsilon), 0) == Location::outside);
+		std::rotate(triangle.begin(), triangle.begin() + 1, triangle.end());
+		std::rotate(narrow.begin(), narrow.begin() + 1, narrow.end());
+	}
+	for (int i = 0; i < 2; ++i) {
+		for (std::size_t j = 0; j < thin.size(); ++j) {
+			for (int x = 0; x <= 40; ++x) for (int y = -2; y <= 21; ++y) {
+				FPoint p = i ? FPoint(y * scale, -x) : FPoint(x, y * scale);
+				assert(convex_contains(thin, p) == contains(thin, p));
+			}
+			std::rotate(thin.begin(), thin.begin() + 1, thin.end());
+		}
+		for (auto &p : thin) p = {p.y, -p.x};
+	}
 	std::vector<FPoint> fa{{0, 0}, {2, 0}, {2, 1}, {0, 1}}, fb{{0, 0}, {1, 0}, {0, 1}};
 	std::vector<FPoint> sums;
 	for (auto a : fa) for (auto b : fb) sums.push_back(a + b);

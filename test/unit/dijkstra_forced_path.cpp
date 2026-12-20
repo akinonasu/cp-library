@@ -1,6 +1,7 @@
 #include "graph/dijkstra.hpp"
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <random>
@@ -24,8 +25,10 @@ void check(const G &g, int start, int target, T inf) {
 			bool found = false;
 			for (const auto &[to, weight] : g[path[i - 1]])
 				if (to == path[i] && (!found || weight < edge)) edge = weight, found = true;
-			assert(found && edge < inf - sum);
+			assert(found);
+			if constexpr (std::numeric_limits<T>::is_integer) assert(edge < inf - sum);
 			sum = T(sum + edge);
+			assert(sum < inf);
 		}
 		assert(sum == cost);
 	}
@@ -50,7 +53,21 @@ void typed() {
 	check(g, 0, 79, inf);
 }
 
+void rounded_distance(double a, double b, double inf, double expected) {
+	auto verify = [&](const auto &g) {
+		assert(dijkstra(g, 0, inf)[2] == expected);
+		assert(dijkstra<true>(g, 0, inf)[2] == expected);
+		check(g, 0, 2, inf);
+	};
+	std::vector<std::vector<std::pair<int, double>>> line{ { {1, a} }, { {2, b} }, {} };
+	verify(line);
+	std::vector<DirectedCSR<double>::Edge> edges{ {0, 1, a}, {1, 2, b}, {0, 3, 0} };
+	verify(DirectedCSR<double>(4, edges));
+}
+
 int main() {
+	rounded_distance(0.5, std::nextafter(0.5, 0.), 1., -1.);
+	rounded_distance(0x1p-53, 1., std::nextafter(1., 2.), 1.);
 	typed<int>();
 	typed<std::int64_t>();
 	typed<std::uint64_t>();

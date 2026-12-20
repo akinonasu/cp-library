@@ -278,6 +278,7 @@ void memory_accounting_test() {
 struct Box {
 	int value;
 	Box() = delete;
+	const Box *operator&() const = delete;
 	explicit Box(int value) : value(value) {}
 };
 Box box_add(Box a, Box b) { return Box(a.value + b.value); }
@@ -288,6 +289,7 @@ void types_and_reuse() {
 	LazyReversibleSequence<Box, box_add, box_zero, Box, box_map, box_add, box_zero, true> boxes;
 	boxes.insert(0, Box(2)); boxes.insert(1, Box(3));
 	boxes.apply(0, 2, Box(7)); boxes.reverse(0, 2);
+	assert(boxes.prod(0, 1).value == 10);
 	assert(boxes.get(0).value == 10 && boxes.all_prod().value == 19 && boxes.erase(1).value == 9);
 	constexpr auto bit_op = [](bool a, bool b) { return a != b; };
 	constexpr auto bit_id = [] { return false; };

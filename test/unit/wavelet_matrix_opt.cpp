@@ -132,7 +132,7 @@ struct Key {
 
 struct ExplicitSum {
 	std::int64_t value;
-	explicit ExplicitSum(std::int64_t value = 0) : value(value) {}
+	explicit ExplicitSum(std::int64_t value) : value(value) {}
 	friend ExplicitSum operator+(ExplicitSum a, ExplicitSum b) { return ExplicitSum(a.value + b.value); }
 	friend ExplicitSum operator-(ExplicitSum a, ExplicitSum b) { return ExplicitSum(a.value - b.value); }
 	friend ExplicitSum operator*(ExplicitSum a, int b) { return ExplicitSum(a.value * b); }
@@ -166,8 +166,18 @@ void check_query_paths(std::mt19937_64 &random) {
 				}
 			}
 		}
-	WaveletMatrix<int, ExplicitSum> custom(std::vector<int>{3, 1, 4, 2}, true);
-	require(custom.kth_smallest(0, 4, 2) == 3);
+	for (bool eager : {false, true}) {
+		WaveletMatrix<int, ExplicitSum> custom(std::vector<int>{3, 1, 4, 2, 7, 5, 2, 9, 1, 2, 4, 0}, eager);
+		require(custom.kth_smallest(0, 4, 2) == 3);
+		require(custom.range_sum(0, 4).value == 10);
+		require(custom.sum_smallest(0, 4, 2).value == 3);
+		require(custom.sum_largest(0, 4, 2).value == 7);
+		require(custom.range_sum(0, 12, 2, 4).value == 9);
+		auto [sum, count] = custom.range_sum_with_count(0, 12, 4);
+		require(sum.value == 11 && count == 7);
+		require(custom.sum_smallest(0, 12, 3).value == 2);
+		require(custom.sum_largest(0, 12, 4).value == 25);
+	}
 }
 
 int main() {

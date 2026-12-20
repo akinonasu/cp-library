@@ -36,6 +36,8 @@ Box box_add(const Box &a, const Box &b) { return Box(a.value + b.value); }
 int main() {
 	mt19937_64 random(5678);
 	DisjointSparseTable<int, minimum, infinity> empty;
+	auto prod = &decltype(empty)::prod;
+	assert((empty.*prod)(0, 0) == infinity());
 	assert(empty.empty() && empty.size() == 0 && empty.prod(0, 0) == infinity() && empty.all_prod() == infinity());
 	for (int n : {0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1023, 1024, 1025, 4097}) {
 		vector<int> a(n);

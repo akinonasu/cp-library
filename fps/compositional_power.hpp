@@ -178,7 +178,7 @@ inline F inverse_weight(const F &j) {
 }
 
 struct Coordinates {
-	F j{0, 1}, powers, reciprocal;
+	F j{0, 1}, powers, reciprocal, tail;
 	Flow flow{};
 	int order = 0;
 
@@ -221,6 +221,15 @@ struct Coordinates {
 				if (powers[i - 1] == 1 && v[i - m] != 0) break;
 				v[i - m] *= reciprocal[i - 1];
 			}
+			if (i < next && 2 * i - 1 >= n) {
+				tail.resize(n - i);
+				for (int k = i; k < n; ++k) {
+					if (powers[k - 1] == 1) tail[k - i] = v[k - m];
+					v[k - m] *= reciprocal[k - 1];
+				}
+				correct(j, v, m, n);
+				return;
+			}
 			if (i > m) correct(j, v.pre(i - m), m, i);
 			if (i < next) {
 				seed(f, i - 1);
@@ -243,9 +252,16 @@ struct Coordinates {
 		}
 		correct(j, v, g + 1, n);
 		mint c = w[0];
+		flow = {g, c, c * mint(g + 1) / 2};
+		int end = std::min(g, int(w.size()));
+		int first = order;
+		while (first < end && w[first] == 0) first += order;
+		if (first >= end) {
+			if (int(w.size()) > g) flow.b -= w[g] / c;
+			return;
+		}
 		auto t = w.inv() * c;
-		flow = {g, c, c * mint(g + 1) / 2 + (int(t.size()) > g ? t[g] : mint(0))};
-		if (order == g || std::all_of(t.begin() + 1, t.begin() + g, [](mint x) { return x == 0; })) return;
+		if (int(t.size()) > g) flow.b += t[g];
 		t.resize(n - 1);
 		const auto &inv = Operations<mint>::inverses(g);
 		for (int i = 1; i < g; ++i) t[i] *= mint(g) * inv[g - i];
@@ -413,7 +429,23 @@ inline F solve(const F &f, U k, F *column) {
 		mint inv = mint(d).inv();
 		for (int i = 1; i <= d; ++i) w[i] = mint(i) * inv * u[d - i];
 	}
-	if (!coord.flow.g) {
+	if (!coord.tail.empty()) {
+		const int len = coord.tail.size(), first = n - len;
+		auto delta = j.pre(len + 1).diff().pre(len) * coord.tail;
+		h = j;
+		for (int i = first; i < n; ++i) h[i] += time * delta[i - first];
+		mint power = 1;
+		for (int i = 1; i < n; ++i) h[i] *= (power *= ak);
+		if (column) {
+			std::vector<F> moments(coord.order, F(2));
+			for (int i = 1; i < n; ++i) {
+				auto &v = moments[i % coord.order];
+				v[0] += j[i] * w[i];
+				if (i >= first) v[1] += delta[i - first] * w[i];
+			}
+			*column = orbit(moments, a, ak, time, n);
+		}
+	} else if (!coord.flow.g) {
 		h.resize(n);
 		mint power = 1;
 		for (int i = 1; i <= d; ++i) {

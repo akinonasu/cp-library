@@ -30,7 +30,7 @@ assert(values.prod(2, 3) == 17);
 | `TreePathProduct(tree,values)` | 構築済みの `HLD` と、元の頂点番号順の `vector<S>` から構築 | $$O(n)$$ |
 | `build(tree,values)` | 木と値を置き換えて再構築 | $$O(n)$$ |
 | `size()` / `empty()` | 頂点数 `int`／空か `bool` | $$O(1)$$ |
-| `get(v)` | 頂点 `v` の値 `const S&` | $$O(1)$$ |
+| `get(v)` | 頂点 `v` の値 `const S&`（`S = bool` では `bool`） | $$O(1)$$ |
 | `set(v,value)` | 頂点 `v` の値を変更 | $$O(\log n)$$ |
 | `prod(u,v)` | 頂点 `u` から `v` へ向かう順の経路積 `S`。両端を含む | $$O(\log n)$$ |
 | `apply(u,v,value,mapping)` | `mapping(経路積,value)` の結果を `value` と同じ型で返す | $$O(\log n)$$ |

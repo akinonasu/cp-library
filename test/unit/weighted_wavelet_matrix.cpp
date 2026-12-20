@@ -156,6 +156,18 @@ void check_count_width() {
 }
 
 int main() {
+	{
+		constexpr std::int64_t weight = std::int64_t(1) << 32;
+		WeightedWaveletMatrix<int> wm({INT32_MIN, INT32_MAX}, {weight, 0});
+		require(wm.range_sum(1, 2) == 0);
+		wm.set_weight(0, 0);
+		require(wm.range_sum(0, 2) == 0);
+		wm.add_weight(0, weight);
+		wm.move_weight(0, 1, weight);
+		require(wm.range_sum(0, 2) == INT32_MAX * weight);
+		wm.move_weight(1, 0, weight);
+		require(wm.range_sum(0, 2) == INT64_MIN);
+	}
 	std::mt19937_64 random(498937);
 	check(std::vector<int>{}, random);
 	for (int n : {1, 2, 3, 7, 8, 15, 16, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1025}) {

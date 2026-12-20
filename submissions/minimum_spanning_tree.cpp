@@ -80,6 +80,51 @@ class dsu {
 };
 
 
+#line 1 "components/integer_arithmetic.hpp"
+
+
+
+#include <cstdint>
+#include <limits>
+#include <stdexcept>
+#include <type_traits>
+
+namespace integer_arithmetic_detail {
+
+template <class T>
+inline constexpr bool integer = (std::is_integral_v<T> || std::is_same_v<T, __int128_t> || std::is_same_v<T, __uint128_t>) && !std::is_same_v<T, bool>;
+
+template <class T>
+constexpr T add(const T &a, const T &b) {
+	if constexpr (integer<T>) {
+		T result;
+		if (__builtin_add_overflow(a, b, &result)) throw std::overflow_error("integer addition");
+		return result;
+	} else return a + b;
+}
+
+template <class T>
+constexpr T checked_add(const T &a, const T &b) {
+	if constexpr (!integer<T> && std::numeric_limits<T>::is_integer && std::numeric_limits<T>::is_bounded) {
+		if ((b > 0 && a > std::numeric_limits<T>::max() - b) ||
+			(b < 0 && a < std::numeric_limits<T>::lowest() - b))
+			throw std::overflow_error("integer addition");
+	}
+	return integer_arithmetic_detail::add(a, b);
+}
+
+template <class T>
+constexpr T multiply(const T &a, const T &b) {
+	if constexpr (integer<T>) {
+		T result;
+		if (__builtin_mul_overflow(a, b, &result)) throw std::overflow_error("integer multiplication");
+		return result;
+	} else return a * b;
+}
+
+}
+
+
 #line 1 "components/radix_sort.hpp"
 
 
@@ -87,8 +132,6 @@ class dsu {
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <cstdint>
-#include <type_traits>
 #line 11 "components/radix_sort.hpp"
 
 template <int Bits, class T, class Key>
@@ -171,10 +214,7 @@ void sort_by_key(std::vector<T> &values, Key key) {
 }
 
 
-#line 10 "graph/kruskal.hpp"
-#include <limits>
-#include <stdexcept>
-#line 14 "graph/kruskal.hpp"
+#line 15 "graph/kruskal.hpp"
 
 template<class Cost = std::int64_t, class Sum = Cost>
 class Kruskal {
@@ -196,20 +236,6 @@ class Kruskal {
 
   private:
 	std::vector<Edge> edges_;
-	static void add_cost(Sum &sum, Cost value) {
-		if constexpr (std::numeric_limits<Cost>::is_integer) {
-#if defined(__GNUC__) || defined(__clang__)
-			Sum next;
-			if (__builtin_add_overflow(sum, value, &next)) throw std::overflow_error("Kruskal cost");
-			sum = next;
-#else
-			if ((value > 0 && sum > std::numeric_limits<Sum>::max() - value) ||
-				(std::numeric_limits<Cost>::is_signed && value < 0 && sum < std::numeric_limits<Sum>::lowest() - value))
-				throw std::overflow_error("Kruskal cost");
-			sum += value;
-#endif
-		} else sum += value;
-	}
 
   public:
 	explicit Kruskal(int n = 0) : n_(n) { assert(n >= 0); }
@@ -271,7 +297,7 @@ class Kruskal {
 			const auto &e = edges_[id];
 			int u = uf.leader(e.from), v = uf.leader(e.to);
 			if (u == v) continue;
-			add_cost(result.cost, e.cost);
+			result.cost = integer_arithmetic_detail::checked_add(result.cost, Sum(e.cost));
 			uf.merge(u, v);
 			result.edges.push_back(id);
 			if (--result.components == 1) break;

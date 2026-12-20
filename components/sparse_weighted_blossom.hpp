@@ -41,8 +41,8 @@ class SparseBlossom {
 	std::vector<Link> path, work;
 	std::vector<unsigned> seen;
 	unsigned stamp = 0;
-	T now = 0, limit, cutoff;
-	std::size_t at = 0;
+	Link endpoint;
+	T now = 0, cutoff;
 	static constexpr auto nil = std::size_t(-1);
 	std::array<std::size_t, 64> bucket;
 	std::vector<Event> events;
@@ -160,13 +160,17 @@ class SparseBlossom {
 		insert(g, v);
 		if (nodes[b].label == free_node && heap[g] == v) schedule(key + nodes[b].offset, b, -1);
 	}
+	void enqueue(int v) {
+		if (dual[v] < cutoff) cutoff = dual[v], endpoint = {v, -1};
+		queue.push_back(v);
+	}
 	void expose(int b) {
 		auto &x = nodes[b];
 		x.label = outer;
 		if (b >= n) x.dual -= now;
 		each(b, [&](int v) {
 			dual[v] += x.offset + now;
-			queue.push_back(v);
+			enqueue(v);
 		});
 	}
 	void hide(int b, Link edge) {
@@ -223,7 +227,7 @@ class SparseBlossom {
 				if (c >= n) y.dual -= now;
 				each(c, [&](int v) {
 					dual[v] += y.offset + 2 * now;
-					queue.push_back(v);
+					enqueue(v);
 				});
 			} else if (c >= n) y.dual += now;
 		}
@@ -297,7 +301,7 @@ class SparseBlossom {
 	void augment(int a, int b, Link edge) {
 		path.clear();
 		trace(a, -1);
-		trace(b, -1);
+		if (b >= 0) trace(b, -1);
 		path.push_back(edge);
 		work.clear();
 		for (std::size_t i = 1; i < path.size() - 1; i += 2) {
@@ -306,9 +310,10 @@ class SparseBlossom {
 			work.push_back({top(e.u), e.u});
 			work.push_back({top(e.v), e.v});
 		}
-		flip(edge);
+		if (b >= 0) flip(edge);
+		else mate[edge.u] = -1;
 		work.push_back({a, edge.u});
-		work.push_back({b, edge.v});
+		if (b >= 0) work.push_back({b, edge.v});
 		while (!work.empty()) {
 			auto [stop, v] = work.back();
 			work.pop_back();
@@ -348,10 +353,8 @@ class SparseBlossom {
 			int index = 0;
 			each(b, [&](int v) { group[v] = x.group; position[v] = index++; });
 		} else group[b] = b;
-		if (mate[x.base] < 0) expose(b);
 	}
 	void finish() {
-		limit -= now;
 		for (int b = 0; b < 2 * n; ++b) if (nodes[b].parent == -1) {
 			Node &x = nodes[b];
 			T delta = x.label == outer ? -now : x.label == inner ? x.offset + now : x.offset;
@@ -359,18 +362,10 @@ class SparseBlossom {
 			each(b, [&](int v) { dual[v] += delta; });
 		}
 	}
-	template <class Edges>
-	bool step(const Edges &initial) {
-		if (!limit) return false;
+	void complete(int root, const T *matrix) {
 		now = 0;
-		while (at < initial.size() && (mate[initial[at].u] >= 0 || mate[initial[at].v] >= 0)) ++at;
-		cutoff = at < initial.size() ? limit - initial[at].w : limit;
-		assert(cutoff >= 0);
-		if (!cutoff) {
-			flip({initial[at].u, initial[at].v});
-			++at;
-			return true;
-		}
+		cutoff = dual[root];
+		endpoint = {root, -1};
 		bucket.fill(nil);
 		events.clear();
 		queue.clear();
@@ -380,58 +375,45 @@ class SparseBlossom {
 		}
 		for (int b = 0; b < 2 * n; ++b)
 			if (nodes[b].parent == -1) prepare(b);
+		expose(top(root));
 		std::size_t head = 0;
-		for (;;) {
+		while (now < cutoff) {
 			while (head < queue.size()) {
 				int u = queue[head++], a = top(u);
-				const T minimum = dual[u] + limit - 2 * cutoff;
 				scanned[u] = 1;
-				for (auto i = start[u]; i < start[u + 1]; ++i) {
-					auto [v, weight] = adj[i];
-					if (weight <= minimum) break;
-					T cost = dual[u] + dual[v] - weight;
-					if (cost >= 2 * cutoff) continue;
-					int b = top(v);
-					if (a == b) continue;
-					if (nodes[b].label != outer) {
-						if (cost < cutoff) relax(u, v, b, cost);
-					} else if (scanned[v]) schedule(cost / 2, u, v);
+				auto scan = [&](int v, T w) {
+					const T cost = dual[u] + dual[v] - w;
+					if (cost >= 2 * cutoff) return;
+					const int b = top(v);
+					if (a == b) return;
+					if (nodes[b].label == outer) {
+						if (scanned[v]) schedule(cost / 2, u, v);
+					} else if (cost < cutoff) {
+						if (mate[nodes[b].base] < 0) cutoff = cost, endpoint = {u, v};
+						else relax(u, v, b, cost);
+					}
+				};
+				if (matrix) {
+					const T *w = matrix + n * u;
+					for (int v = 0; v < n; ++v) if (w[v]) scan(v, 2 * w[v]);
+				} else {
+					for (auto j = start[u]; j < start[u + 1]; ++j) scan(adj[j].v, adj[j].w);
 				}
 			}
 			Link e;
-			if (!pop(e)) {
-				if (cutoff == limit) return false;
-				now = cutoff;
-				e = {initial[at].u, initial[at].v};
-				++at;
-			}
+			if (!pop(e) || now >= cutoff) break;
 			if (e.u < 0) expand(e.v);
 			else if (e.v < 0) grow(e.u);
 			else {
 				int a = top(e.u), b = top(e.v);
-				if (a == b) continue;
-				int root = ancestor(a, b);
-				if (root < 0) {
-					finish();
-					augment(a, b, e);
-					return true;
-				}
-				contract(a, b, e, root);
+				if (a != b) contract(a, b, e, ancestor(a, b));
 			}
 		}
+		now = cutoff;
+		finish();
+		augment(top(endpoint.u), endpoint.v < 0 ? -1 : top(endpoint.v), endpoint);
 	}
-public:
-	template <class Edges>
-	SparseBlossom(int n, const Edges &edges, std::vector<int> &mate, T maximum)
-		: n(n), mate(mate), nodes(2 * n), start(n + 1), adj(2 * edges.size()), group(n), owner(n),
-		  position(n), next(n), heap(n), scanned(n), dual(n, maximum), slack(n), seen(2 * n), limit(maximum) {
-		for (auto &e : edges) ++start[e.u], ++start[e.v];
-		for (int v = 1; v <= n; ++v) start[v] += start[v - 1];
-		for (auto it = edges.rbegin(); it != edges.rend(); ++it) {
-			const auto &e = *it;
-			adj[--start[e.u]] = {e.v, T(e.w) * 2};
-			adj[--start[e.v]] = {e.u, T(e.w) * 2};
-		}
+	void initialize() {
 		for (int v = 0; v < n; ++v) {
 			auto &x = nodes[v];
 			x.base = x.first = x.last = x.group = v;
@@ -439,7 +421,43 @@ public:
 			nodes[v + n].parent = -2;
 			available.push_back(v + n);
 		}
-		while (step(edges)) {}
+	}
+public:
+	SparseBlossom(int n, std::vector<int> &mate, std::vector<T> price, const T *matrix)
+		: n(n), mate(mate), nodes(2 * n), group(n), owner(n), position(n), next(n), heap(n),
+		  scanned(n), dual(std::move(price)), slack(n), seen(2 * n) {
+		initialize();
+		for (int v = 0; v < n; ++v) if (mate[v] < 0 && dual[v] > 0) complete(v, matrix);
+	}
+	template <class Edges>
+	SparseBlossom(int n, const Edges &edges, std::vector<int> &mate)
+		: n(n), mate(mate), nodes(2 * n), start(n + 1), adj(2 * edges.size()), group(n), owner(n),
+		  position(n), next(n), heap(n), scanned(n), dual(n), slack(n), seen(2 * n) {
+		for (auto &e : edges) ++start[e.u], ++start[e.v];
+		for (int v = 1; v <= n; ++v) start[v] += start[v - 1];
+		for (auto it = edges.rbegin(); it != edges.rend(); ++it) {
+			const auto &e = *it;
+			adj[--start[e.u]] = {e.v, T(e.w) * 2};
+			adj[--start[e.v]] = {e.u, T(e.w) * 2};
+		}
+		initialize();
+		for (int v = 0; v < n; ++v) if (start[v] != start[v + 1]) dual[v] = adj[start[v]].w / 2;
+		auto seed = [&](int u) {
+			if (scanned[u] || mate[u] >= 0) return;
+			scanned[u] = 1;
+			T best = 0;
+			int v = -1;
+			for (auto j = start[u]; j < start[u + 1]; ++j) {
+				auto [to, w] = adj[j];
+				if (w < best) break;
+				T value = w - dual[to];
+				if (value > best || (value == best && mate[to] < 0)) best = value, v = to;
+			}
+			dual[u] = best;
+			if (v >= 0 && mate[v] < 0) flip({u, v});
+		};
+		for (auto &e : edges) seed(e.u), seed(e.v);
+		for (int v = 0; v < n; ++v) if (mate[v] < 0 && dual[v] > 0) complete(v, nullptr);
 	}
 };
 
@@ -449,10 +467,10 @@ void sparse_solve(int n, std::vector<Edge> &edges, std::vector<int> &mate) {
 	stable_radix_sort<10>(edges, [](const Edge &e) { return ~std::uint64_t(e.w); });
 	const std::int64_t maximum = edges.front().w;
 	if (maximum <= std::numeric_limits<std::int32_t>::max() / 16)
-		SparseBlossom<std::int32_t>(n, edges, mate, std::int32_t(maximum));
+		SparseBlossom<std::int32_t>(n, edges, mate);
 	else if (maximum <= std::numeric_limits<std::int64_t>::max() / 16)
-		SparseBlossom<std::int64_t>(n, edges, mate, maximum);
-	else SparseBlossom<__int128_t>(n, edges, mate, maximum);
+		SparseBlossom<std::int64_t>(n, edges, mate);
+	else SparseBlossom<__int128_t>(n, edges, mate);
 }
 }
 

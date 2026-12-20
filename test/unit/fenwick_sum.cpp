@@ -35,6 +35,14 @@ template<class T> void rebuild() {
 }
 
 int main() {
+	{
+		constexpr std::int64_t half = std::int64_t(1) << 62;
+		FenwickSum<std::int64_t> tree(std::vector<std::int64_t>{INT64_MIN, 0});
+		require(tree.prod(1, 2) == 0);
+		tree.add_pair(0, half, 1, half);
+		require(tree.prefix(2) == 0 && tree.prod(1, 2) == half);
+		require(tree.prod_as<__int128_t>(0, 1) == -half);
+	}
 	rebuild<int>();
 	rebuild<__int128_t>();
 	std::mt19937 random(765747);

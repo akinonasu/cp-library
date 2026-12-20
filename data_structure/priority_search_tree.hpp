@@ -9,6 +9,7 @@
 #include <limits>
 #include <numeric>
 #include <optional>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -129,7 +130,7 @@ public:
 	int size() const { return active; }
 	bool empty() const { return active == 0; }
 	int point_count() const { return int(xs.size()); }
-	typename std::vector<X>::const_reference x(int id) const { check_id(id); return xs[id]; }
+	std::conditional_t<std::is_same_v<X, bool>, bool, const X&> x(int id) const { check_id(id); return xs[id]; }
 	const std::optional<Y> &get(int id) const { check_id(id); return ys[id]; }
 	bool contains(int id) const { check_id(id); return positions[id] != 0; }
 	void build_coordinates(const std::vector<X> &coordinates) {

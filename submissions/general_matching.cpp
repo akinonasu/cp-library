@@ -84,17 +84,16 @@ public:
 		reset();
 	}
 	void reset() {
-		for (std::size_t v = 0; v < nodes.size(); ++v) {
-			int index = static_cast<int>(v);
-			nodes[v] = {.group = index, .last = index, .top = index};
-		}
+		for (const auto &block : blocks)
+			for (int i = 0; i < block.size; ++i) nodes[block.vertices[i]].block = -1;
+		nodes[0] = {.group = 0, .last = 0, .top = 0};
 		blocks.clear();
 		blocks.emplace_back(-1);
 		append(0, 0, true);
 	}
 	void grow(int p, int v) {
 		assert(nodes[v].block < 0);
-		nodes[v].parent = p;
+		nodes[v] = {.parent = p, .group = v, .last = v, .top = v};
 		int id = nodes[p].block;
 		append(id, v, true);
 		if (blocks[id].size == capacity) split(id);
@@ -416,6 +415,7 @@ class GeneralMatching {
 		}
 		int solve_components(int count, int bound) {
 			std::vector<int> index(n + 1), vertices;
+			const int initial_count = count;
 			for (int root = 1; root <= n && count < bound; ++root) {
 				if (mate[root] || index[root] || start[root] == start[root + 1]) continue;
 				vertices.clear();
@@ -428,12 +428,12 @@ class GeneralMatching {
 					for (int e = start[u]; e < start[u + 1]; ++e) {
 						int v = to[e];
 						if (index[v]) continue;
+						if (count == initial_count && vertices.size() >= std::size_t(n) / 4) return -1;
 						vertices.push_back(v);
 						index[v] = static_cast<int>(vertices.size());
 					}
 				}
 				int size = static_cast<int>(vertices.size());
-				if (size == active && active >= n / 2) return -1;
 				if (free < 2) continue;
 				Search part(*this, vertices, index);
 				int initial = (size - free) / 2;
@@ -598,7 +598,7 @@ class GeneralMatching {
 			return solve_phases(count, bound, true);
 		}
 	};
-	bool augment_dense() {
+	bool augment_short() {
 		std::vector<int> neighbor(n, -1);
 		auto first = input.end() - std::min(input.size(), std::size_t(n) * 32);
 		for (auto it = input.end(); it != first;) {
@@ -616,6 +616,19 @@ class GeneralMatching {
 			}
 			mate[u] = v, mate[v] = u;
 			if (++cardinality == n / 2) return true;
+		}
+		if (first != input.begin()) {
+			for (auto it = first; it != input.end(); ++it) {
+				auto [u, v] = *it;
+				int a = mate[u], b = mate[v];
+				if (a < 0 || b < 0) continue;
+				int x = neighbor[a], y = neighbor[b];
+				if (x < 0 || y < 0 || x == y || mate[x] >= 0 || mate[y] >= 0 || a == v) continue;
+				mate[a] = x, mate[x] = a;
+				mate[b] = y, mate[y] = b;
+				mate[u] = v, mate[v] = u;
+				if (++cardinality == n / 2) return true;
+			}
 		}
 		return false;
 	}
@@ -637,7 +650,9 @@ public:
 	}
 	int build() {
 		if (solved || cardinality == n / 2) return cardinality;
-		if (input.size() / 8 >= std::size_t(n) && cardinality >= n / 2 - n / 8 && augment_dense()) return cardinality;
+		const bool dense = input.size() / 8 >= std::size_t(n) && cardinality >= n / 2 - n / 8;
+		const bool sparse = input.size() <= std::size_t(n) && cardinality >= n / 4 && cardinality <= n / 3;
+		if ((dense || sparse) && augment_short()) return cardinality;
 		auto run = [&](int count, auto index, auto vertex) {
 			Search search(count, input, index, cardinality);
 			if (cardinality == search.active / 2) return;

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -283,7 +284,10 @@ class LazyReversibleSequence {
 		}
 	}
 	int insert_node(int x, int p, S value) {
-		if (!x) return make_leaf(&value, &value + 1);
+		if (!x) {
+			auto *p = std::addressof(value);
+			return make_leaf(p, p + 1);
+		}
 		if (leaf(x)) {
 			materialize(x);
 			int length = count(x), position = nodes_[x].reversed ? length - p : p;
@@ -376,7 +380,7 @@ class LazyReversibleSequence {
 		F combined = id();
 		if (v.pending) {
 			combined = carry ? composition(*carry, v.lazy) : v.lazy;
-			carry = &combined;
+			carry = std::addressof(combined);
 		}
 		if (leaf(x)) {
 			S result = e();

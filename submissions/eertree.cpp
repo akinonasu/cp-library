@@ -19,7 +19,9 @@
 
 
 
-#line 7 "components/sequence_view.hpp"
+#include <cstddef>
+#include <functional>
+#line 10 "components/sequence_view.hpp"
 
 namespace sequence_view_detail {
 template<class R>
@@ -31,6 +33,19 @@ template<CharSequence R>
 std::string_view char_view(const R &s) {
 	std::span<const char> view(s);
 	return {view.data(), view.size()};
+}
+
+template<class View, class Push>
+void append_with_prefix(View s, const std::vector<int> &prefix, Push push) {
+	if constexpr (std::is_same_v<typename View::value_type, int>) {
+		std::less<const int *> less;
+		if (!s.empty() && !prefix.empty() && !less(s.data(), prefix.data()) && less(s.data(), prefix.data() + prefix.size())) {
+			std::size_t start = s.data() - prefix.data(), end = start + s.size();
+			for (std::size_t i = start; i < end; ++i) push(prefix[i]);
+			return;
+		}
+	}
+	for (auto c : s) push(c);
 }
 }
 
@@ -127,7 +142,7 @@ class BasicEertree {
 	}
 	void append(View s) {
 		assert(s.size() <= std::size_t(std::numeric_limits<int>::max() - 2 - size()));
-		for (T c : s) push_back(c);
+		sequence_view_detail::append_with_prefix(s, prefix_, [&](T c) { push_back(c); });
 	}
 	template<sequence_view_detail::CharSequence R> requires byte
 	void append(const R &s) { append(sequence_view_detail::char_view(s)); }
@@ -178,7 +193,6 @@ using Eertree = BasicEertree<char>;
 #include <bit>
 #line 8 "components/fast_io.hpp"
 #include <charconv>
-#include <cstddef>
 #line 11 "components/fast_io.hpp"
 #include <cstdio>
 #include <cstring>

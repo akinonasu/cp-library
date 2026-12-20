@@ -61,6 +61,29 @@ void check_large_coordinates() {
 	assert(f.eval(low + 18) == 0);
 }
 
+template<class T, class Sum>
+void check_unit_gap(T a) {
+	T b = a + 1;
+	SlopeTrick<T, Sum> f;
+	f.add_abs(a);
+	assert(f.eval(b) == 1);
+	f.add_abs(b);
+	assert(f.min() == 1);
+	f.clear();
+	f.add_x_minus_a(a);
+	f.add_a_minus_x(b);
+	assert(f.min() == 1);
+	f.clear();
+	f.add_a_minus_x(b);
+	assert(f.eval(a) == 1);
+	f.add_x_minus_a(a);
+	assert(f.min() == 1);
+	f.clear();
+	f.add_abs(b);
+	f.add_abs(a);
+	assert(f.min() == 1);
+}
+
 int main() {
 	std::mt19937 rng(613);
 	for (int rep = 0; rep < 400; ++rep) {
@@ -147,6 +170,16 @@ int main() {
 	check_large_coordinates<I>();
 	check_large_coordinates<I, int>();
 	check_large_coordinates<__int128_t>();
+	check_unit_gap<I, int>(std::numeric_limits<int>::max());
+	check_unit_gap<I, double>(I(1) << 53);
+	check_unit_gap<__int128_t, double>(__int128_t(1) << 110);
+	check_unit_gap<double, float>(double(I(1) << 35));
+	check_unit_gap<double, int>(-.5);
+	SlopeTrick<I> extremes;
+	extremes.add_all(std::numeric_limits<I>::min());
+	extremes.add_abs(std::numeric_limits<I>::min());
+	extremes.add_abs(std::numeric_limits<I>::max());
+	assert(extremes.min() == std::numeric_limits<I>::max());
 	SlopeTrick<> ordered;
 	constexpr I n = 4096;
 	for (I i = 0; i < n; ++i) ordered.add_abs(i);

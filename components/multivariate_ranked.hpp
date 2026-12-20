@@ -7,7 +7,10 @@
 #include <cstdint>
 #include <cstring>
 #include <iterator>
+#pragma push_macro("all")
+#undef all
 #include <ranges>
+#pragma pop_macro("all")
 #include <vector>
 #include "../math/mint.hpp"
 

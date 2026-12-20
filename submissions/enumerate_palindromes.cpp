@@ -69,20 +69,20 @@ class Manacher {
 	void build(const Sequence &s) {
 		assert(s.size() <= std::size_t(std::numeric_limits<int>::max()));
 		int n = int(s.size());
-		odd.resize(n), even.resize(n);
+		std::vector<int> next_odd(n), next_even(n);
 		int first = std::min(n, 1);
 		while (first < n && s[first] == s[0]) ++first;
 		for (int i = 0; i < first; ++i) {
-			odd[i] = std::min(i + 1, first - i);
-			even[i] = std::min(i, first - i);
+			next_odd[i] = std::min(i + 1, first - i);
+			next_even[i] = std::min(i, first - i);
 		}
 		for (int i = first, k = 1; i < n;) {
 			int limit = std::min(i + 1, n - i);
 			while (k < limit && s[i - k] == s[i + k]) ++k;
-			odd[i] = k;
+			next_odd[i] = k;
 			int j = 1;
-			while (j < k && odd[i - j] != k - j) {
-				odd[i + j] = std::min(odd[i - j], k - j);
+			while (j < k && next_odd[i - j] != k - j) {
+				next_odd[i + j] = std::min(next_odd[i - j], k - j);
 				++j;
 			}
 			i += j;
@@ -91,15 +91,16 @@ class Manacher {
 		for (int i = first, k = 0; i < n;) {
 			int limit = std::min(i, n - i);
 			while (k < limit && s[i - k - 1] == s[i + k]) ++k;
-			even[i] = k;
+			next_even[i] = k;
 			int j = 1;
-			while (j < k && even[i - j] != k - j) {
-				even[i + j] = std::min(even[i - j], k - j);
+			while (j < k && next_even[i - j] != k - j) {
+				next_even[i + j] = std::min(next_even[i - j], k - j);
 				++j;
 			}
 			i += j;
 			k = std::max(k - j, 0);
 		}
+		odd.swap(next_odd), even.swap(next_even);
 	}
 	int size() const { return int(odd.size()); }
 	bool empty() const { return odd.empty(); }

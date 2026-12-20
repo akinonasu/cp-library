@@ -3,6 +3,7 @@
 #include <numeric>
 #include <random>
 #include <string>
+#include <type_traits>
 
 std::string concatenate(std::string a, const std::string& b) { return a + b; }
 std::string empty_string() { return {}; }
@@ -19,6 +20,16 @@ int main() {
 	HLD words(3);
 	words.add_edge(0, 1), words.add_edge(1, 2);
 	words.build();
+	{
+		constexpr auto combine = [](bool x, bool y) { return x || y; };
+		constexpr auto unit = [] { return false; };
+		constexpr auto reverse = [](bool x) { return x; };
+		TreePathProduct<bool, combine, unit, reverse> flags(words, {false, true, false});
+		static_assert(std::is_same_v<decltype(flags.get(0)), bool>);
+		assert(!flags.get(0) && flags.get(1) && flags.prod(2, 0));
+		flags.set(1, false);
+		assert(!flags.get(1) && !flags.prod(0, 2));
+	}
 	TreePathProduct<std::string, concatenate, empty_string> word_values(words, {"abc", "de", "fg"});
 	assert(word_values.prod(2, 0) == "fgdeabc");
 	std::mt19937 rng(89271);

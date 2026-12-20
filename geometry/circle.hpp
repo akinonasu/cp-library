@@ -37,6 +37,9 @@ inline Real chord_position(Real radius, Real other, Real d) {
 	if (std::abs(d - other) < std::abs(radius - other)) return ((d - other) * (d + other) + radius * radius) / (2 * d);
 	return (d + (radius - other) * (radius + other) / d) / 2;
 }
+inline Real inner_gap(Real small, Real large, Real d) {
+	return d < small ? d - (large - small) : (d - large) + small;
+}
 }
 
 inline Real area(const Circle &c) { circle_detail::check(c); return std::numbers::pi_v<Real> * c.radius * c.radius; }
@@ -56,11 +59,11 @@ inline CircleRelation relation(const Circle &a, const Circle &b, Real eps = epsi
 	circle_detail::check(b);
 	Real d = distance(a.center, b.center), small = std::min(a.radius, b.radius), large = std::max(a.radius, b.radius);
 	if (d <= eps && large - small <= eps) return CircleRelation::coincident;
-	Real gap = d - large;
-	if (gap > small + eps) return CircleRelation::separate;
-	if (gap < -small - eps) return CircleRelation::contained;
-	if (std::abs(gap - small) <= eps) return CircleRelation::external_tangent;
-	if (std::abs(gap + small) <= eps) return CircleRelation::internal_tangent;
+	Real outer = (d - large) - small, inner = circle_detail::inner_gap(small, large, d);
+	if (outer > eps) return CircleRelation::separate;
+	if (inner < -eps) return CircleRelation::contained;
+	if (outer >= -eps) return CircleRelation::external_tangent;
+	if (inner <= eps) return CircleRelation::internal_tangent;
 	return CircleRelation::intersecting;
 }
 
@@ -101,10 +104,14 @@ inline std::optional<std::vector<FPoint>> intersection(const Circle &a, const Ci
 	if (type == CircleRelation::separate || type == CircleRelation::contained) return std::vector<FPoint>{};
 	const Circle &first = a.radius <= b.radius ? a : b, &second = a.radius <= b.radius ? b : a;
 	FPoint v = second.center - first.center;
-	Real d = std::sqrt(norm2(v));
+	Real d = length(v);
+	if (type != CircleRelation::intersecting) {
+		if (first.radius == second.radius) return std::vector<FPoint>{first.center + v / Real(2)};
+		Real radius = type == CircleRelation::external_tangent ? first.radius : -first.radius;
+		return std::vector<FPoint>{first.center + v / d * radius};
+	}
 	Real along = circle_detail::chord_position(first.radius, second.radius, d);
 	FPoint middle = first.center + v * (along / d);
-	if (type != CircleRelation::intersecting) return std::vector<FPoint>{middle};
 	Real height2 = std::max(Real(0), (first.radius - along) * (first.radius + along));
 	if (!height2) return std::vector<FPoint>{middle};
 	FPoint offset = circle_detail::perpendicular(v) * (std::sqrt(height2) / d);
@@ -128,30 +135,29 @@ std::vector<FPoint> tangent_points(const Circle &c, Point<T> point, Real eps = e
 inline std::optional<std::vector<Line<Real>>> common_tangents(const Circle &a, const Circle &b, Real eps = epsilon) {
 	circle_detail::check(a, eps);
 	circle_detail::check(b);
+	if (a.radius > b.radius) return common_tangents(b, a, eps);
 	FPoint v = b.center - a.center;
-	Real d2 = norm2(v), d = std::sqrt(d2);
-	if (d <= eps) {
-		if (std::abs(a.radius - b.radius) <= eps) return std::nullopt;
-		return std::vector<Line<Real>>{};
-	}
+	Real d = length(v);
+	if (d <= eps && b.radius - a.radius <= eps) return std::nullopt;
+	if (!d) return std::vector<Line<Real>>{};
 	std::vector<Line<Real>> result;
 	result.reserve(4);
-	Real scale = std::max({Real(1), d, a.radius, b.radius});
-	if (!a.radius && !b.radius) return std::vector<Line<Real>>{Line<Real>{a.center, b.center}};
-	if (!a.radius || !b.radius) {
-		const Circle &c = a.radius ? a : b;
-		FPoint p = a.radius ? b.center : a.center;
-		for (FPoint q : tangent_points(c, p, eps))
-			result.push_back({q, q + circle_detail::perpendicular((q - c.center) / c.radius) * scale});
-		return result;
-	}
+	Real scale = std::max({Real(1), d, b.radius, std::abs(a.center.x), std::abs(a.center.y)});
+	if (!b.radius) return std::vector<Line<Real>>{Line<Real>{a.center, b.center}};
+	FPoint unit = v / d;
 	for (int side : {1, -1}) {
-		Real difference = a.radius - side * b.radius, absolute = std::abs(difference);
-		if (d < absolute - eps) continue;
-		Real height = std::abs(d - absolute) <= eps ? 0 : std::sqrt(std::max(Real(0), (d - absolute) * (d + absolute)));
+		if (!a.radius && side == -1) break;
+		Real gap = side == 1 ? circle_detail::inner_gap(a.radius, b.radius, d) : (d - b.radius) - a.radius;
+		if (gap < -eps) continue;
+		Real along = gap <= eps ? -side : (a.radius - side * b.radius) / d;
+		Real height = gap <= eps ? 0 : std::sqrt(gap / d * (1 + std::abs(along)));
 		for (int direction : {1, -1}) {
-			FPoint normal = (v * difference + circle_detail::perpendicular(v) * (height * direction)) / d2;
+			FPoint normal = unit * along + circle_detail::perpendicular(unit) * (height * direction);
 			FPoint p = a.center + normal * a.radius;
+			if (a.radius && p.x == a.center.x && std::abs(normal.y) * scale >= a.radius)
+				p.y = a.center.y + a.radius / normal.y;
+			else if (a.radius && p.y == a.center.y && std::abs(normal.x) * scale >= a.radius)
+				p.x = a.center.x + a.radius / normal.x;
 			result.push_back({p, p + circle_detail::perpendicular(normal) * scale});
 			if (!height) break;
 		}
@@ -164,7 +170,7 @@ std::optional<Circle> circumcircle(Point<T> pa, Point<T> pb, Point<T> pc, Real e
 	assert(eps >= 0);
 	FPoint a = to_real(pa), u = to_real(pb) - a, v = to_real(pc) - a;
 	Real determinant = cross(u, v), u2 = norm2(u), v2 = norm2(v);
-	if (std::abs(determinant) <= eps * std::sqrt(std::max(u2, v2))) return std::nullopt;
+	if (std::abs(determinant) <= eps * std::sqrt(std::max({u2, v2, norm2(v - u)}))) return std::nullopt;
 	FPoint offset{(u2 * v.y - v2 * u.y) / (2 * determinant), (u.x * v2 - v.x * u2) / (2 * determinant)};
 	return Circle{a + offset, std::sqrt(norm2(offset))};
 }
@@ -184,7 +190,7 @@ inline Real overlap_area(const Circle &a, const Circle &b) {
 	circle_detail::check(b);
 	Real d = distance(a.center, b.center), r = std::min(a.radius, b.radius), large = std::max(a.radius, b.radius), gap = d - large;
 	if (!r || gap >= r) return 0;
-	if (gap <= -r) return std::numbers::pi_v<Real> * r * r;
+	if (circle_detail::inner_gap(r, large, d) <= 0) return std::numbers::pi_v<Real> * r * r;
 	Real x = circle_detail::chord_position(r, large, d);
 	Real height = std::sqrt(std::max(Real(0), (r - x) * (r + x)));
 	return std::clamp(circle_detail::segment_area(r, x, height) + circle_detail::segment_area(large, d - x, height), Real(0), std::numbers::pi_v<Real> * r * r);

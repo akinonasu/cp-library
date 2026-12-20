@@ -18,7 +18,7 @@ public:
 		enter_.resize(n), leave_.resize(n);
 		if (!n) return;
 		assert(0 <= root && root < n);
-		std::size_t edges = 0;
+		[[maybe_unused]] std::size_t edges = 0;
 		for (const auto &row : graph) edges += row.size();
 		assert(edges == std::size_t(n - 1) * 2);
 		std::vector<int> parents(n, -2), stack{root};

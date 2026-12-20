@@ -103,6 +103,18 @@ struct PointerOrder {
 };
 
 int main() {
+	{
+		DoubleEndedPriorityQueue<bool> flags({true, false, false, true, false});
+		static_assert(std::is_same_v<decltype(flags.min()), bool>);
+		static_assert(std::is_same_v<decltype(flags.max()), bool>);
+		flags.push(true);
+		for (int i = 0; i < 3; ++i) {
+			assert(!flags.min() && flags.max());
+			assert(flags.pop_max());
+			assert(!flags.pop_min());
+		}
+		assert(flags.empty());
+	}
 	static_assert(std::is_same_v<DoubleEndedPriorityQueue<int>::value_type, int>);
 	static_assert(std::is_same_v<DoubleEndedPriorityQueue<int>::size_type, std::size_t>);
 	static_assert(std::is_same_v<decltype(std::declval<const DoubleEndedPriorityQueue<int>&>().min()), const int&>);

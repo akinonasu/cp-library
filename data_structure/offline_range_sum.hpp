@@ -87,15 +87,15 @@ class OfflineRangeSum {
 		using Accum = std::conditional_t<std::is_integral_v<Sum> && sizeof(Sum) <= 8, __int128_t, Sum>;
 		struct Payload {
 			Accum sum{}; int count = 0;
-			Payload &operator+=(const Payload &other) { sum += other.sum; count += other.count; return *this; }
-			Payload &operator-=(const Payload &other) { sum -= other.sum; count -= other.count; return *this; }
+			Payload &operator+=(const Payload &other) { fenwick_sum_detail::accumulate(sum, other.sum); count += other.count; return *this; }
+			Payload &operator-=(const Payload &other) { fenwick_sum_detail::accumulate<true>(sum, other.sum); count -= other.count; return *this; }
 		};
 		FenwickSum<Payload> tree(size());
 		std::size_t inserted = 0;
 		for (const auto &query : sorted) {
 			while (inserted < order.size() && order[inserted].value < query.upper) {
 				const auto &item = order[inserted++];
-				tree.add(item.position, {Accum(item.value), 1});
+				tree.add(item.position, {Accum(Sum(item.value)), 1});
 			}
 			auto answer = tree.prod(query.first, query.last);
 			result[query.index] = {Sum(answer.sum), answer.count};

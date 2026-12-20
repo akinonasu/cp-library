@@ -111,7 +111,7 @@ class Rerooting {
 		assert(0 <= id && id < edge_count());
 		return edges_[id];
 	}
-	const T& operator[](int v) const {
+	std::conditional_t<std::is_same_v<T, bool>, bool, const T&> operator[](int v) const {
 		assert(built_ && 0 <= v && v < n_);
 		return values_[v];
 	}
@@ -119,7 +119,7 @@ class Rerooting {
 		assert(built_);
 		return values_;
 	}
-	const E& edge_dp(int id, bool reverse = false) const {
+	std::conditional_t<std::is_same_v<E, bool>, bool, const E&> edge_dp(int id, bool reverse = false) const {
 		assert(built_ && 0 <= id && id < edge_count());
 		return messages_[2 * id + reverse];
 	}
@@ -180,7 +180,7 @@ class Rerooting {
 				values_[v] = add_vertex(unit, v);
 				continue;
 			}
-			auto incoming = [&](int i) -> const E& { return messages_[arcs[i].id ^ 1]; };
+			auto incoming = [&](int i) -> std::conditional_t<std::is_same_v<E, bool>, bool, const E&> { return messages_[arcs[i].id ^ 1]; };
 			if (degree == 1 && parent_edge[v] >= 0) {
 				values_[v] = add_vertex(incoming(0), v);
 				continue;
@@ -330,7 +330,7 @@ class RerootingDP {
 		for (int v : order_) {
 			int start = start_[v], degree = start_[v + 1] - start;
 			if (degree == 0) continue;
-			auto incoming = [&](int i) -> const E& { return messages_[arcs_[start + i].id ^ 1]; };
+			auto incoming = [&](int i) -> std::conditional_t<std::is_same_v<E, bool>, bool, const E&> { return messages_[arcs_[start + i].id ^ 1]; };
 			if (degree > 1) prefix[1] = incoming(0);
 			for (int i = 1; i + 1 < degree; ++i) prefix[i + 1] = merge(prefix[i], incoming(i));
 			values_[v] = put_vertex(degree == 1 ? incoming(0) : merge(prefix[degree - 1], incoming(degree - 1)), v);
@@ -348,7 +348,7 @@ class RerootingDP {
 		rerooted_ = true;
 		return values_;
 	}
-	const V& subtree(int u, int v) const {
+	std::conditional_t<std::is_same_v<V, bool>, bool, const V&> subtree(int u, int v) const {
 		assert(rerooted_ && 0 <= u && u < n_ && 0 <= v && v < n_);
 		assert(component_[u] == component_[v]);
 		if (u == v) return values_[v];
@@ -1116,11 +1116,6 @@ void write_unsigned_values(FastOutput &output, std::size_t count, Read read, cha
 #include <ostream>
 #line 8 "math/mint.hpp"
 
-#if CP_GCC_X86
-#pragma GCC push_options
-#pragma GCC optimize("O3")
-#endif
-
 namespace mint_detail {
 template <class I>
 constexpr bool mint_integral = std::is_integral_v<I>
@@ -1132,25 +1127,25 @@ struct [[gnu::warn_unused]] Mint {
 	using mint = Mint;
 	unsigned v = 0;
 	[[nodiscard]] static constexpr unsigned mod() { return 998244353; }
-	[[nodiscard, gnu::always_inline]] static unsigned reduce(unsigned long long x) {
+	[[nodiscard]] static unsigned reduce(unsigned long long x) {
 		return (x + (unsigned long long)(unsigned(x) * 998244351u) * mod()) >> 32;
 	}
-	[[gnu::always_inline]] Mint() = default;
+	Mint() = default;
 	template <class I, std::enable_if_t<mint_integral<I>, int> = 0>
 	Mint(I x) {
 		long long r = x % (long long)mod();
 		if (r < 0) r += mod();
 		v = reduce((unsigned long long)r * 932051910);
 	}
-	[[nodiscard, gnu::always_inline]] static Mint raw(unsigned x) {
+	[[nodiscard]] static Mint raw(unsigned x) {
 		return word(reduce((unsigned long long)x * 932051910));
 	}
-	[[nodiscard, gnu::always_inline]] static Mint word(unsigned x) {
+	[[nodiscard]] static Mint word(unsigned x) {
 		Mint a;
 		a.v = x;
 		return a;
 	}
-	[[nodiscard, gnu::always_inline]] unsigned val() const {
+	[[nodiscard]] unsigned val() const {
 		unsigned r = reduce(v);
 		return r < mod() ? r : r - mod();
 	}
@@ -1162,17 +1157,17 @@ struct [[gnu::warn_unused]] Mint {
 	friend std::ostream &operator<<(std::ostream &os, const Mint &x) {
 		return os << x.val();
 	}
-	[[gnu::always_inline]] Mint &operator+=(Mint b) {
+	Mint &operator+=(Mint b) {
 		v += b.v;
 		if (v >= 2 * mod()) v -= 2 * mod();
 		return *this;
 	}
-	[[gnu::always_inline]] Mint &operator-=(Mint b) {
+	Mint &operator-=(Mint b) {
 		v -= b.v;
 		if (v >> 31) v += 2 * mod();
 		return *this;
 	}
-	[[gnu::always_inline]] Mint &operator*=(Mint b) {
+	Mint &operator*=(Mint b) {
 		v = reduce((unsigned long long)v * b.v);
 		return *this;
 	}
@@ -1189,14 +1184,14 @@ struct [[gnu::warn_unused]] Mint {
 		--*this;
 		return a;
 	}
-	[[nodiscard, gnu::always_inline]] Mint operator+() const { return *this; }
-	[[nodiscard, gnu::always_inline]] Mint operator-() const { return word(v ? 2 * mod() - v : 0); }
-	[[nodiscard, gnu::always_inline]] Mint operator+(Mint b) const { return Mint(*this) += b; }
-	[[nodiscard, gnu::always_inline]] Mint operator-(Mint b) const { return Mint(*this) -= b; }
-	[[nodiscard, gnu::always_inline]] Mint operator*(Mint b) const { return Mint(*this) *= b; }
+	[[nodiscard]] Mint operator+() const { return *this; }
+	[[nodiscard]] Mint operator-() const { return word(v ? 2 * mod() - v : 0); }
+	[[nodiscard]] Mint operator+(Mint b) const { return Mint(*this) += b; }
+	[[nodiscard]] Mint operator-(Mint b) const { return Mint(*this) -= b; }
+	[[nodiscard]] Mint operator*(Mint b) const { return Mint(*this) *= b; }
 	[[nodiscard]] Mint operator/(Mint b) const { return Mint(*this) /= b; }
-	[[nodiscard, gnu::always_inline]] bool operator==(Mint b) const { return (v < mod() ? v : v - mod()) == (b.v < mod() ? b.v : b.v - mod()); }
-	[[nodiscard, gnu::always_inline]] bool operator!=(Mint b) const { return !(*this == b); }
+	[[nodiscard]] bool operator==(Mint b) const { return (v < mod() ? v : v - mod()) == (b.v < mod() ? b.v : b.v - mod()); }
+	[[nodiscard]] bool operator!=(Mint b) const { return !(*this == b); }
 	template <class I, std::enable_if_t<mint_integral<I>, int> = 0>
 	[[nodiscard]] friend Mint operator+(I a, Mint b) { return Mint(a) + b; }
 	template <class I, std::enable_if_t<mint_integral<I>, int> = 0>
@@ -1218,6 +1213,9 @@ struct [[gnu::warn_unused]] Mint {
 			if (k & 1) r *= a;
 		return r * a;
 	}
+#if CP_GCC_X86
+	[[gnu::optimize("O3")]]
+#endif
 	[[nodiscard, gnu::noinline]] Mint inv() const {
 		assert(*this != Mint(0));
 		Mint a2 = *this * *this, a3 = a2 * *this;
@@ -1241,10 +1239,6 @@ struct [[gnu::warn_unused]] Mint {
 
 using mint = mint_detail::Mint;
 using fps_mint = mint;
-
-#if CP_GCC_X86
-#pragma GCC pop_options
-#endif
 
 
 #line 6 "test/rerooting.test.cpp"

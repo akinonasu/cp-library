@@ -8,7 +8,10 @@
 #include <concepts>
 #include <cstdint>
 #include <limits>
+#pragma push_macro("all")
+#undef all
 #include <ranges>
+#pragma pop_macro("all")
 #include <span>
 #include <stdexcept>
 #include <string>

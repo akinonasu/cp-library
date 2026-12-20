@@ -13,6 +13,7 @@ struct Affine {
 	long long a, b;
 	Affine() = delete;
 	Affine(long long a_, long long b_) : a(a_), b(b_) {}
+	const Affine *operator&() const = delete;
 };
 Sum op(Sum a, Sum b) { return {a.sum + b.sum, a.length + b.length}; }
 Sum e() { return {0, 0}; }

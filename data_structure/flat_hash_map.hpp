@@ -44,8 +44,8 @@ public:
 	const_iterator begin() const { return values.begin(); }
 	iterator end() { return values.end(); }
 	const_iterator end() const { return values.end(); }
-	V *find_value(const K &key) { auto it = values.find(key); return it == values.end() ? nullptr : &it->second; }
-	const V *find_value(const K &key) const { auto it = values.find(key); return it == values.end() ? nullptr : &it->second; }
+	V *find_value(const K &key) { auto it = values.find(key); return it == values.end() ? nullptr : std::addressof(it->second); }
+	const V *find_value(const K &key) const { auto it = values.find(key); return it == values.end() ? nullptr : std::addressof(it->second); }
 	V &operator[](const K &key) { return values[key]; }
 	void set(const K &key, const V &value) { values.insert_or_assign(key, value); }
 	template<class Key, class... Args>
@@ -228,8 +228,8 @@ public:
 	}
 	iterator end() { return iterator(); }
 	const_iterator end() const { return const_iterator(); }
-	V *find_value(K key) { if (states.empty()) return nullptr; std::size_t p = locate(key); return states[p] != vacant ? &stored_value(p) : nullptr; }
-	const V *find_value(K key) const { if (states.empty()) return nullptr; std::size_t p = locate(key); return states[p] != vacant ? &stored_value(p) : nullptr; }
+	V *find_value(K key) { if (states.empty()) return nullptr; std::size_t p = locate(key); return states[p] != vacant ? std::addressof(stored_value(p)) : nullptr; }
+	const V *find_value(K key) const { if (states.empty()) return nullptr; std::size_t p = locate(key); return states[p] != vacant ? std::addressof(stored_value(p)) : nullptr; }
 	V &operator[](K key) { return stored_value(insert(key)); }
 	void set(K key, const V &value) { V copy = value; stored_value(insert(key)) = copy; }
 	template<class... Args>

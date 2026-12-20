@@ -29,6 +29,7 @@ void check(const fps &f, int k) {
 }
 
 int main() {
+	check(fps{0, -1, 1, -1, 1, 0}, 2);
 	std::mt19937 rng(3885);
 	for (int n : {2, 3, 4, 7, 14, 23, 34, 50, 65, 97, 131}) {
 		for (int q : {1, 2, 4, 7, 16, 998244352}) {
@@ -38,6 +39,17 @@ int main() {
 			check(f, rng() % 8);
 			std::fill(f.begin() + 2, f.begin() + n / 2 + 1, mint(0));
 			check(f, 3);
+		}
+	}
+	for (int q : {2, 4, 7}) {
+		mint a = mint(3).pow((mint::mod() - 1) / q);
+		int g = 6 * q;
+		for (int n : {g + 2, 2 * g, 2 * g + 1, 2 * g + 2, 3 * g + 5}) {
+			fps f(n);
+			f[1] = a;
+			for (int i = 2; i <= g; ++i) f[i] = f[i - 1] * (1 - a);
+			for (int i = g + 1; i < n; ++i) f[i] = rng();
+			check(f, q + 3);
 		}
 	}
 	for (int n : {2, 4, 37, 129}) {

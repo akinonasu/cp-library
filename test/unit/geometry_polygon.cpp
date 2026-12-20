@@ -19,6 +19,13 @@ int main() {
 	std::reverse(square.begin(), square.end());
 	assert(signed_area2(square) == -32 && area(square) == 16 && centroid(square) == FPoint(2, 2));
 	assert(contains(square, IPoint(1, 1)) == Location::inside);
+	std::vector<FPoint> rectangle{{0, 0}, {100, 0}, {100, 5}, {0, 5}};
+	for (int i = 0; i < 2; ++i) {
+		assert(contains(rectangle, FPoint(50, 5 - epsilon / 2)) == Location::inside);
+		assert(contains(rectangle, FPoint(50, 5 + epsilon / 2)) == Location::outside);
+		assert(contains(rectangle, FPoint(50, 5 - epsilon / 200)) == Location::boundary);
+		std::reverse(rectangle.begin(), rectangle.end());
+	}
 	std::vector<IPoint> concave{{0, 0}, {8, 0}, {8, 2}, {2, 2}, {2, 8}, {0, 8}};
 	assert(!is_convex(concave) && signed_area2(concave) == 56);
 	for (int x = -2; x <= 10; ++x) for (int y = -2; y <= 10; ++y) {

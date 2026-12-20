@@ -2,7 +2,6 @@
 #define PROJECT_SELECTION_HPP
 
 #include "max_flow.hpp"
-#include <array>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -40,33 +39,22 @@ template<class Cost = std::int64_t> class ProjectSelection {
 		assert(cost >= 0);
 		if (cost && from != to) edges_.push_back({from, to, capacity(cost)});
 	}
-	void pair(int u, int v, std::array<Wide, 4> cost) {
-		vertex(u), vertex(v);
-		if (u == v) { unary(u, cost[0], cost[3]); return; }
-		if (orientation(u)) std::swap(cost[0], cost[2]), std::swap(cost[1], cost[3]);
-		if (orientation(v)) std::swap(cost[0], cost[1]), std::swap(cost[2], cost[3]);
-		Wide delta = cost[1] + cost[2] - cost[0] - cost[3];
-		assert(delta >= 0);
-		constant_ += cost[0];
-		unary_[u] += cost[3] - cost[1];
-		unary_[v] += cost[1] - cost[0];
-		penalty(u, v, delta);
-	}
 	void condition(int u, int v, bool u_value, bool v_value, Wide cost) {
 		vertex(u), vertex(v);
 		if (u == v) {
 			if (u_value == v_value) unary(u, u_value ? 0 : cost, u_value ? cost : 0);
 			return;
 		}
+		u_value = u_value != orientation(u), v_value = v_value != orientation(v);
 		if (cost >= 0) {
-			u_value = u_value != orientation(u), v_value = v_value != orientation(v);
 			assert(!cost || u_value != v_value);
 			penalty(u_value ? u : v, u_value ? v : u, cost);
 			return;
 		}
-		std::array<Wide, 4> table{};
-		table[2 * int(u_value) + int(v_value)] = cost;
-		pair(u, v, table);
+		assert(u_value == v_value && cost >= -Wide(std::numeric_limits<Cap>::max()));
+		if (u_value) unary_[u] += cost;
+		else constant_ += cost, unary_[v] -= cost;
+		penalty(u, v, -cost);
 	}
 	int auxiliary() {
 		assert(unary_.size() < std::size_t(std::numeric_limits<int>::max() / 2 - 3));
@@ -112,7 +100,16 @@ template<class Cost = std::int64_t> class ProjectSelection {
 		if (cost) symmetric_.push_back({u, v, capacity(cost)});
 	}
 	void add_pair_cost(int u, int v, Wide c00, Wide c01, Wide c10, Wide c11) {
-		pair(u, v, {c00, c01, c10, c11});
+		vertex(u), vertex(v);
+		if (u == v) { unary(u, c00, c11); return; }
+		if (orientation(u)) std::swap(c00, c10), std::swap(c01, c11);
+		if (orientation(v)) std::swap(c00, c01), std::swap(c10, c11);
+		const Wide delta = Wide(__uint128_t(c01) + c10 - c00 - c11);
+		assert(delta >= 0);
+		constant_ += c00;
+		unary_[u] += c11 - c01;
+		unary_[v] += c01 - c00;
+		penalty(u, v, delta);
 	}
 	void add_all_cost(const std::vector<int> &vertices, bool value, Wide cost) {
 		for ([[maybe_unused]] int v : vertices) vertex(v);

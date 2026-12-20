@@ -138,14 +138,14 @@ class LiChaoTree {
 	template <class V>
 	std::optional<R> query_impl(int i) const {
 		assert(0 <= i && i < n);
-		V result = maximize ? std::numeric_limits<V>::lowest() : std::numeric_limits<V>::max();
+		V result{};
 		bool found = false;
 		for (int d = std::countr_zero(unsigned(base)); d >= 0; --d) {
 			const int k = (base + i) >> d;
 			if (!state[k]) break;
 			if (state[k] & 1) {
 				V value = lines[k].template eval<V>(xs[i]);
-				if ((std::is_floating_point_v<V> && !found) || better(value, result)) result = value;
+				if (!found || better(value, result)) result = std::move(value);
 				found = true;
 			}
 		}

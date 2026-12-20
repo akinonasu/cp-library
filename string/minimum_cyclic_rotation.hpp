@@ -5,7 +5,7 @@
 #include <algorithm>
 
 template<class Sequence>
-[[gnu::always_inline]] inline int minimum_cyclic_rotation(const Sequence &sequence) {
+inline int minimum_cyclic_rotation(const Sequence &sequence) {
 	auto s = sequence_span_detail::view(sequence);
 	unsigned n = unsigned(s.size()), i = 0, j = 2;
 	if (n <= 2) return n == 2 && sequence_span_detail::less(s[1], s[0]);

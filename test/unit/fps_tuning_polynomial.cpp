@@ -21,7 +21,31 @@ void check_cache(const H::Matrix& matrix) {
 	}
 }
 
+#if CP_GCC_LINUX64
+[[gnu::target("avx2")]] void check_blocked_matrix() {
+	using namespace fps_detail::blocked_poly;
+	using gcd_detail::HalfGcd;
+	Arena arena(HalfGcd::words(256));
+	HalfGcd gcd(arena, 256);
+	auto r = gcd.matrix(128, 0);
+	require(r.progress == 0);
+	for (int i = 0; i < 4; ++i)
+		require(r.size[i] == 0 && r.at0[i] == 0 && r.length[i] == 0);
+	unsigned a[257] = {}, b[161] = {};
+	a[0] = a[256] = b[160] = 1;
+	gcd.jump(a, 256, b, 160, 128, r);
+	require(r.progress == 96 && r.size[0] == 0);
+	require(r.size[1] == 1 && r.entry[1][0] == 1);
+	require(r.size[2] == 1 && r.entry[2][0] == 1);
+	require(r.size[3] == 97 && r.entry[3][96] == mint::mod() - 1);
+	for (int i = 0; i < 96; ++i) require(r.entry[3][i] == 0);
+}
+#endif
+
 int main() {
+#if CP_GCC_LINUX64
+	if (__builtin_cpu_supports("avx2")) check_blocked_matrix();
+#endif
 	std::mt19937 random(294384);
 	for (int n : {0, 1, 2, 7, 8, 31, 32, 63, 64, 127, 128, 129, 255, 256, 257, 511, 512, 513, 1023, 1024, 1025, 65535, 65536, 65537}) {
 		fps a(n), b(n);

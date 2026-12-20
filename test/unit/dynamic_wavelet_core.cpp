@@ -11,6 +11,7 @@
 
 struct RankSelectBits : DynamicBitVector<128, 4> {
 	void access_rank(int) const = delete;
+	void move_rank(int, int, bool) = delete;
 };
 
 template <class T, int Bits>
@@ -122,6 +123,9 @@ void select_suffix() {
 	for (int i = 0; i < int(a.size()); ++i) a[i] = T(i) << 32;
 	DynamicWaveletMatrix<T, 64, BV> wm(a);
 	for (int i = 0; i < int(a.size()); ++i) {
+		assert(wm[i] == a[i] && wm.count(i, i + 1, a[i]) == 1);
+		assert(wm.count(i, i + 1, a[i] ^ 1) == 0);
+		assert(wm.kth_smallest(0, int(a.size()), i) == a[i]);
 		check_select(wm, a, a[i]);
 		for (int bit = 0; bit < 64; ++bit) check_select(wm, a, T(a[i] ^ (T(1) << bit)));
 	}
@@ -129,6 +133,9 @@ void select_suffix() {
 	check_select(wm, a, absent);
 	T old = a[7];
 	wm.set(7, absent), a[7] = absent;
+	assert(wm.access(7) == absent && wm.rank(absent, 8) == 1);
+	assert(wm.next_value(0, int(a.size()), absent) == absent);
+	assert(wm.prev_value(0, int(a.size()), absent) == a.back());
 	check_select(wm, a, absent);
 	wm.insert(0, absent), a.insert(a.begin(), absent);
 	check_select(wm, a, absent);

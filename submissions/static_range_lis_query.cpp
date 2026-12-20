@@ -386,8 +386,11 @@ inline std::vector<int> seaweed(std::span<const int> permutation) {
 #line 13 "data_structure/range_lis_query.hpp"
 #include <functional>
 #line 16 "data_structure/range_lis_query.hpp"
+#pragma push_macro("all")
+#undef all
 #include <ranges>
-#line 21 "data_structure/range_lis_query.hpp"
+#pragma pop_macro("all")
+#line 24 "data_structure/range_lis_query.hpp"
 
 namespace range_lis_query_detail {
 template<bool Strict, class Range, class Compare>

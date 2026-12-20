@@ -6,6 +6,11 @@
 void require(bool value) { if (!value) std::abort(); }
 
 int main() {
+	{
+		PointSetWaveletMatrix<std::int64_t, std::int64_t> wm({INT64_MIN}, {{0, INT64_MAX}});
+		require(wm.set(0, INT64_MAX) && wm.range_sum(0, 1) == INT64_MAX);
+		require(wm.set(0, INT64_MIN) && wm.range_sum(0, 1) == INT64_MIN);
+	}
 	std::mt19937 random(914887);
 	for (int n : {0, 1, 2, 3, 7, 8, 31, 32, 33, 63, 64, 65, 127, 257}) {
 		std::vector<int> a(n);

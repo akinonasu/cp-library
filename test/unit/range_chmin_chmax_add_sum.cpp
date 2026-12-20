@@ -65,7 +65,25 @@ void random_test() {
 	}
 }
 
+template <class T, class Sum>
+void delayed_bounds() {
+	const T hi = std::numeric_limits<T>::max() - 1, lo = std::numeric_limits<T>::lowest() + 1;
+	for (int sign : {-1, 1}) {
+		const T edge = sign > 0 ? hi : lo;
+		RangeChminChmaxAddSum<T, Sum> seg(std::vector<T>{edge, 0});
+		if (sign > 0) seg.chmin(0, 2, 1);
+		else seg.chmax(0, 2, -1);
+		seg.add(0, 2, 10 * sign);
+		assert(seg.sum(0, 1) == 11 * sign);
+		check(seg, std::vector<T>{T(11 * sign), T(10 * sign)});
+	}
+}
+
 int main() {
+	delayed_bounds<signed char, short>();
+	delayed_bounds<int, long long>();
+	delayed_bounds<long long, long long>();
+	delayed_bounds<long long, __int128_t>();
 	random_test<int, long long>();
 	random_test<long long, long long>();
 	random_test<long long, __int128_t>();

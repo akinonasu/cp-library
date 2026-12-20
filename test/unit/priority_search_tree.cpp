@@ -7,6 +7,7 @@
 #include <random>
 #include <string>
 #include <vector>
+#include <type_traits>
 
 struct Coordinate {
 	int value;
@@ -168,6 +169,7 @@ int main() {
 	extremes.build_coordinates(std::vector<I>{hi, lo});
 	assert(extremes.empty() && extremes.point_count() == 2);
 	PrioritySearchTree<bool, int> boolean(std::vector<bool>{true, false, true});
+	static_assert(std::is_same_v<decltype(boolean.x(0)), bool>);
 	boolean.set(0, -1);
 	boolean.set(1, 0);
 	assert(boolean.x(0) && !boolean.x(1) && boolean.min_y(false, true) == 1);

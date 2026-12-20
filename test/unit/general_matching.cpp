@@ -122,6 +122,17 @@ int main() {
 		check(g, adj, n / 2);
 	}
 
+	for (bool shared : {false, true}) {
+		GeneralMatching g(10);
+		std::vector<std::vector<unsigned char>> adj(10, std::vector<unsigned char>(10));
+		auto add = [&](int u, int v) { g.add_edge(u, v); adj[u][v] = adj[v][u] = 1; };
+		add(1, 2), add(3, 4), add(6, 7), add(8, 9);
+		for (int i = 0; i < 400; ++i) add(2, 3);
+		add(0, 1), add(4, shared ? 0 : 5);
+		check(g, adj, shared ? 4 : 5);
+		add(4, 5);
+		check(g, adj, 5);
+	}
 	for (int length : {8, 9, 10}) {
 		int n = length + 9;
 		GeneralMatching g(n);

@@ -259,7 +259,25 @@ void aliased_values() {
 	assert(words.size() == 1 && words.at("source") == "destination");
 }
 
+struct CustomAddress {
+	int value = 0;
+	CustomAddress *operator&() { return nullptr; }
+	const CustomAddress *operator&() const { return nullptr; }
+};
+
+template <class Map> void check_custom_address() {
+	Map map;
+	map.set(7, CustomAddress{11});
+	const auto &view = map;
+	assert(view.contains(7) && !view.contains(8));
+	assert(view.get(7)->value == 11);
+	map.at(7).value = 19;
+	assert(view.at(7).value == 19);
+}
+
 int main() {
+	check_custom_address<FlatHashMap<int, CustomAddress>>();
+	check_custom_address<FlatHashMap<int, CustomAddress, ApiConstantHash>>();
 	random_api<std::uint64_t, std::uint64_t>();
 	random_api<std::uint32_t, std::uint64_t>();
 	random_api<std::int16_t, ApiPayload>();

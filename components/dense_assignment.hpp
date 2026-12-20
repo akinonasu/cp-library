@@ -17,7 +17,14 @@ template<class Wide, class T>
 int monge_order(int n, int m, const std::vector<const T *> &a) {
 	auto sum = [](T x, T y) {
 		if constexpr (sizeof(T) <= 8) return Wide(x) + Wide(y);
-		else {
+		else if constexpr (!std::numeric_limits<T>::is_bounded) return T(x + y);
+		else if constexpr (!std::is_same_v<T, __int128_t> && !std::is_same_v<T, __uint128_t>) {
+			if (y > 0 && x > std::numeric_limits<T>::max() - y)
+				return std::pair{1, T(x - (std::numeric_limits<T>::max() - y))};
+			if (y < 0 && x < std::numeric_limits<T>::lowest() - y)
+				return std::pair{-1, T(x - (std::numeric_limits<T>::lowest() - y))};
+			return std::pair{0, T(x + y)};
+		} else {
 			constexpr __uint128_t bias = std::numeric_limits<T>::is_signed ? __uint128_t(1) << 127 : 0;
 			__uint128_t u = __uint128_t(x) ^ bias, v = __uint128_t(y) ^ bias;
 			return std::pair{u + v < u, u + v};
@@ -150,10 +157,10 @@ int column_reduction(int n, const std::vector<const T *> &a, const Value &value,
 	}
 	if (permuted_assignment(n, a, Maximize, row_to_col, col_to_row)) return n;
 	for (int i = 0; i < n; ++i) if (count[i] == 1) {
-		Cost delta = std::numeric_limits<Cost>::max();
-		int matched = row_to_col[i];
-		for (int j = 0; j < matched; ++j) delta = std::min(delta, Cost(value(i, j) - price[j]));
-		for (int j = matched + 1; j < n; ++j) delta = std::min(delta, Cost(value(i, j) - price[j]));
+		int matched = row_to_col[i], first = matched == 0;
+		Cost delta = value(i, first) - price[first];
+		for (int j = first + 1; j < n; ++j)
+			if (j != matched) delta = std::min(delta, Cost(value(i, j) - price[j]));
 		price[matched] -= delta;
 	}
 	return matched_count;
@@ -166,8 +173,9 @@ bool reduce_square(int n, const std::vector<const T *> &a, const Value &value,
 	for (int pass = 0; pass < 2 && matched < n; ++pass)
 		for (int i = 0; i < n; ++i) if (row_to_col[i] == -1) {
 			int first = 0;
-			Cost best = value(i, 0) - price[0], second = std::numeric_limits<Cost>::max();
-			for (int j = 1; j < n; ++j) {
+			Cost best = value(i, 0) - price[0], second = value(i, 1) - price[1];
+			if (second < best) std::swap(best, second), first = 1;
+			for (int j = 2; j < n; ++j) {
 				Cost x = value(i, j) - price[j];
 				if (x >= second) continue;
 				second = x;
@@ -191,16 +199,15 @@ template<bool Maximize, class Cost, class T>
 [[gnu::optimize("O3"), gnu::always_inline]]
 #endif
 inline Cost relax(int m, int i, const T *row, const Cost *price, Cost offset,
-	Cost *__restrict dist, int *__restrict pred) {
-	constexpr Cost inf = std::numeric_limits<Cost>::max();
-	Cost level = inf;
+	Cost *__restrict dist, int *__restrict pred, int free_col) {
+	Cost level = dist[free_col];
 	for (int j = 0; j < m; ++j) {
 		Cost c = Maximize ? -Cost(row[j]) : Cost(row[j]);
 		bool settled = pred[j] < 0;
-		Cost x = settled ? inf : Cost(c - price[j] - offset);
+		Cost x = settled ? dist[j] : Cost(c - price[j] - offset);
 		pred[j] = x < dist[j] ? i : pred[j];
 		dist[j] = std::min(dist[j], x);
-		level = std::min(level, settled ? inf : dist[j]);
+		if (!settled) level = std::min(level, dist[j]);
 	}
 	return level;
 }
@@ -216,8 +223,9 @@ void augment(int n, int m, const std::vector<const T *> &a, std::vector<Cost> &p
 	std::vector<int> pred(m), columns(n), free_columns;
 	for (int j = 0; j < m; ++j) if (col_to_row[j] == -1) free_columns.push_back(j);
 	for (int root = 0; root < n; ++root) if (row_to_col[root] == -1) {
-		Cost level = std::numeric_limits<Cost>::max();
-		for (int j = 0; j < m; ++j) {
+		Cost level = dist[0] = value(root, 0) - price[0];
+		pred[0] = root;
+		for (int j = 1; j < m; ++j) {
 			dist[j] = value(root, j) - price[j], pred[j] = root;
 			level = std::min(level, dist[j]);
 		}
@@ -236,7 +244,7 @@ void augment(int n, int m, const std::vector<const T *> &a, std::vector<Cost> &p
 			pred[at] = ~pred[at];
 			int i = col_to_row[at];
 			Cost offset = value(i, at) - price[at] - level;
-			level = relax<Maximize>(m, i, a[i], price.data(), offset, dist.data(), pred.data());
+			level = relax<Maximize>(m, i, a[i], price.data(), offset, dist.data(), pred.data(), free_columns.back());
 		}
 		for (int k = 0; k < count; ++k) {
 			int j = columns[k];
