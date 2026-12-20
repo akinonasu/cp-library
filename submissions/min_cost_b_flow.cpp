@@ -286,7 +286,7 @@ std::pair<Cap, Total> scaling_flow(Graph<Cap>& graph, const std::vector<Cost>& c
 	DaryHeap<State, std::greater<State>, 4> heap;
 	heap.reserve(work.arcs.size());
 	settled.reserve(n), zero.reserve(n);
-	const Wide inf = std::numeric_limits<Wide>::max();
+	constexpr Wide inf = fractional ? std::numeric_limits<Wide>::infinity() : std::numeric_limits<Wide>::max();
 	for (int bit = int(std::bit_width(maximum)); bit--;) {
 		for (std::size_t i = 0; i < capacity.size(); ++i) work.arcs[i].cap = work.arcs[i].cap * 2 + ((Unsigned(capacity[i]) >> bit) & 1);
 		std::fill(excess.begin(), excess.end(), 0);
@@ -980,7 +980,7 @@ class MinCostFlow {
 			}
 		}
 		initialize();
-		const Distance inf = std::numeric_limits<Distance>::max();
+		constexpr Distance inf = fractional ? std::numeric_limits<Distance>::infinity() : std::numeric_limits<Distance>::max();
 		std::vector<Distance> distance(g.n, inf);
 		const bool reset_edges = sparse();
 		std::vector<int> parent(g.n), zero, settled;
@@ -1016,7 +1016,7 @@ class MinCostFlow {
 					Distance reduced = flow_detail::reduced_cost(Distance(cost_[i]), potential_[v], potential_[e.to]);
 					if constexpr (fractional) {
 						reduced = std::max(Distance(0), reduced);
-						if (reduced >= inf - d || d + reduced >= distance[e.to]) continue;
+						if (d + reduced >= distance[e.to]) continue;
 					} else {
 						assert(reduced >= 0);
 						if (reduced >= distance[e.to] - d) continue;
