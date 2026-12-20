@@ -655,7 +655,7 @@ inline std::optional<std::pair<std::uint64_t, std::uint64_t>> packed(std::vector
 
 
 
-#line 12 "components/packed_convex_hull.hpp"
+#line 13 "components/packed_convex_hull.hpp"
 
 namespace packed_convex_hull_detail {
 struct Entry {
@@ -718,7 +718,14 @@ std::optional<Pair> diameter(const std::vector<P> &polygon, Greater greater) {
 		for (;;) {
 			Index after = j + 1 == n ? 0 : j + 1;
 			auto candidate = cross(polygon[i], polygon[next], polygon[after]);
-			if (!greater(candidate, area)) break;
+			if constexpr (std::is_floating_point_v<decltype(area)>) {
+				if (!greater(candidate, area) && !greater(area, candidate)) {
+					Index other = candidate > area ? j : after;
+					update(i, other);
+					update(next, other);
+				}
+				if (candidate <= area) break;
+			} else if (!greater(candidate, area)) break;
 			area = std::move(candidate);
 			j = after;
 		}
