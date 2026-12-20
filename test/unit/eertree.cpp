@@ -118,6 +118,15 @@ void integer_eertree() {
 }
 
 int main() {
+	{
+		std::vector<int> s{4, 5, 4, 6, 7, 6, 7, 4};
+		BasicEertree<int> tree(s);
+		auto part = std::span(tree.prefix_nodes()).subspan(1, 6);
+		for (int x : part) s.push_back(x);
+		tree.append(part);
+		BasicEertree<int> expected(s);
+		assert(tree.prefix_nodes() == expected.prefix_nodes() && tree.occurrences() == expected.occurrences());
+	}
 	integer_eertree<std::int8_t>();
 	integer_eertree<std::uint8_t>();
 	integer_eertree<std::int16_t>();

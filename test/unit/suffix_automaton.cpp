@@ -83,6 +83,14 @@ void integer_sam() {
 }
 
 int main() {
+	{
+		std::vector<int> s{4, 5, 4, 6, 7, 6, 7, 4};
+		BasicSuffixAutomaton<int> sam(s);
+		auto part = std::span(sam.prefix_nodes()).subspan(1, 6);
+		for (int x : part) s.push_back(x);
+		sam.append(part);
+		assert(sam.contains(s));
+	}
 	static_assert(std::is_same_v<decltype(std::declval<SuffixAutomaton>().transitions(0)), std::vector<std::pair<unsigned char, int>>>);
 	integer_sam<std::int8_t>();
 	integer_sam<std::uint8_t>();
