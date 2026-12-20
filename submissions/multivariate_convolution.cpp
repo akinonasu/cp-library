@@ -688,8 +688,11 @@ std::vector<T> convolution(const std::vector<T> &a, const std::vector<T> &b, int
 
 #line 9 "components/multivariate_ranked.hpp"
 #include <iterator>
+#pragma push_macro("all")
+#undef all
 #include <ranges>
-#line 13 "components/multivariate_ranked.hpp"
+#pragma pop_macro("all")
+#line 16 "components/multivariate_ranked.hpp"
 
 #if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
 #include <immintrin.h>

@@ -181,8 +181,11 @@ void sort_by_key(std::vector<T> &values, Key key) {
 #line 10 "sequence/inversion_count.hpp"
 #include <functional>
 #include <limits>
+#pragma push_macro("all")
+#undef all
 #include <ranges>
-#line 15 "sequence/inversion_count.hpp"
+#pragma pop_macro("all")
+#line 18 "sequence/inversion_count.hpp"
 
 template<class Range, class Compare = std::less<>>
 	requires std::ranges::random_access_range<const Range> && std::ranges::sized_range<const Range> &&
@@ -359,7 +362,11 @@ inline std::vector<int> mo_order(const std::vector<std::pair<int, int>>& ranges,
 
 #line 14 "data_structure/static_range_inversions.hpp"
 #include <numeric>
-#line 19 "data_structure/static_range_inversions.hpp"
+#pragma push_macro("all")
+#undef all
+#line 18 "data_structure/static_range_inversions.hpp"
+#pragma pop_macro("all")
+#line 22 "data_structure/static_range_inversions.hpp"
 
 template<class Range, class Compare = std::less<>>
 	requires std::ranges::random_access_range<const Range> && std::ranges::sized_range<const Range>
