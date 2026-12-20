@@ -342,7 +342,7 @@ std::optional<PointPair<T>> closest_pair(const std::vector<Point<T>> &points) {
 			std::sort(sorted.begin() + l, sorted.begin() + r, by_y);
 			return;
 		}
-		int m = (l + r) / 2;
+		int m = std::midpoint(l, r);
 		T middle_x = sorted[m].point.x;
 		self(self, l, m), self(self, m, r);
 		std::merge(sorted.begin() + l, sorted.begin() + m, sorted.begin() + m, sorted.begin() + r, buffer.begin() + l, by_y);
