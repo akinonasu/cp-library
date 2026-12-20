@@ -2,9 +2,12 @@
 #define UNIVERSAL_CYCLE_HPP
 
 #include "../graph/eulerian_trail.hpp"
+#include "../string/minimum_cyclic_rotation.hpp"
 #include <algorithm>
+#include <bit>
 #include <climits>
 #include <cstddef>
+#include <cstdint>
 #include <numeric>
 #include <optional>
 #include <set>
@@ -63,25 +66,49 @@
 		const Size target = mode ? quota : length;
 		a.clear();
 		std::set<std::vector<int>> used;
-		std::vector<int> count(n), window;
+		std::set<std::uint64_t> masks;
+		std::vector<std::uint64_t> seen;
+		if (n <= 24) {
+			Size words = ((Size(1) << n) + 63) / 64;
+			if (words <= length && (!max_steps || words <= max_steps)) seen.resize(words);
+		}
+		std::uint64_t mask = 0;
+		std::vector<int> window;
+		std::vector<char> present(n);
+		auto toggle = [&](int x) {
+			present[x] ^= 1;
+			if (n <= 64) mask ^= std::uint64_t(1) << x;
+		};
 		std::vector<Size> freq(n);
 		int distinct = 0;
-		auto key = [&](int x) {
+		auto mark = [&](int x, bool insert) {
+			if (n <= 64) {
+				auto bits = mask | (std::uint64_t(1) << x);
+				auto canonical = bits;
+				if (mode) for (auto rest = bits & ~std::uint64_t(1); rest; rest &= rest - 1) {
+					int shift = std::countr_zero(rest);
+					auto low = bits & ((std::uint64_t(1) << shift) - 1);
+					canonical = std::min(canonical, (bits >> shift) | (low << (n - shift)));
+				}
+				if (!seen.empty()) {
+					auto &word = seen[canonical >> 6];
+					auto bit = std::uint64_t(1) << (canonical & 63);
+					if (insert && (word & bit)) return false;
+					word ^= bit;
+					return true;
+				}
+				return insert ? masks.insert(canonical).second : masks.erase(canonical) != 0;
+			}
 			window.assign(a.end() - (k - 1), a.end());
 			window.push_back(x);
 			std::sort(window.begin(), window.end());
 			if (mode) {
-				auto best = window;
-				std::vector<int> shifted(k);
-				for (int i = 0; i < k; ++i) {
-					for (int j = 0; j < k; ++j) {
-						int diff = window[(Size(i) + j) % k] - window[i];
-						shifted[j] = diff < 0 ? diff + n : diff;
-					}
-					if (shifted < best) best = shifted;
-				}
-				window.swap(best);
+				int wrap = n - window.back() + window.front();
+				for (int i = k - 1; i > 0; --i) window[i] -= window[i - 1];
+				window[0] = wrap;
+				std::rotate(window.begin(), window.begin() + minimum_cyclic_rotation(window), window.end());
 			}
+			return insert ? used.insert(window).second : used.erase(window) != 0;
 		};
 		Size steps = 0;
 		int candidate = 0;
@@ -104,30 +131,24 @@
 			}
 			for (; candidate <= limit; ++candidate) {
 				if (mode && pos == target && std::gcd(n, candidate) != 1) continue;
-				if (count[candidate] || (!mode && pos < length && freq[candidate] == quota)) continue;
-				if (pos >= Size(k - 1)) {
-					key(candidate);
-					if (!used.insert(window).second) continue;
-				}
+				if (present[candidate] || (!mode && pos < length && freq[candidate] == quota)) continue;
+				if (pos >= Size(k - 1) && !mark(candidate, true)) continue;
 				break;
 			}
 			if (candidate <= limit) {
 				if (!freq[candidate]++) ++distinct;
 				a.push_back(candidate);
-				++count[candidate];
-				if (a.size() >= Size(k)) --count[a[a.size() - k]];
+				toggle(candidate);
+				if (a.size() >= Size(k)) toggle(a[a.size() - k]);
 				candidate = 0;
 			} else {
 				if (!pos) break;
 				const int x = a.back();
-				if (pos >= Size(k)) ++count[a[pos - k]];
-				--count[x];
+				if (pos >= Size(k)) toggle(a[pos - k]);
+				toggle(x);
 				a.pop_back();
 				if (!--freq[x]) --distinct;
-				if (pos >= Size(k)) {
-					key(x);
-					used.erase(window);
-				}
+				if (pos >= Size(k)) mark(x, false);
 				candidate = x + 1;
 			}
 		}
