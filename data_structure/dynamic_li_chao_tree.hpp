@@ -99,14 +99,14 @@ class DynamicLiChaoTree {
 		return f.template operator()<R>();
 	}
 	template <class V> std::optional<R> query_impl(T x) const {
-		V result = maximize ? std::numeric_limits<V>::lowest() : std::numeric_limits<V>::max();
+		V result{};
 		bool found = false;
 		T l = low_, r = high_;
 		for (std::uint32_t k = root_; k;) {
 			const auto& node = nodes_[k];
 			if (node.left & present) {
 				V value = node.line.template eval<V>(x);
-				if (better(value, result)) result = value;
+				if (!found || better(value, result)) result = std::move(value);
 				found = true;
 			}
 			if (l == r) break;
