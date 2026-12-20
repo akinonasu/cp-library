@@ -105,6 +105,8 @@ struct PointerOrder {
 int main() {
 	{
 		DoubleEndedPriorityQueue<bool> flags({true, false, false, true, false});
+		static_assert(std::is_same_v<decltype(flags.min()), bool>);
+		static_assert(std::is_same_v<decltype(flags.max()), bool>);
 		flags.push(true);
 		for (int i = 0; i < 3; ++i) {
 			assert(!flags.min() && flags.max());

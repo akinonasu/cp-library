@@ -85,8 +85,8 @@ public:
 	size_type size() const { return data.size(); }
 	bool empty() const { return data.empty(); }
 	void reserve(size_type n) { data.reserve(n); }
-	typename std::vector<T>::const_reference min() const { assert(!empty()); return data[0]; }
-	typename std::vector<T>::const_reference max() const { assert(!empty()); return data[data.size() > 1]; }
+	std::conditional_t<std::is_same_v<T, bool>, bool, const T&> min() const { assert(!empty()); return data[0]; }
+	std::conditional_t<std::is_same_v<T, bool>, bool, const T&> max() const { assert(!empty()); return data[data.size() > 1]; }
 	void push(T value) {
 		using std::swap;
 		data.push_back(std::move(value));

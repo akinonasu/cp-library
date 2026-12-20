@@ -4,6 +4,7 @@
 #include <numeric>
 #include <random>
 #include <string>
+#include <type_traits>
 
 void require(bool ok) {
 	if (!ok) std::abort();
@@ -191,6 +192,9 @@ int main() {
 		constexpr auto edge = [](bool x, int) { return x; };
 		Rerooting<bool> tree(5);
 		RerootingDP<bool, bool, combine, unit, edge, vertex> dp(5);
+		static_assert(std::is_same_v<decltype(tree[0]), bool>);
+		static_assert(std::is_same_v<decltype(tree.edge_dp(0)), bool>);
+		static_assert(std::is_same_v<decltype(dp.subtree(0, 1)), bool>);
 		for (int v : {0, 2, 3}) {
 			tree.add_edge(1, v);
 			dp.add_edge(1, v, 0, 0);

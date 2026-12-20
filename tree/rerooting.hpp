@@ -38,7 +38,7 @@ class Rerooting {
 		assert(0 <= id && id < edge_count());
 		return edges_[id];
 	}
-	typename std::vector<T>::const_reference operator[](int v) const {
+	std::conditional_t<std::is_same_v<T, bool>, bool, const T&> operator[](int v) const {
 		assert(built_ && 0 <= v && v < n_);
 		return values_[v];
 	}
@@ -46,7 +46,7 @@ class Rerooting {
 		assert(built_);
 		return values_;
 	}
-	typename std::vector<E>::const_reference edge_dp(int id, bool reverse = false) const {
+	std::conditional_t<std::is_same_v<E, bool>, bool, const E&> edge_dp(int id, bool reverse = false) const {
 		assert(built_ && 0 <= id && id < edge_count());
 		return messages_[2 * id + reverse];
 	}
@@ -107,7 +107,7 @@ class Rerooting {
 				values_[v] = add_vertex(unit, v);
 				continue;
 			}
-			auto incoming = [&](int i) -> typename std::vector<E>::const_reference { return messages_[arcs[i].id ^ 1]; };
+			auto incoming = [&](int i) -> std::conditional_t<std::is_same_v<E, bool>, bool, const E&> { return messages_[arcs[i].id ^ 1]; };
 			if (degree == 1 && parent_edge[v] >= 0) {
 				values_[v] = add_vertex(incoming(0), v);
 				continue;
@@ -257,7 +257,7 @@ class RerootingDP {
 		for (int v : order_) {
 			int start = start_[v], degree = start_[v + 1] - start;
 			if (degree == 0) continue;
-			auto incoming = [&](int i) -> typename std::vector<E>::const_reference { return messages_[arcs_[start + i].id ^ 1]; };
+			auto incoming = [&](int i) -> std::conditional_t<std::is_same_v<E, bool>, bool, const E&> { return messages_[arcs_[start + i].id ^ 1]; };
 			if (degree > 1) prefix[1] = incoming(0);
 			for (int i = 1; i + 1 < degree; ++i) prefix[i + 1] = merge(prefix[i], incoming(i));
 			values_[v] = put_vertex(degree == 1 ? incoming(0) : merge(prefix[degree - 1], incoming(degree - 1)), v);
@@ -275,7 +275,7 @@ class RerootingDP {
 		rerooted_ = true;
 		return values_;
 	}
-	typename std::vector<V>::const_reference subtree(int u, int v) const {
+	std::conditional_t<std::is_same_v<V, bool>, bool, const V&> subtree(int u, int v) const {
 		assert(rerooted_ && 0 <= u && u < n_ && 0 <= v && v < n_);
 		assert(component_[u] == component_[v]);
 		if (u == v) return values_[v];
