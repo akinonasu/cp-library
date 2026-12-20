@@ -202,7 +202,7 @@ class MinCostFlow {
 			}
 		}
 		initialize();
-		const Distance inf = std::numeric_limits<Distance>::max();
+		constexpr Distance inf = fractional ? std::numeric_limits<Distance>::infinity() : std::numeric_limits<Distance>::max();
 		std::vector<Distance> distance(g.n, inf);
 		const bool reset_edges = sparse();
 		std::vector<int> parent(g.n), zero, settled;
@@ -238,7 +238,7 @@ class MinCostFlow {
 					Distance reduced = flow_detail::reduced_cost(Distance(cost_[i]), potential_[v], potential_[e.to]);
 					if constexpr (fractional) {
 						reduced = std::max(Distance(0), reduced);
-						if (reduced >= inf - d || d + reduced >= distance[e.to]) continue;
+						if (d + reduced >= distance[e.to]) continue;
 					} else {
 						assert(reduced >= 0);
 						if (reduced >= distance[e.to] - d) continue;

@@ -99,6 +99,18 @@ void fractional_costs() {
 	small.add_edge(0, 1, 1, 0.125f);
 	assert((small.flow(0, 1) == std::pair{1, 0.125}));
 
+	constexpr long double largest = std::numeric_limits<long double>::max();
+	MinCostFlow<int, long double> boundary(3);
+	boundary.add_edge(0, 1, 1, largest / 2);
+	boundary.add_edge(1, 2, 1, largest / 2);
+	assert((boundary.flow(0, 2) == std::pair{1, largest}));
+	boundary.reset_flow();
+	assert((boundary.slope(0, 2).back() == std::pair{1, largest}));
+	MinCostFlow<int, long double> exhausted(2);
+	for (int i = 0; i < 8; ++i) exhausted.add_edge(0, 1, 1, 0);
+	exhausted.add_edge(0, 0, 1, largest / 2);
+	assert((exhausted.flow(0, 1, 9) == std::pair{8, 0.0L}));
+
 	MinCostFlow<int, long double> tiny(2);
 	for (int i = 19; i >= 0; --i) tiny.add_edge(0, 1, 1, (i - 10) * 1e-100L);
 	auto [sent, cost] = tiny.flow(0, 1, 12);
