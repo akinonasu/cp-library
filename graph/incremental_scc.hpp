@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <span>
 #include <utility>
 #include <vector>
@@ -15,9 +16,73 @@
 namespace incremental_scc_detail {
 struct Solver {
 	struct Edge { int from, to, time; };
+	struct Vertex {
+		union { int begin, index; };
+		union { int end, component; };
+		int number;
+	};
+	struct Frame { int vertex, next, low; };
 	std::vector<int> answer, renumber;
-	std::vector<std::pair<int, int>> prefix;
-	std::vector<Edge> right;
+	std::vector<Vertex> vertices;
+	std::vector<int> adjacency, path;
+	std::vector<Frame> stack;
+
+	int components(int n, std::span<const Edge> edges, int &size) {
+		std::fill_n(vertices.begin(), n, Vertex{{0}, {0}, -1});
+		for (auto e : edges) ++vertices[e.from].begin;
+		int total = 0;
+		for (int i = 0; i < n; ++i) vertices[i].end = vertices[i].begin = total += vertices[i].begin;
+		for (auto e : edges) adjacency[--vertices[e.from].begin] = e.to;
+		int tick = 0, count = 0;
+		auto enter = [&](int u) {
+			vertices[u].number = tick;
+			path.push_back(u);
+			stack.push_back({u, vertices[u].begin, tick++});
+		};
+		for (int root = 0; root < n; ++root) {
+			if (vertices[root].number != -1) continue;
+			if (vertices[root].begin == vertices[root].end) {
+				vertices[root].number = n;
+				vertices[root].index = 0;
+				vertices[root].component = count++;
+				continue;
+			}
+			enter(root);
+			while (!stack.empty()) {
+				auto &f = stack.back();
+				int i = f.next, low = f.low;
+				int end = vertices[f.vertex].end;
+				for (; i < end; ++i) {
+					int order = vertices[adjacency[i]].number;
+					if (order < 0) break;
+					low = std::min(low, order);
+				}
+				if (i < end) {
+					f.next = i + 1;
+					f.low = low;
+					enter(adjacency[i]);
+					continue;
+				}
+				int u = f.vertex;
+				stack.pop_back();
+				if (low == vertices[u].number) {
+					const bool many = path.back() != u;
+					int v;
+					do {
+						v = path.back();
+						path.pop_back();
+						vertices[v].number = n;
+						vertices[v].index = size;
+						size += many;
+						vertices[v].component = count;
+					} while (v != u);
+					++count;
+				}
+				if (!stack.empty()) stack.back().low = std::min(stack.back().low, low);
+			}
+		}
+		return count;
+	}
 
 	int compress(std::span<Edge> edges) {
 		for (auto e : edges) renumber[e.from] = renumber[e.to] = -1;
@@ -45,9 +110,23 @@ struct Solver {
 		}
 	}
 
-	void solve(int n, std::span<Edge> edges, int lo) {
+	void cycles(std::span<const Edge> edges) {
+		for (int i = 0; i < int(edges.size()); ++i) renumber[edges[i].from] = i;
+		for (int i = int(edges.size()) - 1; i >= 0; --i) {
+			int v = edges[i].from;
+			while (renumber[v] != -1) {
+				auto e = edges[renumber[v]];
+				renumber[v] = -1;
+				answer[e.time] = edges[i].time;
+				v = e.to;
+			}
+		}
+	}
+
+	void solve(int n, std::span<Edge> edges, Edge *scratch, int lo) {
 		while (!edges.empty()) {
 			const int hi = edges.back().time;
+			lo = std::max(lo, edges.front().time);
 			if (hi <= lo) {
 				for (auto e : edges) answer[e.time] = lo;
 				return;
@@ -55,37 +134,34 @@ struct Solver {
 			if (std::size_t(n) > 2 * edges.size()) n = compress(edges);
 			if (edges.size() <= 32) return small(n, edges, lo);
 			const int mid = lo + (hi - lo) / 2;
-			prefix.clear();
-			for (auto e : edges) {
-				if (e.time > mid) break;
-				prefix.emplace_back(e.from, e.to);
-			}
-			if (prefix.size() < 2) {
+			auto end = std::upper_bound(edges.begin(), edges.end(), mid, [](int t, const Edge &e) { return t < e.time; });
+			auto prefix = edges.first(end - edges.begin());
+			int size = 0;
+			int count = prefix.size() < 2 ? n : components(n, prefix, size);
+			if (count == n) {
 				lo = mid + 1;
 				continue;
 			}
-			int left = 0;
-			{
-				auto [count, id] = scc_detail::ids(n, prefix);
-				if (count == n) {
-					lo = mid + 1;
-					continue;
-				}
-				right.clear();
-				for (auto e : edges) {
-					const int a = id[e.from], b = id[e.to];
-					if (a != b) right.push_back({a, b, e.time});
-					else if (e.time <= mid) edges[left++] = e;
-					else answer[e.time] = e.time;
-				}
-				n = count;
+			int left = 0, right = 0;
+			for (auto e : prefix) {
+				const auto &a = vertices[e.from], &b = vertices[e.to];
+				edges[left] = {a.index, b.index, e.time};
+				scratch[right] = {a.component, b.component, e.time};
+				left += a.component == b.component;
+				right += a.component != b.component;
 			}
-			const auto tail = edges.subspan(left, right.size());
-			std::copy(right.begin(), right.end(), tail.begin());
-			auto first = edges.first(left);
-			solve(compress(first), first, lo);
+			for (auto e : edges.subspan(prefix.size())) {
+				int a = vertices[e.from].component, b = vertices[e.to].component;
+				if (a != b) scratch[right++] = {a, b, e.time};
+				else answer[e.time] = e.time;
+			}
+			if (left == size) cycles(edges.first(left));
+			else solve(size, edges.first(left), scratch + right, lo);
+			Edge *spare = edges.data();
+			edges = std::span<Edge>(scratch, right);
+			scratch = spare;
+			n = count;
 			lo = mid + 1;
-			edges = tail;
 		}
 	}
 
@@ -107,13 +183,15 @@ struct Solver {
 		renumber.resize(n);
 		const int size = compress(active);
 		if (active.size() == std::size_t(size)) {
-			for (auto e : active) renumber[id[edges[e.time].first]] = e.time;
-			for (auto e : active) answer[e.time] = renumber[id[edges[e.time].first]];
+			cycles(active);
 			return std::move(answer);
 		}
-		prefix.reserve(active.size());
-		right.reserve(active.size());
-		solve(size, active, 0);
+		vertices.resize(size);
+		adjacency.resize(active.size());
+		path.reserve(size);
+		stack.reserve(size);
+		auto scratch = std::make_unique_for_overwrite<Edge[]>(active.size());
+		solve(size, active, scratch.get(), 0);
 		return std::move(answer);
 	}
 };
