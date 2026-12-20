@@ -163,6 +163,28 @@ int main() {
 	integer_aho<std::uint32_t>();
 	integer_aho<std::int64_t>();
 	integer_aho<std::uint64_t>();
+	{
+		using T = std::int64_t;
+		BasicAhoCorasick<T> ac;
+		for (int i = 32; i >= -32; --i) {
+			if (i == 1) continue;
+			ac.add(std::vector<T>{i, INT64_MIN});
+			ac.add(std::vector<T>{i, INT64_MIN + 2});
+		}
+		auto copy = ac;
+		copy.add(std::vector<T>{INT64_MAX});
+		for (auto *trie : {&ac, &copy}) {
+			int v = trie->child(0, -1);
+			assert(v > 0 && trie->child(v, INT64_MIN + 2) > 0);
+			trie->build();
+			assert(trie->child(0, -1) == v && trie->child(0, 1) == -1);
+			assert(trie->child(v, INT64_MIN + 1) == -1 && trie->child(v, INT64_MAX) == -1);
+			assert(trie->child(v, INT64_MIN) == trie->transition(v, INT64_MIN));
+			assert(trie->bfs_order()[1] == trie->child(0, -32));
+			assert(trie->count_matches(std::vector<T>{0, INT64_MIN, -1, INT64_MIN + 2}) == 2);
+		}
+		assert(ac.child(0, INT64_MAX) == -1 && copy.child(0, INT64_MAX) > 0);
+	}
 	check<26, 'a'>({}, "", false);
 	check<26, 'a'>({}, "a!ba", true);
 	check<26, 'a'>({"", "", "a", "a", "aa", "baa", "ab", "b"}, "aabaaba!aaa", true);
