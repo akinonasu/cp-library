@@ -59,6 +59,11 @@ void primitive_cases() {
 	assert(inner && near(inner->center, {1, 1}) && near(inner->radius, 1));
 	assert(!circumcircle(IPoint{0, 0}, IPoint{1, 0}, IPoint{2, 0}));
 	assert(!incircle(IPoint{0, 0}, IPoint{1, 0}, IPoint{2, 0}));
+	std::vector<FPoint> flat{{-1, 0}, {0, epsilon * 0.75L}, {1, 0}};
+	do {
+		assert(!circumcircle(flat[0], flat[1], flat[2]));
+		assert(circumcircle(flat[0], flat[1], flat[2], 0));
+	} while (std::next_permutation(flat.begin(), flat.end()));
 	Circle small{{0, 0}, 1}, large{{1e12L, 0}, 1e12L};
 	auto unbalanced = intersection(small, large, 0);
 	assert(unbalanced && unbalanced->size() == 2 && near((*unbalanced)[0], {5e-13L, -1}, 1e-10L));

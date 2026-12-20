@@ -164,7 +164,7 @@ std::optional<Circle> circumcircle(Point<T> pa, Point<T> pb, Point<T> pc, Real e
 	assert(eps >= 0);
 	FPoint a = to_real(pa), u = to_real(pb) - a, v = to_real(pc) - a;
 	Real determinant = cross(u, v), u2 = norm2(u), v2 = norm2(v);
-	if (std::abs(determinant) <= eps * std::sqrt(std::max(u2, v2))) return std::nullopt;
+	if (std::abs(determinant) <= eps * std::sqrt(std::max({u2, v2, norm2(v - u)}))) return std::nullopt;
 	FPoint offset{(u2 * v.y - v2 * u.y) / (2 * determinant), (u.x * v2 - v.x * u2) / (2 * determinant)};
 	return Circle{a + offset, std::sqrt(norm2(offset))};
 }
