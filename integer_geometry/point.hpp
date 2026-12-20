@@ -42,8 +42,8 @@ struct BasicPoint {
 	friend constexpr BasicPoint operator-(BasicPoint p, const BasicPoint &q) { p -= q; return p; }
 	friend constexpr BasicPoint operator*(BasicPoint p, T c) { p *= c; return p; }
 	friend constexpr BasicPoint operator*(T c, BasicPoint p) { p *= c; return p; }
-	friend std::istream &operator>>(std::istream &in, BasicPoint &p) { return in >> p.x >> p.y; }
-	friend std::ostream &operator<<(std::ostream &out, const BasicPoint &p) { return out << p.x << ' ' << p.y; }
+	friend std::istream &operator>>(std::istream &in, BasicPoint &p) { return geometry::point_detail::read_coordinates(in, p.x, p.y); }
+	friend std::ostream &operator<<(std::ostream &out, const BasicPoint &p) { return out << +p.x << ' ' << +p.y; }
 };
 
 using Point = BasicPoint<Integer>;

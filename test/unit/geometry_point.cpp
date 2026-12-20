@@ -15,6 +15,8 @@ static_assert(ccw(IPoint{0, 0}, IPoint{2, 0}, IPoint{-1, 0}) == 2);
 static_assert(ccw(IPoint{0, 0}, IPoint{2, 0}, IPoint{3, 0}) == -2);
 static_assert(ccw(IPoint{0, 0}, IPoint{2, 0}, IPoint{1, 0}) == 0);
 static_assert(sign(__int128_t(-1)) == -1);
+static_assert(-Point<std::int8_t>{3, -4} == Point<std::int8_t>{-3, 4});
+static_assert(rotate90(Point<short>{3, -4}) == Point<short>{4, 3});
 
 bool exact_polar(geometry::IPoint a, geometry::IPoint b) {
 	auto quadrant = [](geometry::IPoint p) {
@@ -50,6 +52,13 @@ int main() {
 	assert(distance(IPoint{large, large}, IPoint{large - 1, large}) == 1);
 	std::istringstream input("-3 4"); input >> p; assert((p == IPoint{-3, 4}));
 	std::ostringstream output; output << p; assert(output.str() == "-3 4");
+	std::stringstream bytes("-128 127 128 0");
+	Point<std::int8_t> small;
+	assert((bytes >> small) && (small == Point<std::int8_t>{-128, 127}));
+	std::ostringstream numbers;
+	numbers << small;
+	assert(numbers.str() == "-128 127");
+	assert(!(bytes >> small));
 	assert(sign(1e-13L) == 0 && sign(1e-13L, 0) == 1 && sign(-1e-13L, 0) == -1);
 	std::vector<IPoint> points{IPoint{}, IPoint{1, 0}, IPoint{-1, 0}, IPoint{0, 1}, IPoint{0, -1}};
 	std::mt19937_64 random(731);

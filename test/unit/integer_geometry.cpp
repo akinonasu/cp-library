@@ -125,6 +125,12 @@ void point_and_polar() {
 	Point restored;
 	stream >> restored;
 	assert(restored == p);
+	std::stringstream bytes("-12 103");
+	ig::BasicPoint<signed char> byte_point;
+	assert((bytes >> byte_point) && (byte_point == ig::BasicPoint<signed char>{-12, 103}));
+	std::ostringstream numbers;
+	numbers << byte_point;
+	assert(numbers.str() == "-12 103");
 	assert(ig::ccw(Point(0, 0), Point(2, 0), Point(0, 1)) == 1);
 	assert(ig::ccw(Point(0, 0), Point(2, 0), Point(0, -1)) == -1);
 	assert(ig::ccw(Point(0, 0), Point(2, 0), Point(-1, 0)) == 2);
