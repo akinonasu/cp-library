@@ -353,7 +353,10 @@ template<class T>
 constexpr bool intersects(Line<T> l, Line<T> m, Real eps = epsilon) {
 	if (l.a == l.b) return on_line(m, l.a, eps);
 	if (m.a == m.b) return on_line(l, m.a, eps);
-	return !parallel(l, m, eps) || on_line(l, m.a, eps);
+	if (!parallel(l, m, eps)) return true;
+	if constexpr (std::is_floating_point_v<T>)
+		return intersects(l, Segment<T>{m.a, m.b}, eps) && intersects(m, Segment<T>{l.a, l.b}, eps);
+	else return on_line(l, m.a, eps);
 }
 template<class T>
 FPoint projection(Line<T> l, Point<T> p) {
@@ -436,7 +439,11 @@ template<class T> Real distance_squared(Point<T> p, Segment<T> s) { return dista
 template<class T>
 Real distance_squared(Line<T> l, Line<T> m, Real eps = epsilon) {
 	if (intersects(l, m, eps)) return 0;
-	return l.a == l.b ? distance_squared(m, l.a) : distance_squared(l, m.a);
+	if (l.a == l.b) return distance_squared(m, l.a);
+	if constexpr (std::is_floating_point_v<T>) if (m.a != m.b)
+		return std::max(std::min(distance_squared(l, m.a), distance_squared(l, m.b)),
+			std::min(distance_squared(m, l.a), distance_squared(m, l.b)));
+	return distance_squared(l, m.a);
 }
 template<class T>
 Real distance_squared(Line<T> l, Segment<T> s, Real eps = epsilon) {
