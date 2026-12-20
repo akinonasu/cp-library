@@ -1,5 +1,41 @@
 #line 1 "test/general_weighted_matching.test.cpp"
 #define PROBLEM "https://judge.yosupo.jp/problem/general_weighted_matching"
+#line 1 "components/fast_io_bulk.hpp"
+
+
+
+#line 1 "components/compiler_features.hpp"
+
+
+
+#if defined(__x86_64__) || defined(__i386__)
+#define CP_X86 1
+#else
+#define CP_X86 0
+#endif
+#if CP_X86 && defined(__GNUC__) && !defined(__clang__)
+#define CP_GCC_X86 1
+#else
+#define CP_GCC_X86 0
+#endif
+#if CP_X86 && (defined(__GNUC__) || defined(__clang__))
+#define CP_GNU_X86 1
+#else
+#define CP_GNU_X86 0
+#endif
+#if CP_GCC_X86 && defined(__linux__) && defined(__x86_64__)
+#define CP_GCC_LINUX64 1
+#else
+#define CP_GCC_LINUX64 0
+#endif
+
+
+#line 5 "components/fast_io_bulk.hpp"
+
+#line 1 "components/fast_io_output.hpp"
+
+
+
 #line 1 "components/fast_io.hpp"
 
 
@@ -253,6 +289,406 @@ public:
 };
 
 
+#line 5 "components/fast_io_output.hpp"
+#include <limits>
+#include <utility>
+
+namespace fast_io_detail {
+struct BulkOutput {
+	static char *small(char *out, std::uint32_t value) {
+		unsigned n = 1 + (value >= 10) + (value >= 100) + (value >= 1000);
+		if constexpr (std::endian::native == std::endian::little) {
+			std::uint32_t word;
+			std::memcpy(&word, FastOutput::quads[value].data(), 4);
+			word >>= (4 - n) * 8;
+			std::memcpy(out, &word, 4);
+		} else std::memcpy(out, FastOutput::quads[value].data() + 4 - n, n);
+		return out + n;
+	}
+	static char *number(char *out, std::uint32_t value) {
+		if (value >= 100000000) {
+			out = small(out, value / 100000000);
+			value %= 100000000;
+			std::memcpy(out, FastOutput::quads[value / 10000].data(), 4);
+			std::memcpy(out + 4, FastOutput::quads[value % 10000].data(), 4);
+			return out + 8;
+		}
+		if (value >= 10000) {
+			out = small(out, value / 10000);
+			std::memcpy(out, FastOutput::quads[value % 10000].data(), 4);
+			return out + 4;
+		}
+		return small(out, value);
+	}
+	template<std::size_t Fields, class Read>
+#if defined(__GNUC__) || defined(__clang__)
+	[[gnu::noinline]]
+#endif
+	static void records(FastOutput &out, std::size_t count, Read read) {
+		constexpr auto bytes = 11 * Fields;
+		constexpr auto block = std::max<std::size_t>(1, (1 << 16) / bytes);
+		for (std::size_t base = 0; base < count;) {
+			const auto n = std::min(count - base, block);
+			char *begin = out.reserve(n * bytes), *p = begin;
+			for (std::size_t i = 0; i < n; ++i) {
+				auto values = read(base + i);
+				for (std::size_t j = 0; j < Fields; ++j) {
+					p = number(p, std::uint32_t(values[j]));
+					*p++ = j + 1 == Fields ? '\n' : ' ';
+				}
+			}
+			out.length += p - begin;
+			base += n;
+		}
+	}
+	static void write(FastOutput &out, std::string_view text) {
+		if (text.size() <= (1 << 16)) return out.write(text);
+		if (out.length && !out.flush()) throw std::runtime_error("output failed");
+		std::size_t done = 0;
+		while (done < text.size()) {
+			const auto written = std::fwrite(text.data() + done, 1, text.size() - done, out.file);
+			if (!written) throw std::runtime_error("output failed");
+			done += written;
+		}
+	}
+};
+
+}
+
+template<std::size_t Fields, class Read>
+void write_unsigned_records(FastOutput &output, std::size_t count, Read read) {
+	static_assert(Fields > 0 && Fields <= std::numeric_limits<std::size_t>::max() / 11);
+	fast_io_detail::BulkOutput::records<Fields>(output, count, std::move(read));
+}
+
+
+#line 8 "components/fast_io_bulk.hpp"
+#include <span>
+#line 10 "components/fast_io_bulk.hpp"
+
+#if CP_GCC_LINUX64
+#include <immintrin.h>
+#pragma GCC push_options
+_Pragma("GCC target(\"avx2\")")
+#pragma GCC optimize("O3")
+namespace fast_io_detail {
+struct BulkInput {
+	alignas(32) static inline constexpr auto rows = [] {
+		std::array<std::array<unsigned char, 16>, 11> r{};
+		for (int n = 0; n <= 10; ++n)
+			for (int i = 0; i < 16; ++i) r[n][i] = i < 16 - n ? 128 : i - (16 - n);
+		return r;
+	}();
+	static constexpr std::size_t kChunk = 1 << 17, kCapacity = kChunk / 4 + 66;
+
+	static unsigned separators(__m256i bytes) {
+		return unsigned(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_max_epu8(bytes, _mm256_set1_epi8(' ')), _mm256_set1_epi8(' '))));
+	}
+
+	template <bool Signed = false>
+	[[gnu::always_inline]] static __m256i two(const char *&p, __m256i &invalid, unsigned *signs = nullptr) {
+		const auto bytes = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(p));
+		const unsigned sep = separators(bytes), a = std::countr_zero(sep), b = std::countr_zero(sep & (sep - 1));
+		unsigned n0 = 0, n1 = 0;
+		if constexpr (Signed) {
+			if (a < 1 || a > 11 || b <= a + 1 || b - a - 1 > 11) [[unlikely]] {
+				invalid = _mm256_set1_epi32(-1);
+				p += std::min(b + 1, 32u);
+				*signs = 0;
+				return _mm256_setzero_si256();
+			}
+			n0 = p[0] == '-', n1 = p[a + 1] == '-';
+			*signs = n0 | (n1 << 1);
+		}
+		if (a < n0 + 1 || a - n0 > 10 || b <= a + n1 + 1 || b - a - n1 - 1 > 10) [[unlikely]] {
+			invalid = _mm256_set1_epi32(-1);
+			p += std::min(b + 1, 32u);
+			return _mm256_setzero_si256();
+		}
+		auto window = bytes;
+		if constexpr (Signed) window = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i *>(p + a + 1 + n1)), _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + n0)));
+		else window = _mm256_inserti128_si256(bytes, _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + a + 1)), 1);
+		const auto control = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[b - a - n1 - 1].data())),
+			_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[a - n0].data())));
+		const auto digits = _mm256_shuffle_epi8(_mm256_sub_epi8(window, _mm256_set1_epi8('0')), control);
+		invalid = _mm256_or_si256(invalid, _mm256_subs_epu8(digits, _mm256_set1_epi8(9)));
+		p += b + 1;
+		return _mm256_madd_epi16(_mm256_maddubs_epi16(digits, _mm256_set1_epi16(0x010a)), _mm256_set1_epi32(0x00010064));
+	}
+
+	template <bool Signed = false>
+	static std::uint32_t one(const char *&p, bool &bad) {
+		bool negative = false;
+		if constexpr (Signed) negative = *p == '-', p += negative;
+		const auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p));
+		const auto spaces = _mm_cmpeq_epi8(_mm_max_epu8(bytes, _mm_set1_epi8(' ')), _mm_set1_epi8(' '));
+		const unsigned n = std::countr_zero(unsigned(_mm_movemask_epi8(spaces)) | 0x10000u);
+		if (n < 1 || n > 10) [[unlikely]] {
+			bad = true;
+			p += std::min(n + 1, 16u);
+			return 0;
+		}
+		const auto digits = _mm_shuffle_epi8(_mm_sub_epi8(bytes, _mm_set1_epi8('0')),
+			_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[n].data())));
+		const auto invalid = _mm_subs_epu8(digits, _mm_set1_epi8(9));
+		bad |= !_mm_testz_si128(invalid, invalid);
+		const auto groups = _mm_madd_epi16(_mm_maddubs_epi16(digits, _mm_set1_epi16(0x010a)), _mm_set1_epi32(0x00010064));
+		const auto halves = _mm_madd_epi16(_mm_packus_epi32(groups, groups), _mm_set1_epi32(0x00012710));
+		const std::uint64_t value = std::uint64_t(unsigned(_mm_cvtsi128_si32(halves))) * 100000000 + unsigned(_mm_extract_epi32(halves, 1));
+		if constexpr (Signed) bad |= value > 2147483647ULL + negative;
+		else bad |= value > 0xffffffffULL;
+		p += n + 1;
+		return negative ? 0u - std::uint32_t(value) : std::uint32_t(value);
+	}
+
+	static const char *after_separator(const char *p) {
+		const unsigned mask = separators(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(p)));
+		return mask ? p + std::countr_zero(mask) + 1 : nullptr;
+	}
+
+	template <bool Signed = false>
+	static std::size_t lockstep(const char *(&streams)[4], const char *const (&end)[4], unsigned *const (&out)[4], __m256i &invalid) {
+		const char *p[4] = {streams[0], streams[1], streams[2], streams[3]};
+		std::size_t done = 0;
+		for (;;) {
+			std::ptrdiff_t left = end[0] - p[0];
+			for (int k = 1; k < 4; ++k) left = std::min(left, end[k] - p[k]);
+			const auto steps = std::min(left / 33, std::ptrdiff_t((kCapacity - done) / 2));
+			if (steps <= 0) break;
+			for (auto j = steps; j; --j, done += 2) {
+				unsigned signs0 = 0, signs1 = 0, signs2 = 0, signs3 = 0;
+				const auto g0 = two<Signed>(p[0], invalid, &signs0), g1 = two<Signed>(p[1], invalid, &signs1), g2 = two<Signed>(p[2], invalid, &signs2), g3 = two<Signed>(p[3], invalid, &signs3);
+				const auto k = _mm256_set1_epi32(0x00012710);
+				const auto h01 = _mm256_castsi256_ps(_mm256_madd_epi16(_mm256_packus_epi32(g0, g1), k));
+				const auto h23 = _mm256_castsi256_ps(_mm256_madd_epi16(_mm256_packus_epi32(g2, g3), k));
+				const auto high = _mm256_castps_si256(_mm256_shuffle_ps(h01, h23, 0x88));
+				const auto low = _mm256_castps_si256(_mm256_shuffle_ps(h01, h23, 0xdd));
+				auto max_high = _mm256_set1_epi32(42), max_low = _mm256_set1_epi32(94967295);
+				auto signs = _mm256_setzero_si256();
+				if constexpr (Signed) {
+					signs = _mm256_setr_epi32(signs0 & 1, signs1 & 1, signs2 & 1, signs3 & 1, signs0 >> 1, signs1 >> 1, signs2 >> 1, signs3 >> 1);
+					max_high = _mm256_set1_epi32(21), max_low = _mm256_add_epi32(_mm256_set1_epi32(47483647), signs);
+				}
+				const auto overflow = _mm256_or_si256(_mm256_cmpgt_epi32(high, max_high),
+					_mm256_and_si256(_mm256_cmpeq_epi32(high, max_high), _mm256_cmpgt_epi32(low, max_low)));
+				invalid = _mm256_or_si256(invalid, overflow);
+				auto value = _mm256_add_epi32(_mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)), low);
+				if constexpr (Signed) {
+					const auto mask = _mm256_sub_epi32(_mm256_setzero_si256(), signs);
+					value = _mm256_sub_epi32(_mm256_xor_si256(value, mask), mask);
+				}
+				const auto q = _mm256_permutevar8x32_epi32(value, _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7));
+				const auto q01 = _mm256_castsi256_si128(q), q23 = _mm256_extracti128_si256(q, 1);
+				_mm_storel_epi64(reinterpret_cast<__m128i *>(out[0] + done), q01);
+				_mm_storeh_pd(reinterpret_cast<double *>(out[1] + done), _mm_castsi128_pd(q01));
+				_mm_storel_epi64(reinterpret_cast<__m128i *>(out[2] + done), q23);
+				_mm_storeh_pd(reinterpret_cast<double *>(out[3] + done), _mm_castsi128_pd(q23));
+			}
+		}
+		for (int k = 0; k < 4; ++k) streams[k] = p[k];
+		return done;
+	}
+
+	template <bool Signed = false, class Emit>
+	static std::size_t chunk_blocks(const char *&p, const char *limit, std::size_t count, unsigned *const (&out)[4], Emit &&emit) {
+		const auto bytes = std::min({kChunk, 2 * (count - 32), std::size_t(limit - p) - 64}) & ~std::size_t(3);
+		const std::size_t stream = bytes / 4;
+		const char *p1 = after_separator(p + stream), *p2 = after_separator(p + 2 * stream);
+		const char *p3 = after_separator(p + 3 * stream), *last = after_separator(p + bytes);
+		if (!p1 || !p2 || !p3 || !last) return 0;
+		const char *s[4] = {p, p1, p2, p3}, *const end[4] = {p1, p2, p3, last};
+		auto invalid = _mm256_setzero_si256();
+		const auto done = lockstep<Signed>(s, end, out, invalid);
+		bool bad = !_mm256_testz_si256(invalid, invalid);
+		std::size_t n[4];
+		for (int k = 0; k < 4; ++k) {
+			n[k] = done;
+			while (s[k] < end[k] && n[k] < kCapacity) out[k][n[k]++] = one<Signed>(s[k], bad);
+			bad |= s[k] != end[k];
+		}
+		const auto parsed = n[0] + n[1] + n[2] + n[3];
+		if (bad || parsed > count) return 0;
+		for (int k = 0; k < 4; ++k) emit(out[k], n[k]);
+		p = last;
+		return parsed;
+	}
+
+	static std::size_t chunk(const char *&p, const char *limit, unsigned *dst, std::size_t count, unsigned *scratch) {
+		unsigned *const out[4] = {dst, scratch, scratch + kCapacity, scratch + 2 * kCapacity};
+		bool first = true;
+		unsigned *next = dst;
+		return chunk_blocks(p, limit, count, out, [&](const unsigned *values, std::size_t n) {
+			if (!first) std::memcpy(next, values, n * sizeof(unsigned));
+			first = false;
+			next += n;
+		});
+	}
+
+	template <bool Signed = false, class Emit>
+	static void read_blocks(FastInput &in, std::size_t count, Emit emit) {
+		std::unique_ptr<unsigned[]> scratch;
+		std::size_t done = 0;
+		bool chunks = true;
+		while (done < count) {
+			const char *p = in.current;
+			while (p != in.end && static_cast<unsigned char>(*p) <= ' ') ++p;
+			while (chunks && count - done >= 1024 && in.end - p >= 1088) {
+				const auto stride = std::min(kCapacity, count / 4 * 2 + 66);
+				if (!scratch) scratch = std::make_unique_for_overwrite<unsigned[]>(4 * stride);
+				unsigned *const out[4] = {scratch.get(), scratch.get() + stride, scratch.get() + 2 * stride, scratch.get() + 3 * stride};
+				const auto parsed = chunk_blocks<Signed>(p, in.end, count - done, out, emit);
+				if (!parsed) {
+					chunks = false;
+					break;
+				}
+				done += parsed;
+			}
+			unsigned tail[64];
+			std::size_t used = 0;
+			while (!Signed && done + 2 <= count && in.end - p >= 32) {
+				const char *next = p;
+				auto invalid = _mm256_setzero_si256();
+				const auto groups = two(next, invalid);
+				if (!_mm256_testz_si256(invalid, invalid)) break;
+				const auto halves = _mm256_madd_epi16(_mm256_packus_epi32(groups, groups), _mm256_set1_epi32(0x00012710));
+				const unsigned h0 = _mm256_extract_epi32(halves, 0), l0 = _mm256_extract_epi32(halves, 1);
+				const unsigned h1 = _mm256_extract_epi32(halves, 4), l1 = _mm256_extract_epi32(halves, 5);
+				if (h0 > 42 || (h0 == 42 && l0 > 94967295) || h1 > 42 || (h1 == 42 && l1 > 94967295)) break;
+				tail[used++] = h0 * 100000000 + l0;
+				tail[used++] = h1 * 100000000 + l1;
+				if (used == 64) {
+					emit(tail, used);
+					used = 0;
+				}
+				done += 2;
+				p = next;
+			}
+			if (used) emit(tail, used);
+			in.current = p;
+			if (done < count) {
+				std::conditional_t<Signed, std::int32_t, unsigned> value = 0;
+				in.read(value);
+				emit(reinterpret_cast<unsigned *>(&value), 1);
+				++done;
+			}
+		}
+	}
+
+	static void read(FastInput &in, unsigned *out, std::size_t count) {
+		read_blocks(in, count, [&](const unsigned *values, std::size_t n) {
+			std::memcpy(out, values, n * sizeof(unsigned));
+			out += n;
+		});
+	}
+
+};
+}
+#pragma GCC pop_options
+#endif
+
+
+namespace fast_io_detail {
+#if CP_GCC_LINUX64
+inline bool bulk_available() {
+#if defined(__AVX2__)
+	return true;
+#else
+	return __builtin_cpu_supports("avx2");
+#endif
+}
+#endif
+template <class Emit, class T, std::size_t... I>
+void emit_record(Emit &emit, const T *values, std::index_sequence<I...>) {
+	emit(values[I]...);
+}
+}
+
+template <class Emit>
+void read_unsigned_blocks(FastInput &input, std::size_t count, Emit emit) {
+#if CP_GCC_LINUX64
+	if (fast_io_detail::bulk_available()) {
+		fast_io_detail::BulkInput::read_blocks(input, count, emit);
+		return;
+	}
+#endif
+	std::uint32_t values[64];
+	while (count) {
+		const auto n = std::min<std::size_t>(count, 64);
+		for (std::size_t i = 0; i < n; ++i) input.read(values[i]);
+		emit(values, n);
+		count -= n;
+	}
+}
+
+inline void read_unsigned(FastInput &input, std::span<std::uint32_t> out) {
+	read_unsigned_blocks(input, out.size(), [&](const std::uint32_t *values, std::size_t count) {
+		std::memcpy(out.data(), values, count * sizeof(std::uint32_t));
+		out = out.subspan(count);
+	});
+}
+
+template <std::size_t Fields, class Emit>
+void read_unsigned_records(FastInput &input, std::size_t count, Emit emit) {
+	static_assert(Fields > 0);
+	if (count > std::numeric_limits<std::size_t>::max() / Fields) throw std::length_error("input size");
+	std::array<std::uint32_t, Fields> pending;
+	std::size_t used = 0;
+	constexpr auto indices = std::make_index_sequence<Fields>();
+	read_unsigned_blocks(input, count * Fields, [&](const std::uint32_t *values, std::size_t n) {
+		std::size_t i = 0;
+		if (used) {
+			while (used < Fields && i < n) pending[used++] = values[i++];
+			if (used == Fields) {
+				fast_io_detail::emit_record(emit, pending.data(), indices);
+				used = 0;
+			}
+		}
+		for (; i < n && n - i >= Fields; i += Fields) fast_io_detail::emit_record(emit, values + i, indices);
+		while (i < n) pending[used++] = values[i++];
+	});
+}
+
+template <class Emit>
+void read_signed_blocks(FastInput &input, std::size_t count, Emit emit) {
+#if CP_GCC_LINUX64
+	if (fast_io_detail::bulk_available()) {
+		fast_io_detail::BulkInput::read_blocks<true>(input, count, [&](const unsigned *values, std::size_t n) {
+			emit(reinterpret_cast<const std::int32_t *>(values), n);
+		});
+		return;
+	}
+#endif
+	std::int32_t values[64];
+	while (count) {
+		const auto n = std::min<std::size_t>(count, 64);
+		for (std::size_t i = 0; i < n; ++i) input.read(values[i]);
+		emit(values, n);
+		count -= n;
+	}
+}
+
+template <std::size_t Fields, class Emit>
+void read_signed_records(FastInput &input, std::size_t count, Emit emit) {
+	static_assert(Fields > 0);
+	if (count > std::numeric_limits<std::size_t>::max() / Fields) throw std::length_error("input size");
+	std::array<std::int32_t, Fields> pending;
+	std::size_t used = 0;
+	constexpr auto indices = std::make_index_sequence<Fields>();
+	read_signed_blocks(input, count * Fields, [&](const std::int32_t *values, std::size_t n) {
+		std::size_t i = 0;
+		if (used) {
+			while (used < Fields && i < n) pending[used++] = values[i++];
+			if (used == Fields) {
+				fast_io_detail::emit_record(emit, pending.data(), indices);
+				used = 0;
+			}
+		}
+		for (; i < n && n - i >= Fields; i += Fields) fast_io_detail::emit_record(emit, values + i, indices);
+		while (i < n) pending[used++] = values[i++];
+	});
+}
+
+
 #line 1 "graph/general_weighted_matching.hpp"
 
 
@@ -265,8 +701,7 @@ public:
 
 
 
-#line 8 "components/incremental_tree_union.hpp"
-#include <limits>
+#line 9 "components/incremental_tree_union.hpp"
 #include <vector>
 
 namespace matching_detail {
@@ -372,7 +807,6 @@ public:
 
 #line 9 "graph/general_matching.hpp"
 #include <numeric>
-#include <utility>
 #line 12 "graph/general_matching.hpp"
 
 class GeneralMatching {
@@ -1048,8 +1482,8 @@ class SparseBlossom {
 	std::vector<Link> path, work;
 	std::vector<unsigned> seen;
 	unsigned stamp = 0;
-	T now = 0, limit, cutoff;
-	std::size_t at = 0;
+	Link endpoint;
+	T now = 0, cutoff;
 	static constexpr auto nil = std::size_t(-1);
 	std::array<std::size_t, 64> bucket;
 	std::vector<Event> events;
@@ -1167,13 +1601,17 @@ class SparseBlossom {
 		insert(g, v);
 		if (nodes[b].label == free_node && heap[g] == v) schedule(key + nodes[b].offset, b, -1);
 	}
+	void enqueue(int v) {
+		if (dual[v] < cutoff) cutoff = dual[v], endpoint = {v, -1};
+		queue.push_back(v);
+	}
 	void expose(int b) {
 		auto &x = nodes[b];
 		x.label = outer;
 		if (b >= n) x.dual -= now;
 		each(b, [&](int v) {
 			dual[v] += x.offset + now;
-			queue.push_back(v);
+			enqueue(v);
 		});
 	}
 	void hide(int b, Link edge) {
@@ -1230,7 +1668,7 @@ class SparseBlossom {
 				if (c >= n) y.dual -= now;
 				each(c, [&](int v) {
 					dual[v] += y.offset + 2 * now;
-					queue.push_back(v);
+					enqueue(v);
 				});
 			} else if (c >= n) y.dual += now;
 		}
@@ -1304,7 +1742,7 @@ class SparseBlossom {
 	void augment(int a, int b, Link edge) {
 		path.clear();
 		trace(a, -1);
-		trace(b, -1);
+		if (b >= 0) trace(b, -1);
 		path.push_back(edge);
 		work.clear();
 		for (std::size_t i = 1; i < path.size() - 1; i += 2) {
@@ -1313,9 +1751,10 @@ class SparseBlossom {
 			work.push_back({top(e.u), e.u});
 			work.push_back({top(e.v), e.v});
 		}
-		flip(edge);
+		if (b >= 0) flip(edge);
+		else mate[edge.u] = -1;
 		work.push_back({a, edge.u});
-		work.push_back({b, edge.v});
+		if (b >= 0) work.push_back({b, edge.v});
 		while (!work.empty()) {
 			auto [stop, v] = work.back();
 			work.pop_back();
@@ -1355,10 +1794,8 @@ class SparseBlossom {
 			int index = 0;
 			each(b, [&](int v) { group[v] = x.group; position[v] = index++; });
 		} else group[b] = b;
-		if (mate[x.base] < 0) expose(b);
 	}
 	void finish() {
-		limit -= now;
 		for (int b = 0; b < 2 * n; ++b) if (nodes[b].parent == -1) {
 			Node &x = nodes[b];
 			T delta = x.label == outer ? -now : x.label == inner ? x.offset + now : x.offset;
@@ -1366,18 +1803,10 @@ class SparseBlossom {
 			each(b, [&](int v) { dual[v] += delta; });
 		}
 	}
-	template <class Edges>
-	bool step(const Edges &initial) {
-		if (!limit) return false;
+	void complete(int root, const T *matrix) {
 		now = 0;
-		while (at < initial.size() && (mate[initial[at].u] >= 0 || mate[initial[at].v] >= 0)) ++at;
-		cutoff = at < initial.size() ? limit - initial[at].w : limit;
-		assert(cutoff >= 0);
-		if (!cutoff) {
-			flip({initial[at].u, initial[at].v});
-			++at;
-			return true;
-		}
+		cutoff = dual[root];
+		endpoint = {root, -1};
 		bucket.fill(nil);
 		events.clear();
 		queue.clear();
@@ -1387,58 +1816,45 @@ class SparseBlossom {
 		}
 		for (int b = 0; b < 2 * n; ++b)
 			if (nodes[b].parent == -1) prepare(b);
+		expose(top(root));
 		std::size_t head = 0;
-		for (;;) {
+		while (now < cutoff) {
 			while (head < queue.size()) {
 				int u = queue[head++], a = top(u);
-				const T minimum = dual[u] + limit - 2 * cutoff;
 				scanned[u] = 1;
-				for (auto i = start[u]; i < start[u + 1]; ++i) {
-					auto [v, weight] = adj[i];
-					if (weight <= minimum) break;
-					T cost = dual[u] + dual[v] - weight;
-					if (cost >= 2 * cutoff) continue;
-					int b = top(v);
-					if (a == b) continue;
-					if (nodes[b].label != outer) {
-						if (cost < cutoff) relax(u, v, b, cost);
-					} else if (scanned[v]) schedule(cost / 2, u, v);
+				auto scan = [&](int v, T w) {
+					const T cost = dual[u] + dual[v] - w;
+					if (cost >= 2 * cutoff) return;
+					const int b = top(v);
+					if (a == b) return;
+					if (nodes[b].label == outer) {
+						if (scanned[v]) schedule(cost / 2, u, v);
+					} else if (cost < cutoff) {
+						if (mate[nodes[b].base] < 0) cutoff = cost, endpoint = {u, v};
+						else relax(u, v, b, cost);
+					}
+				};
+				if (matrix) {
+					const T *w = matrix + n * u;
+					for (int v = 0; v < n; ++v) if (w[v]) scan(v, 2 * w[v]);
+				} else {
+					for (auto j = start[u]; j < start[u + 1]; ++j) scan(adj[j].v, adj[j].w);
 				}
 			}
 			Link e;
-			if (!pop(e)) {
-				if (cutoff == limit) return false;
-				now = cutoff;
-				e = {initial[at].u, initial[at].v};
-				++at;
-			}
+			if (!pop(e) || now >= cutoff) break;
 			if (e.u < 0) expand(e.v);
 			else if (e.v < 0) grow(e.u);
 			else {
 				int a = top(e.u), b = top(e.v);
-				if (a == b) continue;
-				int root = ancestor(a, b);
-				if (root < 0) {
-					finish();
-					augment(a, b, e);
-					return true;
-				}
-				contract(a, b, e, root);
+				if (a != b) contract(a, b, e, ancestor(a, b));
 			}
 		}
+		now = cutoff;
+		finish();
+		augment(top(endpoint.u), endpoint.v < 0 ? -1 : top(endpoint.v), endpoint);
 	}
-public:
-	template <class Edges>
-	SparseBlossom(int n, const Edges &edges, std::vector<int> &mate, T maximum)
-		: n(n), mate(mate), nodes(2 * n), start(n + 1), adj(2 * edges.size()), group(n), owner(n),
-		  position(n), next(n), heap(n), scanned(n), dual(n, maximum), slack(n), seen(2 * n), limit(maximum) {
-		for (auto &e : edges) ++start[e.u], ++start[e.v];
-		for (int v = 1; v <= n; ++v) start[v] += start[v - 1];
-		for (auto it = edges.rbegin(); it != edges.rend(); ++it) {
-			const auto &e = *it;
-			adj[--start[e.u]] = {e.v, T(e.w) * 2};
-			adj[--start[e.v]] = {e.u, T(e.w) * 2};
-		}
+	void initialize() {
 		for (int v = 0; v < n; ++v) {
 			auto &x = nodes[v];
 			x.base = x.first = x.last = x.group = v;
@@ -1446,7 +1862,43 @@ public:
 			nodes[v + n].parent = -2;
 			available.push_back(v + n);
 		}
-		while (step(edges)) {}
+	}
+public:
+	SparseBlossom(int n, std::vector<int> &mate, std::vector<T> price, const T *matrix)
+		: n(n), mate(mate), nodes(2 * n), group(n), owner(n), position(n), next(n), heap(n),
+		  scanned(n), dual(std::move(price)), slack(n), seen(2 * n) {
+		initialize();
+		for (int v = 0; v < n; ++v) if (mate[v] < 0 && dual[v] > 0) complete(v, matrix);
+	}
+	template <class Edges>
+	SparseBlossom(int n, const Edges &edges, std::vector<int> &mate)
+		: n(n), mate(mate), nodes(2 * n), start(n + 1), adj(2 * edges.size()), group(n), owner(n),
+		  position(n), next(n), heap(n), scanned(n), dual(n), slack(n), seen(2 * n) {
+		for (auto &e : edges) ++start[e.u], ++start[e.v];
+		for (int v = 1; v <= n; ++v) start[v] += start[v - 1];
+		for (auto it = edges.rbegin(); it != edges.rend(); ++it) {
+			const auto &e = *it;
+			adj[--start[e.u]] = {e.v, T(e.w) * 2};
+			adj[--start[e.v]] = {e.u, T(e.w) * 2};
+		}
+		initialize();
+		for (int v = 0; v < n; ++v) if (start[v] != start[v + 1]) dual[v] = adj[start[v]].w / 2;
+		auto seed = [&](int u) {
+			if (scanned[u] || mate[u] >= 0) return;
+			scanned[u] = 1;
+			T best = 0;
+			int v = -1;
+			for (auto j = start[u]; j < start[u + 1]; ++j) {
+				auto [to, w] = adj[j];
+				if (w < best) break;
+				T value = w - dual[to];
+				if (value > best || (value == best && mate[to] < 0)) best = value, v = to;
+			}
+			dual[u] = best;
+			if (v >= 0 && mate[v] < 0) flip({u, v});
+		};
+		for (auto &e : edges) seed(e.u), seed(e.v);
+		for (int v = 0; v < n; ++v) if (mate[v] < 0 && dual[v] > 0) complete(v, nullptr);
 	}
 };
 
@@ -1456,10 +1908,10 @@ void sparse_solve(int n, std::vector<Edge> &edges, std::vector<int> &mate) {
 	stable_radix_sort<10>(edges, [](const Edge &e) { return ~std::uint64_t(e.w); });
 	const std::int64_t maximum = edges.front().w;
 	if (maximum <= std::numeric_limits<std::int32_t>::max() / 16)
-		SparseBlossom<std::int32_t>(n, edges, mate, std::int32_t(maximum));
+		SparseBlossom<std::int32_t>(n, edges, mate);
 	else if (maximum <= std::numeric_limits<std::int64_t>::max() / 16)
-		SparseBlossom<std::int64_t>(n, edges, mate, maximum);
-	else SparseBlossom<__int128_t>(n, edges, mate, maximum);
+		SparseBlossom<std::int64_t>(n, edges, mate);
+	else SparseBlossom<__int128_t>(n, edges, mate);
 }
 }
 
@@ -1489,34 +1941,6 @@ struct DefaultInitAllocator : std::allocator<T> {
 };
 
 
-#line 1 "components/compiler_features.hpp"
-
-
-
-#if defined(__x86_64__) || defined(__i386__)
-#define CP_X86 1
-#else
-#define CP_X86 0
-#endif
-#if CP_X86 && defined(__GNUC__) && !defined(__clang__)
-#define CP_GCC_X86 1
-#else
-#define CP_GCC_X86 0
-#endif
-#if CP_X86 && (defined(__GNUC__) || defined(__clang__))
-#define CP_GNU_X86 1
-#else
-#define CP_GNU_X86 0
-#endif
-#if CP_GCC_X86 && defined(__linux__) && defined(__x86_64__)
-#define CP_GCC_LINUX64 1
-#else
-#define CP_GCC_LINUX64 0
-#endif
-
-
-#line 11 "components/weighted_blossom.hpp"
-#include <span>
 #line 14 "components/weighted_blossom.hpp"
 
 namespace weighted_matching_detail {
@@ -1759,9 +2183,162 @@ public:
 }
 
 
-#line 11 "graph/general_weighted_matching.hpp"
+#line 1 "components/weighted_matching_assignment.hpp"
+
+
+
+#line 9 "components/weighted_matching_assignment.hpp"
+
+namespace weighted_matching_detail {
+
+inline constexpr int assignment_size = 512;
+inline constexpr int assignment_weight = std::numeric_limits<int>::max() / (4 * assignment_size);
+
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::optimize("O3")]]
+#if defined(__AVX512F__)
+[[gnu::target("prefer-vector-width=512")]]
+#endif
+#endif
+inline std::vector<int> assignment(int n, const int *matrix, std::vector<int> &mate, bool dense) {
+	constexpr int scale = assignment_size, inf = std::numeric_limits<int>::max();
+	std::vector<int> row(n), col(n);
+	auto best = [&](int i, const int *price) {
+		const int *w = matrix + i * n;
+		int ans = 0;
+		for (int j = 0; j < n; ++j) ans = std::max(ans, w[j] - price[j]);
+		return ans;
+	};
+	if (dense) {
+		int sum = 0;
+		for (int i = 0; i < n; ++i) {
+			const int *w = matrix + i * n;
+			col[i] = std::accumulate(w, w + n, 0) / n;
+			sum += col[i];
+		}
+		const int avg = sum / n;
+		auto [low, high] = std::minmax_element(col.begin(), col.end());
+		const bool spread = *high - *low > avg / 5;
+		for (int &v : col) v = std::clamp(avg / 2 + (spread ? 3 * (v - avg) / 2 : 0), 0, assignment_weight);
+	}
+	for (int pass = 0; pass < 10; ++pass) {
+		row.swap(col);
+		for (int i = 0; i < n; ++i) col[i] = (row[i] + best(i, row.data())) / 2;
+	}
+	for (int i = 0; i < n; ++i) row[i] = best(i, col.data());
+
+	std::vector<int> match(n, -1), rev(n, -1), unmatched(n);
+	std::iota(unmatched.begin(), unmatched.end(), 0);
+	for (int step = 0; step < 4 * n && !unmatched.empty(); ++step) {
+		const int i = unmatched.back();
+		unmatched.pop_back();
+		const int *w = matrix + n * i;
+		int top = 0;
+		for (int v = 0; v < n; ++v) top = std::max(top, (w[v] - col[v]) * scale + v);
+		row[i] = top / scale;
+		if (top < scale) continue;
+		const int j = top % scale;
+		const int old = std::exchange(col[j], w[j]);
+		const int second = best(i, col.data());
+		col[j] = w[j] - second;
+		if (rev[j] >= 0) {
+			if (col[j] == old) continue;
+			match[rev[j]] = -1;
+			unmatched.push_back(rev[j]);
+		}
+		row[i] = second;
+		match[i] = j;
+		rev[j] = i;
+	}
+
+	std::vector<int> order(n), dist(n), from(n), packed(n);
+	std::vector<std::pair<int, int>> visited;
+	for (int pass = 0; pass < 2; ++pass) {
+		int low = 0, high = n;
+		for (int j = 0; j < n; ++j) {
+			const int rank = rev[j] < 0 ? low++ : --high;
+			order[rank] = j;
+			packed[j] = col[j] * scale + rank;
+		}
+		for (int root = 0; root < n; ++root) if (match[root] < 0 && row[root]) {
+			visited.clear();
+			std::fill(dist.begin(), dist.end(), inf);
+			int end = root, limit = row[root], i = root, d = 0, j = -1;
+			for (;;) {
+				const int price = d + row[i];
+				if (price < limit) limit = price, end = i;
+				unsigned least = inf;
+				const int *w = matrix + i * n;
+				int *__restrict distance = dist.data(), *__restrict source = from.data();
+				const int *__restrict cost = packed.data();
+				for (int v = 0; v < n; ++v) {
+					const int cand = (price - w[v]) * scale + cost[v];
+					source[v] = cand < distance[v] ? i : source[v];
+					distance[v] = std::min(cand, distance[v]);
+					least = std::min(least, unsigned(distance[v]));
+				}
+				d = int(least) / scale;
+				if (d >= limit) { d = limit; break; }
+				const int index = int(least) % scale, v = order[index];
+				if (index < low) {
+					j = v;
+					const int last = order[--low];
+					packed[v] += low - index;
+					packed[last] -= low - index;
+					std::swap(order[index], order[low]);
+					break;
+				}
+				visited.emplace_back(v, d);
+				dist[v] = -1;
+				i = rev[v];
+			}
+			row[root] -= d;
+			for (auto [v, t] : visited) {
+				row[rev[v]] -= d - t;
+				col[v] += d - t;
+				packed[v] += (d - t) * scale;
+			}
+			if (j < 0) {
+				if (end == root) continue;
+				j = std::exchange(match[end], -1);
+			}
+			do {
+				i = rev[j] = from[j];
+				j = std::exchange(match[i], j);
+			} while (i != root);
+		}
+		row.swap(col);
+		match.swap(rev);
+	}
+
+	unmatched.clear();
+	for (int i = 0; i < n; ++i) {
+		if (rev[i] < 0) unmatched.push_back(i);
+		row[i] += col[i];
+	}
+	for (int &v : match) if (v < 0) v = unmatched.back(), unmatched.pop_back();
+	for (int start = 0; start < n; ++start) if (match[start] >= 0) {
+		int last = start;
+		for (int u = match[start]; u != start; u = match[u])
+			if (row[u] < row[last]) last = u;
+		int u = match[last];
+		match[last] = -1;
+		while (u != last) {
+			const int v = std::exchange(match[u], -1);
+			if (matrix[u * n + v]) mate[u] = v, mate[v] = u;
+			if (v == last) break;
+			u = std::exchange(match[v], -1);
+		}
+	}
+	return row;
+}
+
+}
+
+
+#line 12 "graph/general_weighted_matching.hpp"
 #include <deque>
-#line 16 "graph/general_weighted_matching.hpp"
+#line 17 "graph/general_weighted_matching.hpp"
 
 class GeneralWeightedMatching {
 public:
@@ -1778,9 +2355,9 @@ private:
 		std::deque<Record> records;
 		explicit Index(int n) : root(n) {}
 	};
-	static constexpr int matrix_limit = 512;
+	static constexpr int matrix_limit = weighted_matching_detail::assignment_size;
 	int n;
-	std::vector<weight_type> weights;
+	std::vector<int> weights;
 	std::unique_ptr<Index> index;
 	std::size_t count = 0, at_maximum = 0;
 	weight_type maximum = 0;
@@ -1850,6 +2427,20 @@ private:
 
 	static constexpr int sparse_limit = 96;
 
+	static bool use_assignment(int n, std::size_t m, weight_type maximum) {
+		return n >= sparse_limit && n <= matrix_limit && maximum <= weighted_matching_detail::assignment_weight &&
+			m * 32 >= std::size_t(n) * n;
+	}
+
+	static void assign(int n, std::size_t m, const std::vector<int> &weights, std::vector<int> &mate) {
+		auto price = weighted_matching_detail::assignment(n, weights.data(), mate, m * 8 >= std::size_t(n) * n * 3);
+		for (int i = 0; i < n; ++i) if (mate[i] < 0 && price[i] > 0) {
+			weighted_matching_detail::SparseBlossom<int>(n, mate, std::move(price), weights.data());
+			break;
+		}
+	}
+
+
 	static void solve(int n, std::vector<Edge> &edges, std::vector<int> &mate) {
 		if (edges.size() <= std::size_t(n)) return pseudoforest(n, edges, mate);
 		weight_type lo = edges.front().w, hi = lo;
@@ -1862,10 +2453,22 @@ private:
 			mate.swap(graph.mate);
 			return;
 		}
+		if (use_assignment(n, edges.size(), hi)) {
+			std::vector<int> matrix(n * n);
+			for (auto [u, v, w] : edges) matrix[u * n + v] = matrix[v * n + u] = int(w);
+			return assign(n, edges.size(), matrix, mate);
+		}
 		if (n >= sparse_limit) return weighted_matching_detail::sparse_solve(n, edges, mate);
 		std::vector<weight_type> matrix(std::size_t(n) * n);
 		for (auto [u, v, w] : edges) matrix[std::size_t(u) * n + v] = matrix[std::size_t(v) * n + u] = w;
 		dense(n, matrix, hi, mate);
+	}
+
+	weight_type matrix_weight(int u, int v) const {
+		if (u > v) std::swap(u, v);
+		const int hi = weights[u * n + v], lo = weights[v * n + u];
+		if (hi >= 0) return hi;
+		return (weight_type(hi & std::numeric_limits<int>::max()) << 32) | unsigned(lo);
 	}
 
 	void components() {
@@ -1888,9 +2491,11 @@ private:
 		auto each = [&](int u, const auto &visit) {
 			if (index) {
 				for (std::size_t j = start[u]; j < start[u + 1]; ++j) visit(adj[j].first, adj[j].second);
-			} else {
-				const weight_type *row = weights.data() + std::size_t(u) * n;
+			} else if (maximum <= std::numeric_limits<int>::max()) {
+				const int *row = weights.data() + n * u;
 				for (int v = 0; v < n; ++v) if (row[v]) visit(v, row[v]);
+			} else {
+				for (int v = 0; v < n; ++v) if (auto w = matrix_weight(u, v)) visit(v, w);
 			}
 		};
 		std::fill(mate.begin(), mate.end(), -1);
@@ -1909,10 +2514,17 @@ private:
 				});
 			const int k = int(vertices.size());
 			if (k <= 1) continue;
-			if (k == n && n < sparse_limit && at_maximum != count && count > std::size_t(n)) {
-				dense(n, weights, maximum, mate);
+			if (k == n && !index && at_maximum != count && count > std::size_t(n) &&
+				(n < sparse_limit || use_assignment(n, count, maximum))) {
+				if (n >= sparse_limit) assign(n, count, weights, mate);
+				else {
+					std::vector<weight_type> wide(n * n);
+					for (int u = 0; u < n; ++u)
+						for (int v = 0; v < n; ++v) wide[u * n + v] = matrix_weight(u, v);
+					dense(n, wide, maximum, mate);
+				}
 				for (int u = 0; u < n; ++u) if (u < mate[u]) {
-					total += weights[std::size_t(u) * n + mate[u]];
+					total += matrix_weight(u, mate[u]);
 					++cardinality;
 				}
 				return;
@@ -1952,12 +2564,18 @@ public:
 		vertex(u); vertex(v);
 		if (u == v || weight <= 0) return;
 		if (n > matrix_limit) return add_sparse(u, v, weight);
-		auto &current = weights[std::size_t(u) * n + v];
+		if (u > v) std::swap(u, v);
+		auto &hi = weights[u * n + v], &lo = weights[v * n + u];
+		const auto current = hi >= 0 ? weight_type(hi) : matrix_weight(u, v);
 		if (weight <= current) return;
 		count += current == 0;
 		if (weight > maximum) maximum = weight, at_maximum = 1;
 		else at_maximum += weight == maximum;
-		current = weights[std::size_t(v) * n + u] = weight;
+		if (weight <= std::numeric_limits<int>::max()) hi = lo = int(weight);
+		else {
+			hi = int(weight >> 32) | std::numeric_limits<int>::min();
+			lo = int(weight);
+		}
 		built = false;
 	}
 	total_type build() {
@@ -1998,12 +2616,7 @@ int main() {
 	int n = 0, m = 0;
 	in.read(n), in.read(m);
 	GeneralWeightedMatching graph(n);
-	while (m--) {
-		int u = 0, v = 0;
-		std::int64_t weight = 0;
-		in.read(u), in.read(v), in.read(weight);
-		graph.add_edge(u, v, weight);
-	}
+	read_unsigned_records<3>(in, m, [&](unsigned u, unsigned v, unsigned w) { graph.add_edge(u, v, w); });
 	auto weight = graph.build();
 	out.write(graph.matching_size()); out.write(' '); out.println(weight);
 	for (auto [u, v] : graph.edges()) { out.write(u); out.write(' '); out.println(v); }
