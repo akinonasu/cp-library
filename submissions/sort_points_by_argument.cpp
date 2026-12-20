@@ -100,10 +100,11 @@ void sort_by_key(std::vector<T> &values, Key key) {
 #include <cmath>
 #line 7 "geometry/point.hpp"
 #include <istream>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <ostream>
-#line 12 "geometry/point.hpp"
+#line 13 "geometry/point.hpp"
 
 namespace geometry {
 using Real = long double;
@@ -119,6 +120,21 @@ template<class T> struct Scalar {
 	static constexpr bool exact = integer<T>;
 	using Wide = std::conditional_t<integer<T>, __int128_t, Real>;
 };
+template<class T>
+std::istream& read_coordinates(std::istream& in, T& x, T& y) {
+	if constexpr (std::is_same_v<T, char> || std::is_same_v<T, signed char> || std::is_same_v<T, wchar_t>) {
+		auto read = [&](T& v) {
+			long long value;
+			if (in >> value) {
+				if (value < std::numeric_limits<T>::lowest() || value > std::numeric_limits<T>::max()) in.setstate(std::ios::failbit);
+				else v = T(value);
+			}
+		};
+		read(x);
+		if (in) read(y);
+		return in;
+	} else return in >> x >> y;
+}
 }
 template<class T>
 using wide_t = typename point_detail::Scalar<T>::Wide;
@@ -132,7 +148,7 @@ struct Point {
 	template<class U> explicit constexpr Point(const Point<U>& p) : x(static_cast<T>(p.x)), y(static_cast<T>(p.y)) {}
 	constexpr bool operator==(const Point&) const = default;
 	constexpr bool operator<(const Point& p) const { return x < p.x || (x == p.x && y < p.y); }
-	constexpr Point operator-() const { return {-x, -y}; }
+	constexpr Point operator-() const { return {T(-x), T(-y)}; }
 	constexpr Point& operator+=(const Point& p) { x += p.x; y += p.y; return *this; }
 	constexpr Point& operator-=(const Point& p) { x -= p.x; y -= p.y; return *this; }
 	constexpr Point& operator*=(T c) { x *= c; y *= c; return *this; }
@@ -142,8 +158,11 @@ struct Point {
 	friend constexpr Point operator*(Point p, T c) { p *= c; return p; }
 	friend constexpr Point operator*(T c, Point p) { p *= c; return p; }
 	friend constexpr Point operator/(Point p, T c) { p /= c; return p; }
-	friend std::istream& operator>>(std::istream& in, Point& p) { return in >> p.x >> p.y; }
-	friend std::ostream& operator<<(std::ostream& out, const Point& p) { return out << p.x << ' ' << p.y; }
+	friend std::istream& operator>>(std::istream& in, Point& p) { return point_detail::read_coordinates(in, p.x, p.y); }
+	friend std::ostream& operator<<(std::ostream& out, const Point& p) {
+		if constexpr (integer<T>) return out << +p.x << ' ' << +p.y;
+		else return out << p.x << ' ' << p.y;
+	}
 };
 
 using IPoint = Point<std::int64_t>;
@@ -200,7 +219,7 @@ constexpr bool almost_equal(Point<T> a, Point<T> b, Real eps = epsilon) {
 	else return a == b;
 }
 template<class T>
-constexpr Point<T> rotate90(Point<T> p) { return {-p.y, p.x}; }
+constexpr Point<T> rotate90(Point<T> p) { return {T(-p.y), p.x}; }
 template<class T>
 Real argument(Point<T> p) { return std::atan2(Real(p.y), Real(p.x)); }
 template<class T>
