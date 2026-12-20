@@ -434,6 +434,7 @@
 | `math/multiplicative_divisors.hpp` | 約数ごとの乗法的関数の値 | [使い方](docs/multiplicative_divisors.md) |
 | `math/divisor_transform.hpp` | 約数包除（約数・倍数のゼータ変換・メビウス変換） | [使い方](docs/divisor_transform.md) |
 | `math/is_prime.hpp` | 素数判定 | [使い方](docs/is_prime.md) |
+| `math/is_prime_batch.hpp` | 複数の整数の素数判定 | [使い方](docs/is_prime_batch.md) |
 | `math/is_prime_light.hpp` | 軽量版の素数判定 | [使い方](docs/is_prime_light.md) |
 | `math/prime_sieve.hpp` | 素数列挙・間引き列挙 | [使い方](docs/prime_sieve.md) |
 | `math/prime_count.hpp` | 上限以下の素数の個数 | [使い方](docs/prime_count.md) |
@@ -750,6 +751,7 @@
 | `components/field_base.hpp` | 汎用型の体の演算 | [使い方](docs/field_base.md) |
 | `components/is_prime_core.hpp` | 素数判定の共通処理 | [使い方](docs/is_prime_core.md) |
 | `components/is_prime_bases.hpp` | 素数判定の基数表 | [使い方](docs/is_prime_bases.md) |
+| `components/is_prime_batch_bases.hpp` | 一括素数判定の基数表 | [使い方](docs/is_prime_batch_bases.md) |
 | `components/matrix_core.hpp` | 行列の共通クラス | [使い方](docs/matrix_core.md) |
 | `components/matrix_base_arithmetic.hpp` | 行列の基本演算 | [使い方](docs/matrix_base_arithmetic.md) |
 | `components/matrix_series.hpp` | 行列累乗和の二分法 | [使い方](docs/matrix_series.md) |
