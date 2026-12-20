@@ -44,10 +44,8 @@ Location contains(const std::vector<Point<T>> &polygon, Point<T> p, Real eps = e
 	for (std::size_t i = 0; i < polygon.size(); ++i) {
 		const auto &a = polygon[i], &b = polygon[(i + 1) % polygon.size()];
 		if (on_segment(Segment<T>{a, b}, p, eps)) return Location::boundary;
-		int ay = sign(wide_t<T>(a.y) - p.y, eps), by = sign(wide_t<T>(b.y) - p.y, eps);
-		int turn = orientation(a, b, p, eps);
-		if (ay <= 0 && by > 0 && turn > 0) ++winding;
-		if (ay > 0 && by <= 0 && turn < 0) --winding;
+		if (a.y <= p.y && p.y < b.y && orientation(a, b, p, 0) > 0) ++winding;
+		if (b.y <= p.y && p.y < a.y && orientation(a, b, p, 0) < 0) --winding;
 	}
 	return winding ? Location::inside : Location::outside;
 }
