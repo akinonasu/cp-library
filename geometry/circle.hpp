@@ -142,15 +142,11 @@ inline std::optional<std::vector<Line<Real>>> common_tangents(const Circle &a, c
 	if (!d) return std::vector<Line<Real>>{};
 	std::vector<Line<Real>> result;
 	result.reserve(4);
-	Real scale = std::max({Real(1), d, b.radius});
+	Real scale = std::max({Real(1), d, b.radius, std::abs(a.center.x), std::abs(a.center.y)});
 	if (!b.radius) return std::vector<Line<Real>>{Line<Real>{a.center, b.center}};
-	if (!a.radius) {
-		for (FPoint q : tangent_points(b, a.center, eps))
-			result.push_back({q, q + circle_detail::perpendicular((q - b.center) / b.radius) * scale});
-		return result;
-	}
 	FPoint unit = v / d;
 	for (int side : {1, -1}) {
+		if (!a.radius && side == -1) break;
 		Real gap = side == 1 ? circle_detail::inner_gap(a.radius, b.radius, d) : (d - b.radius) - a.radius;
 		if (gap < -eps) continue;
 		Real along = gap <= eps ? -side : (a.radius - side * b.radius) / d;
@@ -158,6 +154,10 @@ inline std::optional<std::vector<Line<Real>>> common_tangents(const Circle &a, c
 		for (int direction : {1, -1}) {
 			FPoint normal = unit * along + circle_detail::perpendicular(unit) * (height * direction);
 			FPoint p = a.center + normal * a.radius;
+			if (a.radius && p.x == a.center.x && std::abs(normal.y) * scale >= a.radius)
+				p.y = a.center.y + a.radius / normal.y;
+			else if (a.radius && p.y == a.center.y && std::abs(normal.x) * scale >= a.radius)
+				p.x = a.center.x + a.radius / normal.x;
 			result.push_back({p, p + circle_detail::perpendicular(normal) * scale});
 			if (!height) break;
 		}

@@ -92,6 +92,19 @@ void primitive_cases() {
 	assert(pair && pair->size() == 2 && near((*pair)[0], {0.5L, -r}) && near((*pair)[1], {0.5L, r}));
 	auto lines = common_tangents(c, Circle{{r, 0}, r});
 	assert(lines && lines->size() == 2 && (*lines)[0].a != (*lines)[1].a);
+	for (int direction = 0; direction < 2; ++direction) {
+		FPoint center = direction ? FPoint(0, r) : FPoint(r, 0);
+		FPoint delta = direction ? FPoint(1, 0) : FPoint(0, 1);
+		for (int k : {1, 2}) {
+			FPoint p = center + delta * k;
+			auto tangents = common_tangents(Circle{center, 1}, Circle{p, 0});
+			assert(tangents && tangents->size() == std::size_t(k));
+			for (auto line : *tangents) {
+				assert(line.a != line.b && near(distance(line, center), 1));
+				assert(near(distance(line, p), 0));
+			}
+		}
+	}
 }
 
 CircleRelation exact_relation(IPoint a, int ra, IPoint b, int rb) {
