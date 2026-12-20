@@ -2,6 +2,7 @@
 #define KRUSKAL_HPP
 
 #include "../data_structure/dsu.hpp"
+#include "../components/integer_arithmetic.hpp"
 #include "../components/radix_sort.hpp"
 #include <algorithm>
 #include <cassert>
@@ -32,19 +33,17 @@ class Kruskal {
 
   private:
 	std::vector<Edge> edges_;
-	static void add_cost(Sum &sum, Cost value) {
-		if constexpr (std::numeric_limits<Cost>::is_integer) {
-#if defined(__GNUC__) || defined(__clang__)
-			Sum next;
-			if (__builtin_add_overflow(sum, value, &next)) throw std::overflow_error("Kruskal cost");
-			sum = next;
-#else
-			if ((value > 0 && sum > std::numeric_limits<Sum>::max() - value) ||
-				(std::numeric_limits<Cost>::is_signed && value < 0 && sum < std::numeric_limits<Sum>::lowest() - value))
-				throw std::overflow_error("Kruskal cost");
-			sum += value;
-#endif
-		} else sum += value;
+	static void add_cost(Sum &sum, const Cost &value) {
+		if constexpr (integer_arithmetic_detail::integer<Sum>) sum = integer_arithmetic_detail::add(sum, Sum(value));
+		else {
+			Sum weight(value);
+			if constexpr (std::numeric_limits<Sum>::is_integer && std::numeric_limits<Sum>::is_bounded) {
+				if ((weight > 0 && sum > std::numeric_limits<Sum>::max() - weight) ||
+					(weight < 0 && sum < std::numeric_limits<Sum>::lowest() - weight))
+					throw std::overflow_error("Kruskal cost");
+			}
+			sum += weight;
+		}
 	}
 
   public:
