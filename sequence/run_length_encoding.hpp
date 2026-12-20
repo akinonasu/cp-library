@@ -5,7 +5,10 @@
 #include <cstdint>
 #include <limits>
 #include <functional>
+#pragma push_macro("all")
+#undef all
 #include <ranges>
+#pragma pop_macro("all")
 #include <utility>
 #include <vector>
 

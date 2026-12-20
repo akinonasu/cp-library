@@ -6,7 +6,10 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#pragma push_macro("all")
+#undef all
 #include <ranges>
+#pragma pop_macro("all")
 #include <type_traits>
 #include <utility>
 #include <vector>
