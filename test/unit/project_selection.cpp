@@ -170,17 +170,15 @@ void flipped_cases() {
 				bool x = value != flipped[u], y = (value != (op == 2 || op == 5)) != flipped[v];
 				Wide cost = op == 2 || op == 5 ? Wide(c) : -Wide(c);
 				problem.add_cost_if(u, v, x, y, cost);
-				std::array<Wide, 4> table{};
+				auto &table = model.pairs.emplace_back(u, v).cost;
 				table[2 * int(x) + int(y)] = cost;
-				model.pairs.push_back({u, v, table});
 			} else if (op <= 7) {
 				Cost d = number();
 				std::array<Cost, 4> encoded{a, Cost(a + b), Cost(a + d + c), Cost(a + b + d)};
-				std::array<Wide, 4> table;
+				auto &table = model.pairs.emplace_back(u, v).cost;
 				for (int x = 0; x < 2; ++x) for (int y = 0; y < 2; ++y)
 					table[2 * x + y] = encoded[2 * (x != flipped[u]) + (y != flipped[v])];
 				problem.add_pair_cost(u, v, table[0], table[1], table[2], table[3]);
-				model.pairs.push_back({u, v, table});
 			} else if (op <= 11) {
 				bool same = op == 8 || op == 10;
 				bool profit = op >= 10;
@@ -270,13 +268,23 @@ void exhaustive_flipped_pairs() {
 				}
 			}
 		for (int pattern = 0; pattern < 4; ++pattern) {
-			if (bool((pattern ^ flip) & 2) == bool((pattern ^ flip) & 1)) continue;
+			bool same = bool((pattern ^ flip) & 2) == bool((pattern ^ flip) & 1);
+			Wide cost = std::numeric_limits<std::int64_t>::max();
+			if (same) cost = -cost;
 			for (int state = 0; state < 4; ++state) {
 				ProjectSelection<> problem(2, flipped);
-				problem.forbid(0, 1, pattern & 2, pattern & 1);
 				problem.force(0, state & 2), problem.force(1, state & 1);
+				problem.add_cost_if(0, 1, pattern & 2, pattern & 1, cost);
+				assert(problem.solve()->cost == (state == pattern ? cost : 0));
+				if (same) continue;
+				problem.forbid(0, 1, pattern & 2, pattern & 1);
 				assert(bool(problem.solve()) == (state != pattern));
 			}
+		}
+		for (Wide c : {std::numeric_limits<Wide>::lowest(), std::numeric_limits<Wide>::max()}) {
+			ProjectSelection<> problem(2, flipped);
+			problem.add_pair_cost(0, 1, c, c, c, c);
+			assert(problem.solve()->cost == c);
 		}
 	}
 }
