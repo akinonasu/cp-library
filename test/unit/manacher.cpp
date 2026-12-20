@@ -58,6 +58,15 @@ int main() {
 	assert(Manacher("aba").size() == 3);
 	assert((palindrome_lengths("aba") == std::vector<int>{1, 0, 3, 0, 1}));
 	assert(palindrome_lengths("").empty());
+	Manacher rebuilt("aaaa");
+	auto expected = palindrome_lengths(rebuilt.odd);
+	rebuilt.build(rebuilt.odd);
+	assert(rebuilt.lengths() == expected);
+	rebuilt.build("baaa");
+	auto part = std::span<const int>(rebuilt.even).first(3);
+	expected = palindrome_lengths(part);
+	rebuilt.build(part);
+	assert(rebuilt.lengths() == expected);
 	empty.build("abba");
 	assert(empty.even[2] == 2);
 	empty.build("");
