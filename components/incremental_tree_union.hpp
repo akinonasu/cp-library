@@ -77,17 +77,16 @@ public:
 		reset();
 	}
 	void reset() {
-		for (std::size_t v = 0; v < nodes.size(); ++v) {
-			int index = static_cast<int>(v);
-			nodes[v] = {.group = index, .last = index, .top = index};
-		}
+		for (const auto &block : blocks)
+			for (int i = 0; i < block.size; ++i) nodes[block.vertices[i]].block = -1;
+		nodes[0] = {.group = 0, .last = 0, .top = 0};
 		blocks.clear();
 		blocks.emplace_back(-1);
 		append(0, 0, true);
 	}
 	void grow(int p, int v) {
 		assert(nodes[v].block < 0);
-		nodes[v].parent = p;
+		nodes[v] = {.parent = p, .group = v, .last = v, .top = v};
 		int id = nodes[p].block;
 		append(id, v, true);
 		if (blocks[id].size == capacity) split(id);
