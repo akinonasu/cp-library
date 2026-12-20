@@ -1,6 +1,7 @@
 #ifndef RECTANGLE_ADD_RECTANGLE_SUM_HPP
 #define RECTANGLE_ADD_RECTANGLE_SUM_HPP
 
+#include "../components/radix_sort.hpp"
 #include "../components/rectangle_sum_polynomial.hpp"
 #include <algorithm>
 #include <cassert>
@@ -20,35 +21,52 @@ class RectangleAddRectangleSum {
 	std::vector<std::pair<Coordinate, Coordinate>> points_;
 	std::vector<Coordinate> xs_, ys_;
 	std::vector<std::size_t> offsets_;
-	std::vector<std::uint32_t> parents_;
+	std::vector<std::uint32_t> parents_, buckets_;
 	std::vector<Node> tree_;
+	Coordinate low_{}, high_{};
+	int bits_ = 0;
 	bool built_ = false;
+	static constexpr std::size_t group = 8;
+	static std::size_t common_prefix(std::size_t a, std::size_t b) {
+		return a & (~std::size_t(0) << std::bit_width(a ^ b));
+	}
+	std::uint64_t key(Coordinate y) const {
+		return std::uint64_t(std::clamp(y, low_, high_)) - std::uint64_t(low_);
+	}
+	int bucket_shift(std::size_t size) const {
+		return std::max(0, bits_ - int(std::bit_width(size / (2 * group))) + 1);
+	}
+	std::size_t y_rank(std::size_t i, Coordinate y) const {
+		std::size_t start = offsets_[i] + 1, size = offsets_[i + 1] - start;
+		auto begin = ys_.data() + start;
+		if (size < 4 * group) return std::lower_bound(begin, begin + size, y) - begin;
+		std::size_t k = key(y) >> bucket_shift(size);
+		const auto *bucket = buckets_.data() + start / group + k;
+		return std::lower_bound(begin + bucket[0], begin + bucket[1], y) - begin;
+	}
 	void add_edge(Coordinate x, Coordinate down, Coordinate up, const Value &value) {
 		auto found = std::lower_bound(xs_.begin(), xs_.end(), x);
 		assert(found != xs_.end() && *found == x);
 		Node low = Node::corner(Value(x), Value(down), value), high = Node::corner(Value(x), Value(up), Value{} - value), both = low;
 		both += high;
 		std::size_t i = std::size_t(found - xs_.begin()) + 1;
-		auto begin = ys_.begin() + offsets_[i] + 1, end = ys_.begin() + offsets_[i + 1];
-		auto lower = std::lower_bound(begin, end, down), upper = std::lower_bound(begin, end, up);
-		assert(lower != end && *lower == down && upper != end && *upper == up);
-		std::size_t a = lower - begin + 1, b = upper - begin + 1;
+		std::size_t a = y_rank(i, down) + 1, b = y_rank(i, up) + 1;
+		assert(offsets_[i] + b < offsets_[i + 1] && ys_[offsets_[i] + a] == down && ys_[offsets_[i] + b] == up);
 		for (; i <= xs_.size(); i += i & -i) {
 			std::size_t next_a = parents_[offsets_[i] + a], next_b = parents_[offsets_[i] + b];
 			std::size_t size = offsets_[i + 1] - offsets_[i] - 1;
-			while (a != b && (a <= size || b <= size)) {
-				if (a < b) { tree_[offsets_[i] + a] += low; a += a & -a; }
-				else { tree_[offsets_[i] + b] += high; b += b & -b; }
-			}
-			for (; a <= size; a += a & -a) tree_[offsets_[i] + a] += both;
+			std::size_t common = std::min(size + 1, -common_prefix(-a, -b));
+			Node *row = tree_.data() + offsets_[i];
+			for (; a < common; a += a & -a) row[a] += low;
+			for (; b < common; b += b & -b) row[b] += high;
+			for (; a <= size; a += a & -a) row[a] += both;
 			a = next_a; b = next_b;
 		}
 	}
 	Node prefix(Coordinate x, Coordinate y) const {
 		Node result;
 		for (std::size_t i = std::lower_bound(xs_.begin(), xs_.end(), x) - xs_.begin(); i; i &= i - 1) {
-			auto begin = ys_.begin() + offsets_[i] + 1, end = ys_.begin() + offsets_[i + 1];
-			for (std::size_t j = std::lower_bound(begin, end, y) - begin; j; j &= j - 1)
+			for (std::size_t j = y_rank(i, y); j; j &= j - 1)
 				result += tree_[offsets_[i] + j];
 		}
 		return result;
@@ -58,14 +76,13 @@ class RectangleAddRectangleSum {
 		Node low, high;
 		Value weight{}, offset{};
 		for (; i != stop; i &= i - 1) {
-			auto begin = ys_.begin() + offsets_[i] + 1, end = ys_.begin() + offsets_[i + 1];
-			std::size_t a = std::lower_bound(begin, end, down) - begin, b = std::lower_bound(begin, end, up) - begin;
-			while (a != b) {
-				if (a < b) { high += tree_[offsets_[i] + b]; b &= b - 1; }
-				else { low += tree_[offsets_[i] + a]; a &= a - 1; }
-			}
+			std::size_t a = y_rank(i, down), b = y_rank(i, up);
+			std::size_t common = common_prefix(a, b);
+			const Node *row = tree_.data() + offsets_[i];
+			for (; a != common; a &= a - 1) low += row[a];
+			for (; b != common; b &= b - 1) high += row[b];
 			for (; a; a &= a - 1) {
-				const auto &node = tree_[offsets_[i] + a];
+				const auto &node = row[a];
 				weight += node.weight; offset += node.x;
 			}
 		}
@@ -75,18 +92,16 @@ class RectangleAddRectangleSum {
 	Value common_strip(std::size_t i, Coordinate down, Coordinate up) const {
 		Value low_weight{}, low_y{}, high_weight{}, high_y{}, common_weight{};
 		for (; i; i &= i - 1) {
-			auto begin = ys_.begin() + offsets_[i] + 1, end = ys_.begin() + offsets_[i + 1];
-			std::size_t a = std::lower_bound(begin, end, down) - begin, b = std::lower_bound(begin, end, up) - begin;
-			while (a != b) {
-				if (a < b) {
-					const auto &node = tree_[offsets_[i] + b];
-					high_weight += node.weight; high_y += node.y; b &= b - 1;
-				} else {
-					const auto &node = tree_[offsets_[i] + a];
-					low_weight += node.weight; low_y += node.y; a &= a - 1;
-				}
+			std::size_t a = y_rank(i, down), b = y_rank(i, up);
+			std::size_t common = common_prefix(a, b);
+			const Node *row = tree_.data() + offsets_[i];
+			for (; a != common; a &= a - 1) {
+				low_weight += row[a].weight; low_y += row[a].y;
 			}
-			for (; a; a &= a - 1) common_weight += tree_[offsets_[i] + a].weight;
+			for (; b != common; b &= b - 1) {
+				high_weight += row[b].weight; high_y += row[b].y;
+			}
+			for (; a; a &= a - 1) common_weight += row[a].weight;
 		}
 		Value lower(down), upper(up);
 		return high_weight * upper - high_y - low_weight * lower + low_y + common_weight * (upper - lower);
@@ -101,7 +116,11 @@ class RectangleAddRectangleSum {
 		points_.emplace_back(right, down); points_.emplace_back(right, up);
 	}
 	void build() {
-		std::sort(points_.begin(), points_.end());
+		if (points_.size() < 2048) std::sort(points_.begin(), points_.end());
+		else if (!std::is_sorted(points_.begin(), points_.end())) {
+			radix_sort_detail::sort_by_key<11>(points_, [](const auto &p) { return p.second; });
+			radix_sort_detail::sort_by_key<11>(points_, [](const auto &p) { return p.first; });
+		}
 		points_.erase(std::unique(points_.begin(), points_.end()), points_.end());
 		xs_.clear();
 		{
@@ -112,7 +131,14 @@ class RectangleAddRectangleSum {
 				if (xs_.empty() || xs_.back() != x) xs_.push_back(x);
 				ordered.push_back({y, static_cast<std::uint32_t>(xs_.size())});
 			}
-			std::sort(ordered.begin(), ordered.end(), [](const Point &a, const Point &b) { return a.y < b.y; });
+			if (ordered.size() < 2048) std::sort(ordered.begin(), ordered.end(), [](const Point &a, const Point &b) { return a.y < b.y; });
+			else radix_sort_detail::sort_by_key<11>(ordered, [](const Point &p) { return p.y; });
+			if (!ordered.empty()) {
+				std::size_t margin = ordered.size() / 128;
+				low_ = ordered[margin].y;
+				high_ = ordered[ordered.size() - 1 - margin].y;
+				bits_ = int(std::bit_width(key(high_)));
+			}
 			std::vector<std::uint32_t> count(xs_.size() + 1);
 			std::vector<Coordinate> last(xs_.size() + 1);
 			auto visit = [&](auto write) {
@@ -134,6 +160,20 @@ class RectangleAddRectangleSum {
 				ys_[position] = y;
 				parents_[position] = parent <= xs_.size() ? count[parent] + (!count[parent] || last[parent] != y) : 0;
 			});
+		}
+		buckets_.resize(ys_.size() / group);
+		for (std::size_t i = 1; i <= xs_.size(); ++i) {
+			std::size_t start = offsets_[i] + 1, size = offsets_[i + 1] - start;
+			if (size < 4 * group) continue;
+			int step = bucket_shift(size);
+			std::size_t limit = std::size_t(1) << (bits_ - step);
+			auto *bucket = buckets_.data() + start / group;
+			std::size_t j = 0;
+			for (std::size_t k = 0; k < size; ++k) {
+				auto b = key(ys_[start + k]) >> step;
+				while (j <= b) bucket[j++] = k;
+			}
+			while (j <= limit) bucket[j++] = size;
 		}
 		tree_.assign(ys_.size(), Node{});
 		built_ = true;
@@ -158,7 +198,7 @@ class RectangleAddRectangleSum {
 			return prefix_sum(right, up) - prefix_sum(left, up) - prefix_sum(right, down) + prefix_sum(left, down);
 		std::size_t a = std::lower_bound(xs_.begin(), xs_.end(), left) - xs_.begin();
 		std::size_t b = std::lower_bound(xs_.begin(), xs_.end(), right) - xs_.begin();
-		std::size_t common = a & (~std::size_t(0) << std::bit_width(a ^ b));
+		std::size_t common = common_prefix(a, b);
 		Value lower(left), upper(right);
 		return T(strip(b, common, upper, down, up) - strip(a, common, lower, down, up)
 			+ (upper - lower) * common_strip(common, down, up));
