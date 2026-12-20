@@ -145,6 +145,7 @@
 | `data_structure/offline_range_sum.hpp` | 値の上限付き区間和（クエリ一括処理） | [使い方](docs/offline_range_sum.md) |
 | `data_structure/offline_range_kth_smallest.hpp` | 区間の k 番目の値（クエリ一括処理） | [使い方](docs/offline_range_kth_smallest.md) |
 | `data_structure/range_lis_query.hpp` | Range LIS Query（区間の最長増加部分列） | [使い方](docs/range_lis_query.md) |
+| `data_structure/range_mode_query.hpp` | Range Mode Query（区間最頻値） | [使い方](docs/range_mode_query.md) |
 | `data_structure/static_range_inversions.hpp` | 静的区間の転倒数 | [使い方](docs/static_range_inversions.md) |
 
 ### data_structure/rectangle_query
