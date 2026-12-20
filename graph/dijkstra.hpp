@@ -41,7 +41,7 @@ std::vector<T> run(const G &g, int st, int target, T inf, std::vector<int> &pare
 		for (const auto &[to, c] : g[v]) {
 			assert(to >= 0 && static_cast<std::size_t>(to) < n);
 			assert(c >= 0);
-			if (reaches_limit(c, allowance)) continue;
+			if constexpr (!std::is_floating_point_v<T>) if (reaches_limit(c, allowance)) continue;
 			T next = cost + c;
 			if (next >= d[to]) continue;
 			if constexpr (Path) {
@@ -87,8 +87,9 @@ std::pair<T, std::vector<int>> path(const G &g, int st, int target, T inf) {
 			const auto &[to, weight] = g[v][0];
 			assert(to >= 0 && static_cast<std::size_t>(to) < n);
 			assert(weight >= 0);
-			if (reaches_limit(weight, T(inf - cost))) return {T(-1), {}};
+			if constexpr (!std::is_floating_point_v<T>) if (reaches_limit(weight, T(inf - cost))) return {T(-1), {}};
 			cost += weight;
+			if constexpr (std::is_floating_point_v<T>) if (cost >= inf) return {T(-1), {}};
 			v = to;
 			direct.push_back(v);
 			if (v == target) return {std::move(cost), std::move(direct)};
