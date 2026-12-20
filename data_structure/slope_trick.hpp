@@ -24,6 +24,16 @@ class SlopeTrick {
 	T offset_left = 0, offset_right = 0;
 	Sum minimum = 0;
 
+	static Sum add_distance(Sum value, T hi, T lo) {
+		if constexpr (integral) return Sum(Acc(value) + Acc(hi) - Acc(lo));
+		else if constexpr (std::is_floating_point_v<T>) {
+			using Wide = std::common_type_t<T, Sum>;
+			return value + Sum(Wide(hi) - Wide(lo));
+		} else {
+			using U = std::conditional_t<(sizeof(T) > sizeof(std::uint64_t)), __uint128_t, std::uint64_t>;
+			return value + Sum(U(hi) - U(lo));
+		}
+	}
 	template <class Tree, class F>
 	static void for_each(const Tree &tree, F visit) {
 		if constexpr (integral) tree.for_each(visit);
@@ -72,26 +82,26 @@ class SlopeTrick {
 	void add_a_minus_x(T a) {
 		if (!right.empty() && right.top() + offset_right < a) {
 			T r = right.replace_top(a - offset_right) + offset_right;
-			minimum += Sum(a) - Sum(r);
+			minimum = add_distance(minimum, a, r);
 			left.push(r - offset_left);
 		} else left.push(a - offset_left);
 	}
 	void add_x_minus_a(T a) {
 		if (!left.empty() && a < left.top() + offset_left) {
 			T l = left.replace_top(a - offset_left) + offset_left;
-			minimum += Sum(l) - Sum(a);
+			minimum = add_distance(minimum, l, a);
 			right.push(l - offset_right);
 		} else right.push(a - offset_right);
 	}
 	void add_abs(T a) {
 		if (!left.empty() && a < left.top() + offset_left) {
 			T l = left.replace_top(a - offset_left) + offset_left;
-			minimum += Sum(l) - Sum(a);
+			minimum = add_distance(minimum, l, a);
 			left.push(a - offset_left);
 			right.push(l - offset_right);
 		} else if (!right.empty() && right.top() + offset_right < a) {
 			T r = right.replace_top(a - offset_right) + offset_right;
-			minimum += Sum(a) - Sum(r);
+			minimum = add_distance(minimum, a, r);
 			right.push(a - offset_right);
 			left.push(r - offset_left);
 		} else left.push(a - offset_left), right.push(a - offset_right);
@@ -112,9 +122,9 @@ class SlopeTrick {
 		} else {
 			Sum value = minimum;
 			for (T a : left.values())
-				if (x < a + offset_left) value += Sum(a + offset_left) - Sum(x);
+				if (x < a + offset_left) value = add_distance(value, a + offset_left, x);
 			for (T a : right.values())
-				if (a + offset_right < x) value += Sum(x) - Sum(a + offset_right);
+				if (a + offset_right < x) value = add_distance(value, x, a + offset_right);
 			return value;
 		}
 	}
