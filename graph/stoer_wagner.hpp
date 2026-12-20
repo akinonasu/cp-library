@@ -2,6 +2,7 @@
 #define CP_STOER_WAGNER_HPP
 
 #include "../components/undirected_cut_graph.hpp"
+#include "../components/compiler_features.hpp"
 #include <bit>
 #include <numeric>
 
@@ -48,29 +49,57 @@ class StoerWagner : public undirected_cut_detail::Graph<Cap> {
 	};
 
 	template<class Wide>
+#if CP_GCC_X86
+	[[gnu::target("prefer-vector-width=512")]]
+#endif
 	static void dense(const Block &block, Cut &cut) {
 		const int n = block.size();
 		Groups groups(n);
-		std::vector<Wide> matrix(std::size_t(n) * n), key(n);
-		auto row = [&](int i) { return matrix.data() + std::size_t(i) * n; };
+		constexpr int lanes = sizeof(Wide) <= 8 ? 64 / sizeof(Wide) : 1;
+		const std::size_t stride = (std::size_t(n) + lanes - 1) / lanes * lanes;
+		std::vector<Wide> matrix(std::size_t(n) * stride), key(stride);
+		auto row = [&](int i) { return matrix.data() + std::size_t(i) * stride; };
 		for (auto [u, v, c] : block.edges) row(u)[v] += c, row(v)[u] += c;
-		std::vector<int> order(n);
+		std::vector<Wide> live;
+		std::vector<int> order;
+		if constexpr (sizeof(Wide) <= 8) live.resize(key.size());
+		else order.resize(n);
 		for (int k = n; k > 1; --k) {
-			std::copy_n(row(0), k, key.begin());
-			std::iota(order.begin(), order.begin() + k, 0);
-			int s = 0;
-			for (int end = k - 1; end > 1; --end) {
-				int best = 1;
-				Wide weight = key[order[1]];
-				for (int i = 2; i <= end; ++i) {
-					Wide w = key[order[i]];
-					if (w > weight) weight = w, best = i;
+			int s, t;
+			if constexpr (sizeof(Wide) <= 8) {
+				const int width = (k + lanes - 1) / lanes * lanes;
+				std::fill_n(key.begin(), width, 0);
+				std::fill_n(live.begin(), k, ~Wide(0));
+				std::fill(live.begin() + k, live.begin() + width, 0);
+				t = 0;
+				for (int end = k - 1; end > 0; --end) {
+					s = t;
+					live[s] = 0;
+					const Wide *p = row(s);
+					Wide best = 0;
+					for (int v = 0; v < width; ++v) {
+						key[v] = (key[v] + p[v]) & live[v];
+						best = std::max(best, key[v]);
+					}
+					t = int(std::find(key.begin(), key.begin() + k, best) - key.begin());
 				}
-				s = order[best], order[best] = order[end];
-				const Wide *p = row(s);
-				for (int v = 1; v < k; ++v) key[v] += p[v];
+			} else {
+				std::copy_n(row(0), k, key.begin());
+				std::iota(order.begin(), order.begin() + k, 0);
+				s = 0;
+				for (int end = k - 1; end > 1; --end) {
+					int best = 1;
+					Wide weight = key[order[1]];
+					for (int i = 2; i <= end; ++i) {
+						Wide w = key[order[i]];
+						if (w > weight) weight = w, best = i;
+					}
+					s = order[best], order[best] = order[end];
+					const Wide *p = row(s);
+					for (int v = 1; v < k; ++v) key[v] += p[v];
+				}
+				t = order[1];
 			}
-			int t = order[1];
 			groups.merge(s, t, key[t], block, cut);
 			for (int v = 0; v < k; ++v)
 				if (v != s && v != t) row(v)[s] = row(s)[v] += row(t)[v];

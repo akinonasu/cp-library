@@ -86,6 +86,15 @@ int main() {
 	}
 	overflow<GomoryHuTree<std::uint8_t>>();
 	overflow<StoerWagner<std::uint8_t>>();
+	for (int n : {31, 32, 33})
+		for (std::uint64_t weight : {std::uint64_t(1), std::uint64_t(1) << 32}) {
+			StoerWagner<std::uint64_t> g(n);
+			for (int i = 0; i < n; ++i)
+				for (int j = 0; j < i; ++j) g.add_edge(i, j, weight);
+			auto [value, side] = g.solve();
+			int count = std::count(side.begin(), side.end(), true);
+			assert(value == (n - 1) * weight && (count == 1 || count == n - 1));
+		}
 	for (std::uint64_t weight : {std::uint64_t(1) << 32, UINT64_MAX / 3}) {
 		GomoryHuTree<std::uint64_t> a(4);
 		StoerWagner<std::uint64_t> b(4);
