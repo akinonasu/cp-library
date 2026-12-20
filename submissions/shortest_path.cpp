@@ -251,7 +251,7 @@ std::vector<T> topological_run(const G &g, int start, int target, T inf, std::ve
 		if (!indegree[v]) ready.push_back(int(v));
 	distance[start] = 0;
 	auto improve = [&](int from, const T &cost, const T &allowance, int to, const auto &weight) {
-		if (reaches_limit(weight, allowance)) return false;
+		if constexpr (!std::is_floating_point_v<T>) if (reaches_limit(weight, allowance)) return false;
 		T next = cost + weight;
 		if (next >= distance[to]) return false;
 		if constexpr (Path) {
@@ -318,8 +318,9 @@ std::pair<T, std::vector<int>> unique_path(const G &g, int st, int target, T inf
 				const auto &[to, weight] = *edge;
 				assert(weight >= 0);
 				if (to == st) break;
-				if (reaches_limit(weight, T(inf - prefix))) break;
+				if constexpr (!std::is_floating_point_v<T>) if (reaches_limit(weight, T(inf - prefix))) break;
 				T next = prefix + weight;
+				if constexpr (std::is_floating_point_v<T>) if (next >= inf) break;
 				if (to == target) {
 					std::vector<int> path{to};
 					for (int u = from; u != st; u = parent[u]) path.push_back(u);
@@ -524,7 +525,7 @@ std::vector<T> run(const G &g, int st, int target, T inf, std::vector<int> &pare
 		for (const auto &[to, c] : g[v]) {
 			assert(to >= 0 && static_cast<std::size_t>(to) < n);
 			assert(c >= 0);
-			if (reaches_limit(c, allowance)) continue;
+			if constexpr (!std::is_floating_point_v<T>) if (reaches_limit(c, allowance)) continue;
 			T next = cost + c;
 			if (next >= d[to]) continue;
 			if constexpr (Path) {
@@ -570,8 +571,9 @@ std::pair<T, std::vector<int>> path(const G &g, int st, int target, T inf) {
 			const auto &[to, weight] = g[v][0];
 			assert(to >= 0 && static_cast<std::size_t>(to) < n);
 			assert(weight >= 0);
-			if (reaches_limit(weight, T(inf - cost))) return {T(-1), {}};
+			if constexpr (!std::is_floating_point_v<T>) if (reaches_limit(weight, T(inf - cost))) return {T(-1), {}};
 			cost += weight;
+			if constexpr (std::is_floating_point_v<T>) if (cost >= inf) return {T(-1), {}};
 			v = to;
 			direct.push_back(v);
 			if (v == target) return {std::move(cost), std::move(direct)};
