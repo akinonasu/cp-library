@@ -11,7 +11,7 @@ class UndirectedChinesePostman {
 	using Weight = chinese_postman_detail::Weight;
 	Graph graph_;
 
-	bool connected(const UndirectedCSR &adj, int start) const {
+	int connected_size(const UndirectedCSR &adj, int start) const {
 		std::vector<unsigned char> seen(size());
 		std::vector<int> work{start};
 		seen[start] = 1;
@@ -20,8 +20,8 @@ class UndirectedChinesePostman {
 				seen[arc.to] = 1;
 				work.push_back(arc.to);
 			}
-		for (int v = 0; v < size(); ++v) if (!adj[v].empty() && !seen[v]) return false;
-		return true;
+		for (int v = 0; v < size(); ++v) if (!adj[v].empty() && !seen[v]) return 0;
+		return int(work.size());
 	}
 	template<class Stop, class Update>
 	void shortest_paths(const UndirectedCSR &adj, int start, std::vector<Weight> &distance, Stop stop, Update update) const {
@@ -59,39 +59,57 @@ class UndirectedChinesePostman {
 	std::optional<Result> solve() const {
 		if (!edge_count()) return Result{0, {}};
 		UndirectedCSR adj(size(), graph_.endpoints());
-		if (!connected(adj, graph_.edges.front().from)) return std::nullopt;
+		int active = connected_size(adj, graph_.edges.front().from);
+		if (!active) return std::nullopt;
 		auto result = graph_.base_result();
 		std::vector<int> odd;
 		for (int v = 0; v < size(); ++v) if (adj[v].size() % 2) odd.push_back(v);
 		if (odd.empty()) return result;
 		if (odd.size() > std::size_t(Graph::edge_limit)) throw std::length_error("Too many odd-degree vertices");
+		if (edge_count() == active - 1) {
+			result.cost *= 2;
+			std::fill(result.multiplicity.begin(), result.multiplicity.end(), 2);
+			return result;
+		}
+		std::vector<Weight> distance;
+		const bool cache = odd.size() > 2 && odd.size() <= 4 + graph_.edges.size() / size();
+		const std::size_t rows = cache ? odd.size() - 1 : 1;
+		auto parents = std::make_unique_for_overwrite<int[]>(rows * size());
+		auto duplicate_path = [&](int i, int j) {
+			int u = odd[i], v = odd[j];
+			auto parent = parents.get() + (cache ? std::size_t(i) * size() : 0);
+			if (!cache)
+				shortest_paths(adj, u, distance, [&](int x) { return x == v; }, [&](int x, int id) { parent[x] = id; });
+			while (v != u) {
+				int id = parent[v];
+				++result.multiplicity[id];
+				const auto &e = graph_.edges[id];
+				result.cost += e.weight;
+				v = e.from == v ? e.to : e.from;
+			}
+		};
+		if (odd.size() == 2) {
+			duplicate_path(0, 1);
+			return result;
+		}
 		Weight maximum = 0;
 		for (auto [u, v, w] : graph_.edges) if (u != v) maximum = std::max(maximum, w);
 		const Weight shift = (size() - 1) * maximum + 1;
 		GeneralWeightedMatching matching(int(odd.size()));
-		std::vector<Weight> distance;
-		std::vector<int> parent(size());
 		std::vector<unsigned char> target(size());
 		for (int v : odd) target[v] = 1;
 		for (int i = 0; i + 1 < matching.size(); ++i) {
 			target[odd[i]] = 0;
 			int remaining = matching.size() - i - 1;
-			shortest_paths(adj, odd[i], distance, [&](int v) {
-				return target[v] && --remaining == 0;
-			}, [](int, int) {});
+			auto stop = [&](int v) { return target[v] && --remaining == 0; };
+			if (cache) {
+				int *parent = parents.get() + std::size_t(i) * size();
+				shortest_paths(adj, odd[i], distance, stop, [&](int v, int id) { parent[v] = id; });
+			} else shortest_paths(adj, odd[i], distance, stop, [](int, int) {});
 			for (int j = i + 1; j < matching.size(); ++j) matching.add_edge(i, j, shift - distance[odd[j]]);
 		}
 		matching.build();
-		for (auto [i, j] : matching.edges()) {
-			shortest_paths(adj, odd[i], distance, [&](int v) { return v == odd[j]; }, [&](int v, int id) { parent[v] = id; });
-			result.cost += distance[odd[j]];
-			for (int v = odd[j]; v != odd[i]; ) {
-				int id = parent[v];
-				++result.multiplicity[id];
-				const auto &e = graph_.edges[id];
-				v = e.from == v ? e.to : e.from;
-			}
-		}
+		for (auto [i, j] : matching.edges()) duplicate_path(i, j);
 		return result;
 	}
 	std::optional<Tour> solve_tour(int start = -1) const {
