@@ -180,6 +180,7 @@
 | --- | --- | --- |
 | `data_structure/lazy_reversible_treap.hpp` | 遅延伝搬・反転可能な乱択平衡二分木 | [使い方](docs/lazy_reversible_treap.md) |
 | `data_structure/lazy_reversible_sequence.hpp` | 遅延伝搬・反転可能なブロック列 | [使い方](docs/lazy_reversible_sequence.md) |
+| `data_structure/dynamic_lis.hpp` | 動的最長増加部分列（応用） | [使い方](docs/dynamic_lis.md) |
 
 ### data_structure/union_find
 
