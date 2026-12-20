@@ -49,6 +49,20 @@ void primitive_cases() {
 	assert(common_tangents(c, Circle{{0, 0}, 0})->empty());
 	assert(common_tangents(c, Circle{{1, 0}, 0})->size() == 1);
 	assert(common_tangents(c, Circle{{2, 0}, 0})->size() == 2);
+	for (Real d : {epsilon / 2, 2 * epsilon}) {
+		Circle a = c, b{{d, 0}, 1 + d + 0.75L * epsilon};
+		for (int i = 0; i < 2; ++i) {
+			assert(relation(a, b) == CircleRelation::internal_tangent);
+			auto contact = intersection(a, b);
+			assert(contact && contact->size() == 1 && near(contact->front(), {-1, 0}, epsilon));
+			auto lines = common_tangents(a, b);
+			assert(lines && lines->size() == 1);
+			assert(near(distance(lines->front(), a.center), a.radius, epsilon));
+			assert(near(distance(lines->front(), b.center), b.radius, epsilon));
+			assert(intersection(a, b, 0)->empty() && common_tangents(a, b, 0)->empty());
+			std::swap(a, b);
+		}
+	}
 	assert(tangent_points(c, FPoint{0, 0}).empty());
 	assert(tangent_points(c, FPoint{1, 0}).size() == 1);
 	assert(tangent_points(c, FPoint{2, 0}).size() == 2);
@@ -71,6 +85,13 @@ void primitive_cases() {
 	Circle huge{{0, 0}, 1e12L};
 	unbalanced = intersection(huge, Circle{{1, 0}, 1e12L}, 0);
 	assert(unbalanced && unbalanced->size() == 2 && near((*unbalanced)[0].x, Real(0.5L)));
+	Real r = std::ldexp(Real(1), std::numeric_limits<Real>::digits + 3);
+	Circle big{{0, 0}, r}, shifted{{1, 0}, r};
+	assert(relation(big, shifted) == CircleRelation::intersecting);
+	auto pair = intersection(big, shifted);
+	assert(pair && pair->size() == 2 && near((*pair)[0], {0.5L, -r}) && near((*pair)[1], {0.5L, r}));
+	auto lines = common_tangents(c, Circle{{r, 0}, r});
+	assert(lines && lines->size() == 2 && (*lines)[0].a != (*lines)[1].a);
 }
 
 CircleRelation exact_relation(IPoint a, int ra, IPoint b, int rb) {
