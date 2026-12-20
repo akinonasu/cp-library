@@ -23,7 +23,7 @@ template <class Mint> struct State {
 	int max_n;
 	std::unique_ptr<Table<Mint>> data;
 	explicit State(int n) : max_n(n) {}
-	const Table<Mint> &get(int i) {
+	const Table<Mint> &get([[maybe_unused]] int i) {
 		const auto mod = Mint::mod();
 		assert(mod > 1 && 0 <= i && i <= max_n && std::uint64_t(i) < std::uint64_t(mod));
 		if (!data || data->modulus != std::uint64_t(mod)) data = std::make_unique<Table<Mint>>(max_n, mod);

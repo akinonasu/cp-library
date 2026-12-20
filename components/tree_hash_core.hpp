@@ -103,7 +103,7 @@ inline Rooting root_parent_array(const std::vector<int> &parent) {
 	}
 	result.order.reserve(n);
 	std::vector<int> degree(n);
-	int root = -1;
+	[[maybe_unused]] int root = -1;
 	for (int v = 0; v < n; ++v) {
 		int p = parent[v];
 		assert(p == -1 || (0 <= p && p < n && p != v));
@@ -174,7 +174,7 @@ inline std::vector<TreeHashValue> hashes(const Rooting &tree, std::uint64_t seed
 	return result;
 }
 
-inline std::vector<TreeHashValue> hashes(const std::vector<std::vector<int>> &graph, const Rooting &tree, std::uint64_t seed) {
+inline std::vector<TreeHashValue> hashes([[maybe_unused]] const std::vector<std::vector<int>> &graph, const Rooting &tree, std::uint64_t seed) {
 	assert(graph.size() == tree.parent.size());
 	return hashes(tree, seed);
 }

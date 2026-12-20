@@ -93,14 +93,13 @@ auto hafnian_dp(const M &a, int n) {
 template <class M>
 [[nodiscard]] auto hafnian(const M &a) {
 	using T = matrix_detail::entry_type<M>;
-	using Mask = std::size_t;
 	const int n = matrix_detail::square_order(a);
 	if (n & 1) return T(0);
 	if (!n) return T(1);
 	if (n == 2) return T(a[0][1]);
 	if (n == 4) return T(a[0][1] * a[2][3] + a[0][2] * a[1][3] + a[0][3] * a[1][2]);
-	assert(n / 2 < std::numeric_limits<Mask>::digits);
-	assert((Mask(1) << (n / 2)) <= std::vector<T>().max_size() / 2);
+	assert(n / 2 < std::numeric_limits<std::size_t>::digits);
+	assert((std::size_t(1) << (n / 2)) <= std::vector<T>().max_size() / 2);
 	if constexpr (std::is_same_v<T, mint_detail::Mint>) {
 		if (n <= 16) return matrix_detail::hafnian_dp<1>(a, n);
 		if (n <= 32) return matrix_detail::hafnian_dp<32>(a, n);

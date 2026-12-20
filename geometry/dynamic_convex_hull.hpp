@@ -84,7 +84,7 @@ template<class T = std::int64_t> class DynamicConvexHull {
 		}
 	};
 	Chain lower_, upper_;
-	static void check(P p) {
+	static void check([[maybe_unused]] P p) {
 		[[maybe_unused]] constexpr W limit = W(1000000000000000000LL);
 		assert(-limit <= W(p.x) && W(p.x) <= limit && -limit <= W(p.y) && W(p.y) <= limit);
 	}
