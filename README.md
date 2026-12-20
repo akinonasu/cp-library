@@ -707,6 +707,7 @@
 | `components/min_cost_simplex.hpp` | 最小費用流の Network Simplex | [使い方](docs/min_cost_simplex.md) |
 | `components/weighted_blossom.hpp` | 最大重みマッチングの内部部品 | [使い方](docs/weighted_blossom.md) |
 | `components/sparse_weighted_blossom.hpp` | 疎な一般グラフの最大重みマッチングの内部部品 | [使い方](docs/sparse_weighted_blossom.md) |
+| `components/weighted_matching_assignment.hpp` | 割当問題による重み付きマッチングの初期化 | [使い方](docs/weighted_matching_assignment.md) |
 | `components/bipartite_matching_core.hpp` | 二部マッチングの内部演算 | [使い方](docs/bipartite_matching_core.md) |
 | `components/dense_assignment.hpp` | 費用行列の最小費用割当の共通処理 | [使い方](docs/dense_assignment.md) |
 | `components/dijkstra_queue.hpp` | Dijkstra の内部キュー | [使い方](docs/dijkstra_queue.md) |

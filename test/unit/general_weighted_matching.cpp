@@ -65,7 +65,56 @@ void check(GeneralWeightedMatching &graph, const std::vector<Weight> &weights, W
 	require(graph.build() == expected && mate == graph.mate);
 }
 
+void check_assignment(const std::vector<Weight> &weights, int n, Wide expected) {
+	if (!n) return;
+	std::vector<int> w(weights.begin(), weights.end());
+	for (bool dense : {false, true}) {
+		std::vector<int> mate(n, -1);
+		auto price = weighted_matching_detail::assignment(n, w.data(), mate, dense);
+		for (int i = 0; i < n; ++i) {
+			require(price[i] >= 0);
+			for (int j = 0; j < n; ++j) {
+				int slack = price[i] + price[j] - 2 * w[i * n + j];
+				require(slack >= 0 && (mate[i] != j || !slack));
+			}
+		}
+		weighted_matching_detail::SparseBlossom<int>(n, mate, std::move(price), w.data());
+		Wide total = 0;
+		for (int u = 0; u < n; ++u) if (mate[u] != -1) {
+			int v = mate[u];
+			require(0 <= v && v < n && u != v && mate[v] == u && w[u * n + v] > 0);
+			if (u < v) total += w[u * n + v];
+		}
+		require(total == expected);
+	}
+}
+
+void check_boundaries() {
+	constexpr Weight limit = weighted_matching_detail::assignment_weight;
+	for (int n : {96, 97, 512, 513}) {
+		GeneralWeightedMatching graph(n);
+		std::vector<Weight> weights(n * n);
+		auto add = [&](int u, int v, Weight w) {
+			graph.add_edge(u, v, w);
+			weights[u * n + v] = weights[v * n + u] = std::max(weights[u * n + v], w);
+		};
+		for (int i = 0; i < 96; ++i) for (int j = 0; j < i; ++j)
+			add(i, j, i / 3 == j / 3 ? limit : 1);
+		check(graph, weights, 32 * limit + 16);
+		add(0, 1, limit + 1);
+		check(graph, weights, 32 * limit + 17);
+		for (Weight w : {Weight(INT_MAX), Weight(INT_MAX) + 1, Weight(1) << 32, (Weight(3) << 32) + 17, Weight(LLONG_MAX)}) {
+			add(1, 0, w);
+			add(0, 1, w - 1);
+			check(graph, weights, Wide(w) + 31 * limit + 16);
+		}
+		graph.clear();
+		check(graph, std::vector<Weight>(n * n), 0);
+	}
+}
+
 int main() {
+	check_boundaries();
 	GeneralWeightedMatching empty;
 	check(empty, {}, 0); empty.clear(); check(empty, {}, 0);
 	for (int n = 0; n <= 4; ++n) {
@@ -78,10 +127,23 @@ int main() {
 				Weight w = (mask >> bit) & 3;
 				graph.add_edge(u, v, w); weights[u * n + v] = weights[v * n + u] = w;
 			}
-			check(graph, weights, brute(weights, n));
+			const Wide expected = brute(weights, n);
+			check_assignment(weights, n, expected);
+			check(graph, weights, expected);
 		}
 	}
 	std::mt19937_64 rng(404902);
+	for (int trial = 0; trial < 500; ++trial) {
+		std::mt19937_64 sample(990 + trial);
+		int n = 2 + int(sample() % 11);
+		std::vector<Weight> weights(n * n);
+		for (int u = 0; u < n; ++u) for (int v = 0; v < u; ++v) {
+			int w = int(sample() % 8);
+			if (trial % 2 && w) w = weighted_matching_detail::assignment_weight - w + 1;
+			weights[u * n + v] = weights[v * n + u] = w;
+		}
+		check_assignment(weights, n, brute(weights, n));
+	}
 	for (int n = 1; n <= 18; ++n) for (int trial = 0; trial < 100; ++trial) {
 		GeneralWeightedMatching graph(n);
 		std::vector<Weight> weights(n * n);
