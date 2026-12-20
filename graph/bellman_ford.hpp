@@ -2,6 +2,7 @@
 #define BELLMAN_FORD_HPP
 
 #include "../components/shortest_path_scc.hpp"
+#include "../components/integer_arithmetic.hpp"
 #include "../components/directed_csr.hpp"
 #include "../components/RadixHeap.hpp"
 #include <cstdint>
@@ -45,15 +46,8 @@ Distance add(Distance a, Weight b) {
 	static_assert(std::numeric_limits<Distance>::is_integer && std::numeric_limits<Distance>::is_signed);
 	static_assert(std::numeric_limits<Weight>::is_integer && std::numeric_limits<Weight>::is_signed);
 	static_assert(std::numeric_limits<Distance>::digits >= std::numeric_limits<Weight>::digits);
-	Distance value;
-#if defined(__GNUC__) || defined(__clang__)
-	if (__builtin_add_overflow(a, Distance(b), &value)) throw std::overflow_error("Bellman-Ford distance");
-#else
-	Distance w = b;
-	if ((w > 0 && a > std::numeric_limits<Distance>::max() - w) ||
-		(w < 0 && a < std::numeric_limits<Distance>::lowest() - w)) throw std::overflow_error("Bellman-Ford distance");
-	value = a + w;
-#endif
+	static_assert(std::numeric_limits<Distance>::is_bounded);
+	Distance value = integer_arithmetic_detail::checked_add(a, Distance(b));
 	if (value == std::numeric_limits<Distance>::max()) throw std::overflow_error("Bellman-Ford infinity");
 	return value;
 }
