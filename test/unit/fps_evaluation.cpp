@@ -9,7 +9,7 @@ using F = FormalPowerSeries<M>;
 
 int main() {
 	std::mt19937 random(93721);
-	for (auto [n, m] : std::vector<std::pair<int, int>>{{257, 513}, {358, 768}, {500, 1537}, {2049, 2048}, {4097, 1025}, {33, 131073}, {131073, 33}, {4096, 4097}}) {
+	for (auto [n, m] : std::vector<std::pair<int, int>>{{257, 193}, {257, 241}, {257, 249}, {257, 513}, {358, 768}, {500, 1537}, {2049, 2048}, {4097, 1025}, {33, 131073}, {131073, 33}, {4096, 4097}}) {
 		F f(n);
 		std::vector<M> xs(m);
 		for (M &v : f) v = M::word(M::raw(random() % M::mod()).v % M::mod() + M::mod());
