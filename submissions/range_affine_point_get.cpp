@@ -4,6 +4,33 @@
 
 
 
+#line 1 "components/range_affine.hpp"
+
+
+
+#include <type_traits>
+
+namespace range_affine_detail {
+template<class Mint>
+struct Affine {
+	Mint a, b;
+	static constexpr unsigned modulus = [] {
+		if constexpr (requires { std::integral_constant<unsigned, Mint::mod()>{}; }) return unsigned(Mint::mod());
+		else return 0U;
+	}();
+	static constexpr bool supported = modulus >= 3 && modulus < (1U << 30) && (modulus & 1)
+		&& std::is_constructible_v<Mint, unsigned> && requires(Mint value) { unsigned(value.val()); };
+	static auto product(const Mint &x, const Mint &y) {
+		if constexpr (std::is_unsigned_v<Mint> && sizeof(Mint) < sizeof(unsigned)) return unsigned(x) * y;
+		else return x * y;
+	}
+	static Mint mapping(Affine f, Mint x) { return Mint(product(f.a, x) + f.b); }
+	static Affine composition(Affine f, Affine g) { return {Mint(product(f.a, g.a)), Mint(product(f.a, g.b) + f.b)}; }
+	static Affine id() { return {Mint(1), Mint(0)}; }
+};
+}
+
+
 #line 1 "components/range_affine_point_simd.hpp"
 
 
@@ -233,7 +260,7 @@ public:
 #include <cassert>
 #include <istream>
 #include <ostream>
-#include <type_traits>
+#line 8 "math/mint.hpp"
 
 namespace mint_detail {
 template <class I>
@@ -453,24 +480,16 @@ class DualSegtree {
 };
 
 
-#line 10 "data_structure/range_affine_point_get.hpp"
+#line 11 "data_structure/range_affine_point_get.hpp"
 #include <memory>
-#line 14 "data_structure/range_affine_point_get.hpp"
+#line 15 "data_structure/range_affine_point_get.hpp"
 
 template<class Mint = mint>
 class RangeAffinePointGet {
-	struct Affine { Mint a, b; };
-	static Mint mapping(Affine f, Mint x) { return f.a * x + f.b; }
-	static Affine composition(Affine f, Affine g) { return {f.a * g.a, f.a * g.b + f.b}; }
-	static Affine id() { return {Mint(1), Mint(0)}; }
-	using Fallback = DualSegtree<Mint, Affine, mapping, composition, id>;
-	static constexpr unsigned modulus = [] {
-		if constexpr (requires { std::integral_constant<unsigned, Mint::mod()>{}; }) return unsigned(Mint::mod());
-		else return 0U;
-	}();
-	static constexpr bool supported = modulus >= 3 && modulus < (1U << 30) && (modulus & 1)
-		&& std::is_constructible_v<Mint, unsigned> && requires(Mint value) { unsigned(value.val()); };
-	using Fast = range_affine_point_detail::SimdTree<supported ? modulus : 998244353>;
+	using Affine = range_affine_detail::Affine<Mint>;
+	using Fallback = DualSegtree<Mint, Affine, Affine::mapping, Affine::composition, Affine::id>;
+	static constexpr bool supported = Affine::supported;
+	using Fast = range_affine_point_detail::SimdTree<supported ? Affine::modulus : 998244353>;
 	int n = 0;
 	Fast fast;
 	std::unique_ptr<Fallback> fallback;
