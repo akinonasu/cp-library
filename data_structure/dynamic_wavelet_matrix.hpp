@@ -71,10 +71,17 @@ class DynamicWaveletMatrix {
 		}
 		return {l, r};
 	}
+	static auto access_rank(const BitVector &row, int p) {
+		if constexpr (requires { row.access_rank(p); }) return row.access_rank(p);
+		else {
+			auto [before, after] = row.rank1(p, p + 1);
+			return std::pair{before, before != after};
+		}
+	}
 	bool matches_suffix(int p, U key, int d) const {
 		for (; d < Bits; ++d) {
 			bool bit = (key >> (Bits - 1 - d)) & 1;
-			auto [rank, value] = bits[d].access_rank(p);
+			auto [rank, value] = access_rank(bits[d], p);
 			if (value != bit) return false;
 			p = bit ? middle[d] + rank : p - rank;
 		}
@@ -151,7 +158,7 @@ class DynamicWaveletMatrix {
 		assert(0 <= p && p < n);
 		U result = 0;
 		for (int d = 0; d < Bits; ++d) {
-			auto [rank, value] = bits[d].access_rank(p);
+			auto [rank, value] = access_rank(bits[d], p);
 			result = U((result << 1) | value);
 			p = value ? middle[d] + rank : p - rank;
 		}
@@ -278,7 +285,7 @@ class DynamicWaveletMatrix {
 		for (int d = 0; d < Bits; ++d) {
 			if (r - l == 1) {
 				for (; d < Bits; ++d) {
-					auto [rank, bit] = bits[d].access_rank(l);
+					auto [rank, bit] = access_rank(bits[d], l);
 					result = U((result << 1) | bit);
 					l = bit ? middle[d] + rank : l - rank;
 				}
@@ -311,11 +318,9 @@ class DynamicWaveletMatrix {
 		U key = encode(value);
 		int l = 0, r = n, d = 0;
 		for (; d < Bits && l < r; ++d) {
-			if constexpr (requires { bits[d].access_rank(l); }) {
-				if (r - l == 1) {
-					if (k || !matches_suffix(l, key, d)) return -1;
-					break;
-				}
+			if (r - l == 1) {
+				if (k || !matches_suffix(l, key, d)) return -1;
+				break;
 			}
 			auto [a, b] = bits[d].rank1(l, r);
 			if ((key >> (Bits - 1 - d)) & 1) l = middle[d] + a, r = middle[d] + b;
