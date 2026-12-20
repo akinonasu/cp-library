@@ -31,6 +31,18 @@ int main() {
 	assert(s.erase(c) && s.maximum_size() == 1);
 	assert(copy.erase(a) && copy.maximum_size() == 1 && copy.size() == 3);
 
+	s.clear();
+	for (int i = 0; i < 255; ++i) {
+		std::int64_t start = i < 128 ? INT64_MIN + i : INT64_MAX - i;
+		s.insert(start, start + 1);
+	}
+	for (int i = 0; i < 128; ++i) {
+		assert(s.erase(i));
+		assert(s.maximum_size() == 254 - i);
+	}
+	s.insert(INT64_MIN, INT64_MAX - 254);
+	assert(s.maximum_size() == 128);
+
 	std::mt19937_64 gen(777);
 	for (int t = 0; t < 32; ++t) {
 		s.clear();

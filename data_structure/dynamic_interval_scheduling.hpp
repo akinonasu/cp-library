@@ -131,24 +131,30 @@ class DynamicIntervalScheduling {
 			return lift(c.count ? lower(right, c.count, z) : z) - 1;
 		}
 		Map build(Time bound) {
+			if (!old && left->sample->stamp <= previous && right->sample->stamp <= previous)
+				return slice(base, 0, bound);
 			Time l = 0, r = bound;
 			for (;;) {
 				Time end = step(l, r);
 				assert(l <= end && end <= r);
 				if (end < r) {
-					pending.push_back(r);
+					if (r != bound) pending.push_back(r);
 					r = end;
 				} else {
-					if (pending.empty()) return result;
+					if (r == bound) return result;
 					l = r + 1;
-					r = pending.back();
-					pending.pop_back();
+					if (pending.empty()) r = bound;
+					else {
+						r = pending.back();
+						pending.pop_back();
+					}
 				}
 			}
 		}
 	};
 
 	struct Key {
+		static constexpr int bits = 96;
 		Time finish;
 		int id;
 		int height(Key other) const {
@@ -158,7 +164,7 @@ class DynamicIntervalScheduling {
 		bool side(int h) const { return h > 32 ? (finish >> (h - 33)) & 1 : (unsigned(id) >> (h - 1)) & 1; }
 		Time bound(int h) const {
 			if (h <= 32) return finish;
-			return h == 96 ? 0 : (finish >> (h - 32)) << (h - 32);
+			return h == bits ? 0 : (finish >> (h - 32)) << (h - 32);
 		}
 	};
 	struct Node;
@@ -192,25 +198,34 @@ class DynamicIntervalScheduling {
 		Tree combine(const Tree &a, const Tree &b, const Tree &base, Map old = {}, Time dirty = 0) const {
 			if (!a || !b) return a ? a : b;
 			if (std::max(a->latest, b->latest) <= previous) return base;
+			if (old && old->first->value.finish != dirty && old->last->value.finish != dirty &&
+				(!old->left || (!old->left->left && !old->right->left)))
+				return std::make_shared<Node>(a, b, old);
 			Repair repair{a->map, b->map, base ? base->map : Map{}, old, previous, stamp, dirty, {}, {}};
 			Time bound = a->key.bound(a->key.height(b->key));
 			return std::make_shared<Node>(a, b, repair.build(bound));
 		}
 		Tree build(const Tree &p, const Tree &base) const {
 			if (p->latest <= previous) return base;
-			if (!p->height) return p;
+			if (!base && p->map) return p;
 			auto [a, b] = split(base, p->height);
 			return combine(build(p->left, a), build(p->right, b), base);
 		}
-		Tree erase(const Tree &p, const Tree &base, Key k, Time &dirty) const {
+		Tree erase(const Tree &p, const Tree &base, Key k, Time *dirty_by_height) const {
+			if (p->latest <= previous) return base;
 			if (!p->height) return {};
 			auto [a, b] = split(base, p->height);
 			auto x = p->left, y = p->right;
-			if (k.side(p->height)) y = erase(y, b, k, dirty);
-			else {
-				x = erase(x, a, k, dirty);
-				dirty = scan(y->map, dirty).finish;
+			Time dirty;
+			if (k.side(p->height)) {
+				y = erase(y, b, k, dirty_by_height);
+				dirty = dirty_by_height[p->right->height];
 			}
+			else {
+				x = erase(x, a, k, dirty_by_height);
+				dirty = scan(y->map, dirty_by_height[p->left->height]).finish;
+			}
+			dirty_by_height[p->height] = dirty;
 			return combine(x, y, base, p->map, dirty);
 		}
 	};
@@ -243,11 +258,12 @@ class DynamicIntervalScheduling {
 	}
 	bool erase(int id) {
 		if (id < 0 || std::size_t(id) >= ends_.size() || !ends_[id]) return false;
+		Time dirty_by_height[Key::bits + 1];
+		dirty_by_height[0] = ends_[id];
 		Tree base;
 		for (auto &frame : frames_) {
 			if (frame.stamp > id) {
-				Time dirty = ends_[id];
-				frame.root = frame.erase(frame.root, base, {dirty, id}, dirty);
+				frame.root = frame.erase(frame.root, base, {dirty_by_height[0], id}, dirty_by_height);
 			}
 			base = frame.root;
 		}
