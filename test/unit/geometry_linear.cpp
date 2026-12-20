@@ -48,6 +48,18 @@ int main() {
 	for (auto hit : {intersection(flat, near), intersection(near, flat), intersection(Line<Real>{flat.a, flat.b}, near)}) {
 		assert(hit.size() == 1 && on_segment(flat, hit[0]) && on_segment(near, hit[0]));
 	}
+	Line<Real> short_line{{0, 0}, {1e-6L, 0}}, shifted{{0, 1e-7L}, {1, 1e-7L}};
+	for (int i = 0; i < 2; ++i) {
+		assert(parallel(short_line, shifted) && !intersects(short_line, shifted));
+		assert(std::abs(distance(short_line, shifted) - 1e-7L) < 1e-20L);
+		assert(intersects(short_line, shifted, 1e-6L) && distance(short_line, shifted, 1e-6L) == 0);
+		std::swap(short_line, shifted);
+	}
+	Line<Real> tilted{{1, 5e-8L}, {2, 4e-8L}};
+	assert(parallel(short_line, tilted) && !parallel(short_line, tilted, 0));
+	assert(!intersects(short_line, tilted) && !intersects(tilted, short_line));
+	assert(distance(short_line, tilted) == distance(tilted, short_line));
+	assert(distance(short_line, tilted, 0) == 0);
 	std::mt19937_64 random(1293);
 	for (int i = 0; i < 30000; ++i) {
 		auto p = [&] { return IPoint{std::int64_t(random() % 101) - 50, std::int64_t(random() % 101) - 50}; };
