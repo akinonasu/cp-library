@@ -153,6 +153,19 @@ int main() {
 		assert(graph.solve({0, 1, 2})->cost == 2.0 && graph.minimum_cost({0, 1}) == 0.75);
 		assert(!graph.solve({0, 1, 2}, 1.5));
 	}
+	for (int n : {3, 10}) {
+		SteinerTree<double> graph(n);
+		graph.add_edge(0, 1, 0x1p-53);
+		graph.add_edge(1, 2, 1.);
+		if (n == 3) graph.add_edge(0, 2, 2.);
+		for (const std::vector<int> &terminals : {std::vector<int>{0, 2}, std::vector<int>{0, 1, 2}}) {
+			double inf = std::nextafter(1., 2.);
+			assert(graph.minimum_cost(terminals, inf) == 1.);
+			auto result = graph.solve(terminals, inf);
+			assert(result && result->cost == 1. && result->edges.size() == 2);
+			assert(!graph.solve(terminals, 1.));
+		}
+	}
 	{
 		constexpr int n = 30000;
 		Graph path(n);

@@ -76,11 +76,15 @@ class SteinerTree {
 		bool dense = std::uint64_t(n_) * n_ <= 4 * std::uint64_t(edges_.size());
 		const bool closure = std::numeric_limits<Sum>::is_integer && states >= n_ &&
 			std::uint64_t(n_) * n_ <= 16 * std::uint64_t(edges_.size());
+		auto add = [&](Sum a, Sum b) -> Sum {
+			if constexpr (std::numeric_limits<Sum>::is_integer) if (b >= inf - a) return inf;
+			return a + b;
+		};
 		auto minimum = [&](Sum a, Sum b, Sum best) {
 			if constexpr (std::numeric_limits<Sum>::is_integer && std::numeric_limits<Sum>::is_signed && sizeof(Sum) <= 8) {
 				using U = std::conditional_t<sizeof(Sum) <= 4, std::uint32_t, std::uint64_t>;
 				return Sum(std::min(U(best), U(a) + U(b)));
-			} else return b < inf - a ? std::min(best, Sum(a + b)) : best;
+			} else return std::min(best, add(a, b));
 		};
 		std::vector<unsigned char> used(dense && !closure ? n_ : 0);
 		std::vector<Sum> distance, source;
@@ -116,8 +120,7 @@ class SteinerTree {
 			auto relax = [&](int v, Sum cost, auto push) {
 				for (auto [u, id] : graph[v]) {
 					Sum weight = Sum(edges_[id].cost);
-					if (weight >= inf - cost) continue;
-					Sum next = cost + weight;
+					Sum next = add(cost, weight);
 					if (next < current[u]) {
 						current[u] = next;
 						push(next, u);
@@ -176,7 +179,7 @@ class SteinerTree {
 					} else {
 						for (int part = (mask - 1) & mask; part > (mask ^ part); part = (part - 1) & mask) {
 							Sum a = dp[std::size_t(part) * n_ + v], b = dp[std::size_t(mask ^ part) * n_ + v];
-							if (b < inf - a && a + b == current[v]) {
+							if (add(a, b) == current[v]) {
 								found = true;
 								work.emplace_back(part, v);
 								work.emplace_back(mask ^ part, v);
@@ -198,7 +201,7 @@ class SteinerTree {
 					}
 					for (auto [u, id] : graph[v]) if (parent[u] == -1) {
 						Sum w = Sum(edges_[id].cost);
-						if (w < inf - current[u] && current[u] + w == current[v]) {
+						if (add(current[u], w) == current[v]) {
 							parent[u] = id;
 							queue.push_back(u);
 						}
