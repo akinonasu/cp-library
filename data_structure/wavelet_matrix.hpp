@@ -38,7 +38,7 @@ class WaveletMatrix {
 	mutable std::vector<std::vector<Sum>> sum_prefix;
 	mutable std::vector<std::vector<CompactSum>> compact_prefix;
 	mutable bool sum_ready = false, narrow_sums = false;
-	static constexpr bool supports_sum = requires(const T &x, Sum s) { Sum(x); s + s; s - s; s * 1; };
+	static constexpr bool supports_sum = requires(const T &x, Sum s) { Sum(0); Sum(x); s + s; s - s; s * 1; };
 	std::array<std::uint32_t, 8> small_codes(int l, int r) const {
 		std::array<std::uint32_t, 8> a;
 		a.fill(std::numeric_limits<std::uint32_t>::max());
@@ -261,7 +261,7 @@ class WaveletMatrix {
 	void prefix_sum(std::vector<S> &prefix, const std::vector<std::uint32_t> &current, int l, int r) const
 		requires supports_sum
 	{
-		prefix.resize(std::size_t(r - l) + 1);
+		prefix.resize(std::size_t(r - l) + 1, S(0));
 		for (int i = 0; i < r - l; ++i) prefix[i + 1] = prefix[i] + S(values[current[l + i]]);
 	}
 	void partition_for_sum(std::vector<std::uint32_t> &current, std::vector<std::uint32_t> &next, int d) const {
@@ -546,15 +546,15 @@ class WaveletMatrix {
 	[[gnu::always_inline]] S sum_smallest_impl_scalar(const std::vector<std::vector<S>> &prefix, int l, int r, int k) const
 		requires supports_sum
 	{
-		S answer = 0;
+		S answer(0);
 		std::uint32_t x = 0;
 		for (int d = 0; d < sum_levels; ++d) {
 			auto step = sum_route(l, r, k, d);
 			int base = 3 * d + 1;
-			if (step.digit & 2) answer += prefix[base][step.high_r] - prefix[base][step.high_l];
+			if (step.digit & 2) answer = answer + (prefix[base][step.high_r] - prefix[base][step.high_l]);
 			if (step.digit & 1) {
 				const auto &row = prefix[base + 1 + (step.digit >> 1)];
-				answer += row[step.zero_r] - row[step.zero_l];
+				answer = answer + (row[step.zero_r] - row[step.zero_l]);
 			}
 			k = step.k;
 			if (!k) return answer;
@@ -584,14 +584,14 @@ class WaveletMatrix {
 	[[gnu::always_inline]] std::pair<Sum, int> bounded_sum(const std::vector<std::vector<S>> &prefix, int l, int r, std::uint32_t x) const
 		requires supports_sum
 	{
-		S answer = 0;
+		S answer(0);
 		int count = 0;
 		for (int d = 0; d < sum_levels && l < r; ++d) {
 			int digit = (x >> (2 * (sum_levels - 1 - d))) & 3, high = digit >> 1, low = digit & 1;
 			int a = sum_bits[d].below(l, 2), b = sum_bits[d].below(r, 2), base = 3 * d + 1;
-			if (high) answer += prefix[base][b] - prefix[base][a], count += b - a;
+			if (high) answer = answer + (prefix[base][b] - prefix[base][a]), count += b - a;
 			int c = sum_bits[d].rank(l, 2 * high), e = sum_bits[d].rank(r, 2 * high);
-			if (low) answer += prefix[base + 1 + high][e] - prefix[base + 1 + high][c], count += e - c;
+			if (low) answer = answer + (prefix[base + 1 + high][e] - prefix[base + 1 + high][c]), count += e - c;
 			l = sum_middle[d][digit] + (low ? (high ? l - a : a) - c : c);
 			r = sum_middle[d][digit] + (low ? (high ? r - b : b) - e : e);
 		}
@@ -852,8 +852,8 @@ class WaveletMatrix {
 		if (l == r) return Sum(0);
 		if (!levels) return Sum(values[0]) * (r - l);
 		if (!sum_ready && r - l <= 8) {
-			Sum answer = 0;
-			for (int i = l; i < r; ++i) answer += Sum(values[original[i]]);
+			Sum answer(0);
+			for (int i = l; i < r; ++i) answer = answer + Sum(values[original[i]]);
 			return answer;
 		}
 		prepare_sum();
@@ -872,9 +872,9 @@ class WaveletMatrix {
 			return {ordered > 0 ? range_sum(l, l + count) : range_sum(r - count, r), count};
 		}
 		if (r - l <= 8) {
-			Sum answer = 0;
+			Sum answer(0);
 			int count = 0;
-			for (int i = l; i < r; ++i) if (original[i] < x) answer += Sum(values[original[i]]), ++count;
+			for (int i = l; i < r; ++i) if (original[i] < x) answer = answer + Sum(values[original[i]]), ++count;
 			return {answer, count};
 		}
 		prepare_sum();
@@ -900,8 +900,8 @@ class WaveletMatrix {
 		if (k == 1) return Sum(kth_smallest(l, r, 0));
 		if (r - l <= 8) {
 			auto a = small_codes(l, r);
-			Sum answer = 0;
-			for (int i = 0; i < k; ++i) answer += Sum(values[a[i]]);
+			Sum answer(0);
+			for (int i = 0; i < k; ++i) answer = answer + Sum(values[a[i]]);
 			return answer;
 		}
 		prepare_sum();
@@ -920,8 +920,8 @@ class WaveletMatrix {
 		if (k == r - l) return range_sum(l, r);
 		if (r - l <= 8) {
 			auto a = small_codes(l, r);
-			Sum answer = 0;
-			for (int i = r - l - k; i < r - l; ++i) answer += Sum(values[a[i]]);
+			Sum answer(0);
+			for (int i = r - l - k; i < r - l; ++i) answer = answer + Sum(values[a[i]]);
 			return answer;
 		}
 		return range_sum(l, r) - sum_smallest(l, r, r - l - k);
