@@ -141,6 +141,13 @@ template<class T> class RadixQueue {
 
   public:
 	bool empty() const { return count_ == 0; }
+	void restart() {
+		assert(empty());
+		if (mode_ == 2) wide_.clear();
+		occupied_ = 0;
+		last_ = 0;
+		mode_ = 0;
+	}
 	void push(T key, int vertex) {
 		assert(key >= 0 && std::uint64_t(key) >= last_);
 		if (mode_ == 0 && count_ < 32) {
@@ -207,6 +214,7 @@ template<class T> class BinaryQueue {
 
   public:
 	bool empty() const { return heap_.empty(); }
+	void restart() { assert(empty()); }
 	void push(T cost, int vertex) {
 		heap_.emplace_back(std::move(cost), vertex);
 		std::push_heap(heap_.begin(), heap_.end(), std::greater<State>());
