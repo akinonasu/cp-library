@@ -85,6 +85,7 @@ class dsu {
 
 
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <type_traits>
 
@@ -100,6 +101,16 @@ constexpr T add(const T &a, const T &b) {
 		if (__builtin_add_overflow(a, b, &result)) throw std::overflow_error("integer addition");
 		return result;
 	} else return a + b;
+}
+
+template <class T>
+constexpr T checked_add(const T &a, const T &b) {
+	if constexpr (!integer<T> && std::numeric_limits<T>::is_integer && std::numeric_limits<T>::is_bounded) {
+		if ((b > 0 && a > std::numeric_limits<T>::max() - b) ||
+			(b < 0 && a < std::numeric_limits<T>::lowest() - b))
+			throw std::overflow_error("integer addition");
+	}
+	return integer_arithmetic_detail::add(a, b);
 }
 
 template <class T>
@@ -203,8 +214,6 @@ void sort_by_key(std::vector<T> &values, Key key) {
 }
 
 
-#line 11 "graph/kruskal.hpp"
-#include <limits>
 #line 15 "graph/kruskal.hpp"
 
 template<class Cost = std::int64_t, class Sum = Cost>
@@ -227,18 +236,6 @@ class Kruskal {
 
   private:
 	std::vector<Edge> edges_;
-	static void add_cost(Sum &sum, const Cost &value) {
-		if constexpr (integer_arithmetic_detail::integer<Sum>) sum = integer_arithmetic_detail::add(sum, Sum(value));
-		else {
-			Sum weight(value);
-			if constexpr (std::numeric_limits<Sum>::is_integer && std::numeric_limits<Sum>::is_bounded) {
-				if ((weight > 0 && sum > std::numeric_limits<Sum>::max() - weight) ||
-					(weight < 0 && sum < std::numeric_limits<Sum>::lowest() - weight))
-					throw std::overflow_error("Kruskal cost");
-			}
-			sum += weight;
-		}
-	}
 
   public:
 	explicit Kruskal(int n = 0) : n_(n) { assert(n >= 0); }
@@ -300,7 +297,7 @@ class Kruskal {
 			const auto &e = edges_[id];
 			int u = uf.leader(e.from), v = uf.leader(e.to);
 			if (u == v) continue;
-			add_cost(result.cost, e.cost);
+			result.cost = integer_arithmetic_detail::checked_add(result.cost, Sum(e.cost));
 			uf.merge(u, v);
 			result.edges.push_back(id);
 			if (--result.components == 1) break;
