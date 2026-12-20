@@ -95,6 +95,7 @@
 | `data_structure/parallel_binary_search.hpp` | 並列二分探索・条件が初めて成立する更新回数 | [使い方](docs/parallel_binary_search.md) |
 | `data_structure/partially_retroactive_priority_queue.hpp` | Partially Retroactive Priority Queue（応用） | [使い方](docs/partially_retroactive_priority_queue.md) |
 | `data_structure/retroactive_priority_queue.hpp` | Fully Retroactive Priority Queue（応用） | [使い方](docs/retroactive_priority_queue.md) |
+| `data_structure/dynamic_interval_scheduling.hpp` | 動的区間スケジューリング（応用） | [使い方](docs/dynamic_interval_scheduling.md) |
 
 ### data_structure/associative
 
