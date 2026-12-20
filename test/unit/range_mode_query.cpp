@@ -31,6 +31,8 @@ void check(const std::vector<T> &a, Compare compare = {}) {
 int main() {
 	check<int>({});
 	check<int>({7});
+	check<int>({1, 3, 5, 7, 8, 4, 2, 1, 1, 6},
+		[](int x, int y) { return (x & 1) < (y & 1); });
 	check<std::int64_t>({-1, INT64_MIN, 0, INT64_MAX, INT64_MIN, INT64_MAX, -1});
 	check<std::string>({"x", "y", "bb", "cc", "a", "z", "d", "aa", "eee"},
 		[](const auto &a, const auto &b) { return a.size() < b.size(); });
@@ -63,6 +65,19 @@ int main() {
 	assert(mode.query(0, 4).second == 1);
 	mode.build(std::vector<int>(100000, 9));
 	assert(mode.query(1, 99999).second == 99998);
+	for (int repeats : {65535, 65536}) {
+		a.assign(repeats, 0);
+		for (int j = 0; j < 40; ++j)
+			for (int x = 1; x <= 32; ++x) a.push_back(x);
+		mode.build(a);
+		assert(mode.query(0, mode.size()) == std::make_pair(0, repeats));
+		for (int l = repeats - 45; l < repeats + 5; ++l) {
+			int r = mode.size() - 1;
+			auto [i, f] = mode.query_index(l, r);
+			assert(l <= i && i < r && f == std::max(40, repeats - l));
+			assert(std::count(a.begin() + l, a.begin() + r, a[i]) == f);
+		}
+	}
 	mode.clear();
 	assert(mode.empty());
 }
