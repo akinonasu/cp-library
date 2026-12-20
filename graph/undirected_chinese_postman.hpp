@@ -1,10 +1,11 @@
 #ifndef UNDIRECTED_CHINESE_POSTMAN_HPP
 #define UNDIRECTED_CHINESE_POSTMAN_HPP
 
-#include "../components/RadixHeap.hpp"
+#include "../components/dijkstra_queue.hpp"
 #include "../components/chinese_postman.hpp"
 #include "../components/undirected_csr.hpp"
 #include "general_weighted_matching.hpp"
+#include <memory>
 
 class UndirectedChinesePostman {
 	using Graph = chinese_postman_detail::Graph;
@@ -27,10 +28,10 @@ class UndirectedChinesePostman {
 	void shortest_paths(const UndirectedCSR &adj, int start, std::vector<Weight> &distance, Stop stop, Update update) const {
 		distance.assign(size(), std::numeric_limits<Weight>::max());
 		distance[start] = 0;
-		RadixHeap<Weight> queue;
-		queue.push({0, start});
+		shortest_path_detail::DistanceQueue<Weight> queue;
+		queue.push(0, start);
 		while (!queue.empty()) {
-			auto [d, u] = queue.pop_value();
+			auto [d, u] = queue.pop();
 			if (d != distance[u]) continue;
 			if (stop(u)) return;
 			for (auto [v, id] : adj[u]) if (u != v) {
@@ -38,7 +39,7 @@ class UndirectedChinesePostman {
 				if (next >= distance[v]) continue;
 				distance[v] = next;
 				update(v, id);
-				queue.push({next, v});
+				queue.push(next, v);
 			}
 		}
 	}
