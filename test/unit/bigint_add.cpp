@@ -33,6 +33,17 @@ void check_chains(char last, char previous, auto append) {
 		append(power, "-" + b, a);
 		append("-" + power, a, "-" + b);
 	}
+	for (int n : {31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257}) {
+		const std::string full(n, last), zeros(n, '0');
+		append("1" + full, "1", "2" + zeros);
+		append("2" + zeros, "-1", "1" + full);
+		append("1" + zeros, "-" + full, "1");
+		append("+" + full, "1", "1" + zeros);
+		append("+" + full, "1" + zeros, "1" + full);
+		append("-" + zeros + "1", "+" + zeros, "-1");
+		append("+" + full, "-" + full, "0");
+		append("-" + full, "-" + full, "-1" + full.substr(1) + previous);
+	}
 }
 
 void check_hex() {

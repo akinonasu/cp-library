@@ -40,6 +40,17 @@ inline void store(void *p, Block x) { _mm256_storeu_si256(static_cast<Block *>(p
 inline Block repeat(int x) { return _mm256_set1_epi8(char(x)); }
 inline Mask mask(Block x) { return Mask(_mm256_movemask_epi8(x)); }
 
+template <int base, bool zero>
+inline bool uniform_digits(const char *p) {
+	auto merge = [](Block a, Block b) {
+		if constexpr (zero) return _mm256_max_epu8(a, b);
+		return _mm256_min_epu8(a, b);
+	};
+	const auto value = merge(merge(load(p + 96), load(p + 64)), merge(load(p + 32), load(p)));
+	constexpr char digit = zero ? '0' : encode<base>(base - 1);
+	return mask(_mm256_cmpeq_epi8(value, repeat(digit))) == ~Mask(0);
+}
+
 inline Block reverse_lanes(Block x) {
 	const auto order = _mm256_setr_epi8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0,
 	                                    15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
@@ -124,13 +135,16 @@ inline Mask reverse_separators(Block x) { return std::rotl(separators(reverse_la
 
 template <int base>
 [[gnu::always_inline]] inline bool short_pair(const char *&p, Block last, std::uint64_t &bits, char *&out, char separator) {
-	const unsigned right = std::countr_zero(bits);
-	const unsigned total = std::countr_zero(bits & (bits - 1));
-	if (right - 1 >= 30 || total - right - 2 >= 30) return false;
+	const unsigned right = std::countl_zero(bits);
+	if (right - 1 >= 30) return false;
+	bits <<= right + 1;
+	const unsigned left = std::countl_zero(bits);
+	if (left - 1 >= 30) return false;
+	bits <<= left + 1;
+	const unsigned total = left + right + 1;
 	*--out = separator;
 	out = add_short<base>(p, right, total, last, out);
 	p -= total + 1;
-	bits >>= total + 1;
 	return true;
 }
 #endif
@@ -173,6 +187,11 @@ inline char *combine(std::string_view a, std::string_view b, bool negative, char
 	if (carry) {
 		constexpr char last = encode<base>(base - 1), from = subtract ? '0' : last, to = subtract ? last : '0';
 #if defined(__AVX2__)
+		while (n >= 128 && uniform_digits<base, subtract>(a.data() + n - 128)) {
+			n -= 128;
+			out -= 128;
+			std::memset(out, to, 128);
+		}
 		while (n >= 32 && mask(_mm256_cmpeq_epi8(load(a.data() + n - 32), repeat(from))) == ~Mask(0)) {
 			n -= 32;
 			out -= 32;
@@ -192,6 +211,7 @@ inline char *combine(std::string_view a, std::string_view b, bool negative, char
 	}
 	if constexpr (subtract) {
 #if defined(__AVX2__)
+		while (end - out > 128 && uniform_digits<base, true>(out)) out += 128;
 		while (end - out > 32 && mask(_mm256_cmpeq_epi8(load(out), repeat('0'))) == ~Mask(0)) out += 32;
 #endif
 		while (out + 1 < end && *out == '0') ++out;
@@ -258,7 +278,7 @@ inline char *batch(const char *begin, const char *p, char *out, char separator) 
 #if defined(__AVX2__)
 		while (p - begin >= 96) {
 			const auto last = load(p - 32);
-			auto bits = (std::uint64_t(reverse_separators(load(p - 64))) << 32) | reverse_separators(last);
+			auto bits = (std::uint64_t(separators(last)) << 32) | separators(load(p - 64));
 			if (!short_pair<base>(p, last, bits, out, separator)) break;
 			short_pair<base>(p, load(p - 32), bits, out, separator);
 		}
@@ -277,9 +297,27 @@ inline char *batch(const char *begin, const char *p, char *out, char separator) 
 
 template <int base>
 inline std::string sum(std::string_view a, std::string_view b) {
-	std::string result(std::max(a.size(), b.size()) + 1, '0');
-	const auto first = add<base>(a, b, result.data() + result.size());
+	std::size_t size = std::max(a.size(), b.size()) + 1;
+	if (size >= 64) {
+		const auto first = [](std::string_view s) {
+			return s.front() == '+' ? 0 : decode<base>(s[s.front() == '-']);
+		};
+		if ((a.front() == '-') != (b.front() == '-')) --size;
+		else if ((a.size() >= b.size() ? first(a) : 0) + (a.size() <= b.size() ? first(b) : 0) < base - 1) --size;
+	}
+#if defined(__cpp_lib_string_resize_and_overwrite)
+	std::string result;
+	result.resize_and_overwrite(size, [&](char *data, std::size_t n) {
+		char *end = data + n;
+		char *first = add<base>(a, b, end);
+		if (first != data) std::memmove(data, first, end - first);
+		return std::size_t(end - first);
+	});
+#else
+	std::string result(size, '0');
+	const auto first = add<base>(a, b, result.data() + size);
 	result.erase(0, first - result.data());
+#endif
 	return result;
 }
 
