@@ -356,6 +356,7 @@
 | `math/modint.hpp` | 任意の法の静的・動的 modint | [使い方](docs/modint.md) |
 | `math/bigint.hpp` | 符号付き多倍長整数・四則演算・GCD・LCM・整数 K 乗根・ビット演算・剰余累乗・素数判定 | [使い方](docs/bigint.md) |
 | `math/bigint_add.hpp` | 10 進・16 進文字列の多倍長整数加算・一括加算 | [使い方](docs/bigint_add.md) |
+| `math/bigint_hex.hpp` | 16 進文字列の多倍長整数乗除算・一括処理 | [使い方](docs/bigint_hex.md) |
 | `math/fraction.hpp` | 有理数の四則演算・正確な比較 | [使い方](docs/fraction.md) |
 
 ### math/combinatorics
@@ -746,6 +747,7 @@
 | `components/binomial_prefix_core.hpp` | 二項係数の先頭区間和の内部演算 | [使い方](docs/binomial_prefix_core.md) |
 | `components/binomial_prefix_core_light.hpp` | 軽量版の二項係数の先頭区間和 の共通部品 | [使い方](docs/binomial_prefix_core_light.md) |
 | `components/limb_arithmetic.hpp` | 整数を分割した桁配列の演算 | [使い方](docs/limb_arithmetic.md) |
+| `components/bigint_binary.hpp` | 2 進の多倍長整数乗除算 | [使い方](docs/bigint_binary.md) |
 | `components/bigint_division.hpp` | 多倍長整数のブロック除算 | [使い方](docs/bigint_division.md) |
 | `components/bigint_fft.hpp` | 多倍長整数の FFT 乗算 | [使い方](docs/bigint_fft.md) |
 | `components/bigint_magnitude.hpp` | 多倍長整数の絶対値演算・FFT 乗算・NTT 乗算・逆数除算 | [使い方](docs/bigint_magnitude.md) |

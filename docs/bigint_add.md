@@ -4,7 +4,7 @@ documentation_of: //math/bigint_add.hpp
 library_category: math
 ---
 
-符号付きの 10 進文字列または 16 進文字列を足し、和を同じ基数の文字列で返します。積や商も計算する場合や、途中結果を整数として使い続ける場合は [BigInt](bigint.md) を使えます。
+符号付きの 10 進文字列または 16 進文字列を足し、和を同じ基数の文字列で返します。16 進文字列の積や商には [16 進文字列の多倍長整数乗除算](bigint_hex.md) を、途中結果を整数として使い続ける場合は [BigInt](bigint.md) を使えます。
 
 ```cpp
 #include "lib/math/bigint_add.hpp"
@@ -29,7 +29,7 @@ assert(bigint_add_hex_batch("FF 1 A -F", buffer, '/') == "100/-5/");
 
 | 操作 | 内容・返り値 | 時間計算量 | 追加空間 |
 | --- | --- | --- | --- |
-| `bigint_add(a, b)` | 2 つの `std::string_view` の表す10 進整数の和を `std::string` で返す | $$O(N)$$ | 返り値を含めて $$O(N)$$ |
+| `bigint_add(a, b)` | 2 つの `std::string_view` の表す 10 進整数の和を `std::string` で返す | $$O(N)$$ | 返り値を含めて $$O(N)$$ |
 | `bigint_add_batch(input, buffer, separator = '\n')` | `std::string_view input` 内の 10 進整数を先頭から 2 個ずつ足し、和の後に毎回 `char separator` を付けた結果を `std::span<char> buffer` に書く。結果の範囲を `std::string_view` で返す | $$O(N)$$ | `buffer` を除いて $$O(1)$$ |
 | `bigint_add_hex(a, b)` | 2 つの `std::string_view` の表す 16 進整数の和を `std::string` で返す | $$O(N)$$ | 返り値を含めて $$O(N)$$ |
 | `bigint_add_hex_batch(input, buffer, separator = '\n')` | `bigint_add_batch` と同じ引数・返り値で 16 進整数を一括加算する | $$O(N)$$ | `buffer` を除いて $$O(1)$$ |
