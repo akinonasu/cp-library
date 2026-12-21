@@ -356,6 +356,7 @@
 | `math/modint.hpp` | 任意の法の静的・動的 modint | [使い方](docs/modint.md) |
 | `math/bigint.hpp` | 符号付き多倍長整数・四則演算・GCD・LCM・整数 K 乗根・ビット演算・剰余累乗・素数判定 | [使い方](docs/bigint.md) |
 | `math/bigint_add.hpp` | 10 進・16 進文字列の多倍長整数加算・一括加算 | [使い方](docs/bigint_add.md) |
+| `math/bigint_divmod.hpp` | 10 進文字列の多倍長整数除算・一括除算 | [使い方](docs/bigint_divmod.md) |
 | `math/bigint_hex.hpp` | 16 進文字列の多倍長整数乗除算・一括処理 | [使い方](docs/bigint_hex.md) |
 | `math/fraction.hpp` | 有理数の四則演算・正確な比較 | [使い方](docs/fraction.md) |
 

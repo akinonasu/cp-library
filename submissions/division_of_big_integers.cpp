@@ -1,5 +1,303 @@
 #line 1 "test/bigint_divide.test.cpp"
 #define PROBLEM "https://judge.yosupo.jp/problem/division_of_big_integers"
+#line 1 "math/bigint_divmod.hpp"
+
+
+
+#line 1 "math/bigint_add.hpp"
+
+
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
+
+namespace bigint_add_detail {
+template <int base>
+constexpr char encode(int x) {
+	if constexpr (base == 16) return "0123456789ABCDEF"[x];
+	return char('0' + x);
+}
+
+template <int base>
+constexpr int decode(char c) {
+	return c - '0' - (base == 16 && c > '9' ? 7 : 0);
+}
+
+#if defined(__AVX2__)
+using Mask = std::uint32_t;
+using Block = __m256i;
+
+inline Block load(const void *p) { return _mm256_loadu_si256(static_cast<const Block *>(p)); }
+inline void store(void *p, Block x) { _mm256_storeu_si256(static_cast<Block *>(p), x); }
+inline Block repeat(int x) { return _mm256_set1_epi8(char(x)); }
+inline Mask mask(Block x) { return Mask(_mm256_movemask_epi8(x)); }
+
+inline Block reverse_lanes(Block x) {
+	const auto order = _mm256_setr_epi8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0,
+	                                    15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
+	return _mm256_shuffle_epi8(x, order);
+}
+
+template <int base>
+inline Block decode_digits(Block x) {
+	if constexpr (base == 16) return _mm256_sub_epi8(x, _mm256_and_si256(_mm256_cmpgt_epi8(x, repeat(9)), repeat(7)));
+	return x;
+}
+
+template <int base>
+inline Block encode_digits(Block x) {
+	if constexpr (base == 16) return _mm256_shuffle_epi8(load("0123456789ABCDEF0123456789ABCDEF"), x);
+	return _mm256_add_epi8(x, repeat('0'));
+}
+
+template <int base>
+struct Carries {
+	Mask generate, propagate;
+
+	explicit Carries(Block digits) {
+		const auto x = reverse_lanes(digits);
+		generate = std::rotl(mask(_mm256_cmpgt_epi8(x, repeat(base - 1))), 16);
+		propagate = std::rotl(mask(_mm256_cmpeq_epi8(x, repeat(base - 1))), 16);
+	}
+};
+
+template <int base>
+inline Block apply_carries(Block digits, Mask incoming) {
+	const auto index = _mm256_setr_epi8(3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2,
+	                                   1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0);
+	const auto bit = _mm256_set1_epi64x(0x0102040810204080LL);
+	const auto bytes = _mm256_shuffle_epi8(_mm256_set1_epi32(int(incoming)), index);
+	const auto carry = _mm256_cmpeq_epi8(_mm256_and_si256(bytes, bit), bit);
+	const auto sum = _mm256_sub_epi8(digits, carry);
+	if constexpr (base == 16) return _mm256_and_si256(sum, repeat(15));
+	return _mm256_min_epu8(sum, _mm256_sub_epi8(sum, repeat(10)));
+}
+
+template <int base>
+inline Block short_digits(Block input, unsigned length) {
+	alignas(64) static constexpr auto padding = [] {
+		std::array<unsigned char, 64> table{};
+		for (int i = 0; i < 64; ++i) table[i] = i < 32 ? 255 : '0';
+		return table;
+	}();
+	return decode_digits<base>(_mm256_subs_epu8(input, load(padding.data() + length)));
+}
+
+template <int base>
+inline char *add_short(const char *end, unsigned right, unsigned total, Block last, char *out) {
+	const auto a = short_digits<base>(load(end - right - 33), total - right - 1);
+	const auto b = short_digits<base>(last, right);
+	const Mask negative = *(end - total) == '-';
+	const Mask subtract = negative ^ (*(end - right) == '-');
+	const auto flip = repeat((base - 1) * subtract);
+	const auto digits = _mm256_add_epi8(a, base == 16 ? _mm256_xor_si256(b, flip) : _mm256_abs_epi8(_mm256_sub_epi8(b, flip)));
+	const Carries<base> c(digits);
+	const Mask sum = c.propagate + 2 * c.generate + subtract;
+	const Mask reverse = sum >> 31;
+	const Mask incoming = (reverse ? -sum : sum) ^ c.propagate;
+	const auto magnitude = _mm256_abs_epi8(_mm256_sub_epi8(digits, repeat(2 * (base - 1) * reverse)));
+	const auto value = apply_carries<base>(magnitude, incoming);
+	const Mask nonzero = mask(_mm256_cmpgt_epi8(value, _mm256_setzero_si256()));
+	store(out - 32, encode_digits<base>(value));
+	out = out - 32 + std::countr_zero(nonzero | 0x80000000u);
+	out[-1] = '-';
+	return out - ((negative ^ reverse) & (nonzero != 0));
+}
+
+inline Mask separators(Block x) { return mask(_mm256_cmpgt_epi8(repeat(' ' + 1), x)); }
+inline Mask reverse_separators(Block x) { return std::rotl(separators(reverse_lanes(x)), 16); }
+
+template <int base>
+inline bool short_pair(const char *&p, Block last, std::uint64_t &bits, char *&out, char separator) {
+	const unsigned right = std::countr_zero(bits);
+	const unsigned total = std::countr_zero(bits & (bits - 1));
+	if (right - 1 >= 30 || total - right - 2 >= 30) return false;
+	*--out = separator;
+	out = add_short<base>(p, right, total, last, out);
+	p -= total + 1;
+	bits >>= total + 1;
+	return true;
+}
+#endif
+
+template <int base, bool subtract>
+inline char *combine(std::string_view a, std::string_view b, bool negative, char *out) {
+	const char *end = out;
+	std::size_t n = a.size(), m = b.size();
+	unsigned carry = 0;
+#if defined(__AVX2__)
+	while (m >= 32) {
+		n -= 32;
+		m -= 32;
+		const auto x = decode_digits<base>(_mm256_sub_epi8(load(a.data() + n), repeat('0')));
+		const auto y = decode_digits<base>(_mm256_sub_epi8(load(b.data() + m), repeat('0')));
+		const auto digits = subtract ? _mm256_add_epi8(_mm256_sub_epi8(y, x), repeat(base - 1)) : _mm256_add_epi8(x, y);
+		const Carries<base> c(digits);
+		const auto incoming = (c.propagate + 2 * std::uint64_t(c.generate) + carry) ^ c.propagate;
+		auto value = apply_carries<base>(digits, Mask(incoming));
+		if constexpr (subtract) value = _mm256_sub_epi8(repeat(base - 1), value);
+		out -= 32;
+		store(out, encode_digits<base>(value));
+		carry = unsigned(incoming >> 32);
+	}
+#endif
+	while (m) {
+		const int y = decode<base>(b[--m]) + int(carry);
+		const int x = decode<base>(a[--n]) + (subtract ? -y : y);
+		carry = subtract ? x < 0 : x >= base;
+		*--out = encode<base>(x + (subtract ? base : -base) * int(carry));
+	}
+	if (carry) {
+		constexpr char last = encode<base>(base - 1), from = subtract ? '0' : last, to = subtract ? last : '0';
+#if defined(__AVX2__)
+		while (n >= 32 && mask(_mm256_cmpeq_epi8(load(a.data() + n - 32), repeat(from))) == ~Mask(0)) {
+			n -= 32;
+			out -= 32;
+			store(out, repeat(to));
+		}
+#endif
+		while (n && a[n - 1] == from) {
+			--n;
+			*--out = to;
+		}
+		if (n) *--out = encode<base>(decode<base>(a[--n]) + (subtract ? -1 : 1));
+		else *--out = '1';
+	}
+	if (n) {
+		out -= n;
+		std::memcpy(out, a.data(), n);
+	}
+	if constexpr (subtract) {
+#if defined(__AVX2__)
+		while (end - out > 32 && mask(_mm256_cmpeq_epi8(load(out), repeat('0'))) == ~Mask(0)) out += 32;
+#endif
+		while (out + 1 < end && *out == '0') ++out;
+	}
+	if (negative && (out + 1 != end || *out != '0')) *--out = '-';
+	return out;
+}
+
+inline bool strip_sign(std::string_view &s) {
+	assert(!s.empty());
+	const bool negative = s.front() == '-';
+	if (negative || s.front() == '+') s.remove_prefix(1);
+	assert(!s.empty());
+	while (s.size() > 1 && s.front() == '0') s.remove_prefix(1);
+	return negative;
+}
+
+template <int base>
+inline char *add(std::string_view a, std::string_view b, char *out) {
+	bool negative = strip_sign(a), other = strip_sign(b);
+	const bool subtract = negative != other;
+	const int order = subtract && a.size() == b.size() ? a.compare(b) : 1;
+	if (!order) {
+		*--out = '0';
+		return out;
+	}
+	if (a.size() < b.size() || order < 0) {
+		std::swap(a, b);
+		negative = other;
+	}
+	return subtract ? combine<base, true>(a, b, negative, out) : combine<base, false>(a, b, negative, out);
+}
+
+inline void skip(const char *begin, const char *&p) {
+	while (p != begin && p[-1] <= ' ') --p;
+}
+
+inline std::string_view token(const char *begin, const char *&p) {
+	const char *end = p;
+#if defined(__AVX2__)
+	while (p - begin >= 128) {
+		const auto a = _mm256_min_epu8(load(p - 32), load(p - 64));
+		const auto b = _mm256_min_epu8(load(p - 96), load(p - 128));
+		if (separators(_mm256_min_epu8(a, b))) break;
+		p -= 128;
+	}
+	while (p - begin >= 32) {
+		const auto bits = separators(load(p - 32));
+		if (bits) {
+			p -= std::countl_zero(bits);
+			return {p, end};
+		}
+		p -= 32;
+	}
+#endif
+	while (p != begin && p[-1] > ' ') --p;
+	return {p, end};
+}
+
+template <int base>
+inline char *batch(const char *begin, const char *p, char *out, char separator) {
+	skip(begin, p);
+	while (p != begin) {
+#if defined(__AVX2__)
+		while (p - begin >= 96) {
+			const auto last = load(p - 32);
+			auto bits = (std::uint64_t(reverse_separators(load(p - 64))) << 32) | reverse_separators(last);
+			if (!short_pair<base>(p, last, bits, out, separator)) break;
+			short_pair<base>(p, load(p - 32), bits, out, separator);
+		}
+		skip(begin, p);
+		if (p == begin) break;
+#endif
+		const auto b = token(begin, p);
+		skip(begin, p);
+		const auto a = token(begin, p);
+		*--out = separator;
+		out = add<base>(a, b, out);
+		skip(begin, p);
+	}
+	return out;
+}
+
+template <int base>
+inline std::string sum(std::string_view a, std::string_view b) {
+	std::string result(std::max(a.size(), b.size()) + 1, '0');
+	const auto first = add<base>(a, b, result.data() + result.size());
+	result.erase(0, first - result.data());
+	return result;
+}
+
+template <int base>
+inline std::string_view sum_batch(std::string_view input, std::span<char> buffer, char separator) {
+	assert(buffer.size() >= input.size());
+	if (input.empty()) return {};
+	char *end = buffer.data() + buffer.size();
+	return {batch<base>(input.data(), input.data() + input.size(), end, separator), end};
+}
+}
+
+[[nodiscard]] inline std::string bigint_add(std::string_view a, std::string_view b) {
+	return bigint_add_detail::sum<10>(a, b);
+}
+
+[[nodiscard]] inline std::string_view bigint_add_batch(std::string_view input, std::span<char> buffer, char separator = '\n') {
+	return bigint_add_detail::sum_batch<10>(input, buffer, separator);
+}
+
+[[nodiscard]] inline std::string bigint_add_hex(std::string_view a, std::string_view b) {
+	return bigint_add_detail::sum<16>(a, b);
+}
+
+[[nodiscard]] inline std::string_view bigint_add_hex_batch(std::string_view input, std::span<char> buffer, char separator = '\n') {
+	return bigint_add_detail::sum_batch<16>(input, buffer, separator);
+}
+
+
 #line 1 "math/bigint.hpp"
 
 
@@ -46,9 +344,7 @@
 #endif
 
 
-#line 5 "components/convolution_mod_fft.hpp"
-#include <array>
-#include <bit>
+#line 7 "components/convolution_mod_fft.hpp"
 
 #if CP_GCC_LINUX64
 #include <immintrin.h>
@@ -336,8 +632,7 @@ inline void approximate(const unsigned *a, const unsigned *b, Buffer out, Buffer
 
 
 
-#include <cstddef>
-#include <cstdint>
+#line 6 "components/fps_workspace.hpp"
 #include <limits>
 #include <memory>
 #include <new>
@@ -384,12 +679,7 @@ inline FpsWords allocate_fps_words(std::size_t count) {
 }
 
 
-#line 6 "components/bigint_fft.hpp"
-#include <algorithm>
-#line 8 "components/bigint_fft.hpp"
-#include <cassert>
-#line 10 "components/bigint_fft.hpp"
-#include <cstring>
+#line 11 "components/bigint_fft.hpp"
 #include <vector>
 
 #if CP_GCC_LINUX64 && !defined(__FAST_MATH__) && __LDBL_MANT_DIG__ >= 64 && __DBL_MANT_DIG__ == 53
@@ -608,8 +898,6 @@ inline std::vector<std::uint32_t> try_multiply(const std::vector<std::uint32_t> 
 }
 }
 
-#line 10 "components/bigint_division.hpp"
-#include <utility>
 #line 12 "components/bigint_division.hpp"
 
 namespace bigint_detail::block_division {
@@ -2486,8 +2774,7 @@ public:
 
 #line 10 "components/bigint_magnitude.hpp"
 #include <cmath>
-#line 13 "components/bigint_magnitude.hpp"
-#include <span>
+#line 14 "components/bigint_magnitude.hpp"
 #include <stdexcept>
 #line 17 "components/bigint_magnitude.hpp"
 #if defined(__x86_64__) || defined(__i386__)
@@ -3411,10 +3698,16 @@ inline std::uint64_t kth_root(std::uint64_t n, std::uint64_t k) {
 #line 20 "math/bigint.hpp"
 #include <ostream>
 #include <random>
-#line 24 "math/bigint.hpp"
-#include <string>
-#include <string_view>
 #line 28 "math/bigint.hpp"
+
+namespace bigint_detail {
+inline constexpr auto quads = [] {
+	std::array<std::array<char, 4>, 10000> table{};
+	for (int i = 0; i < 10000; ++i)
+		table[i] = {char('0' + i / 1000), char('0' + i / 100 % 10), char('0' + i / 10 % 10), char('0' + i % 10)};
+	return table;
+}();
+}
 
 class [[gnu::warn_unused]] BigInt {
 	using Word = bigint_detail::Word;
@@ -3426,12 +3719,6 @@ class [[gnu::warn_unused]] BigInt {
 	Wide compact_ = 0;
 	Magnitude digits_;
 	int sign_ = 0;
-	static constexpr auto quads = [] {
-		std::array<std::array<char, 4>, 10000> table{};
-		for (int i = 0; i < 10000; ++i)
-			table[i] = {char('0' + i / 1000), char('0' + i / 100 % 10), char('0' + i / 10 % 10), char('0' + i % 10)};
-		return table;
-	}();
 
 	static std::span<const Word> unpack(Wide value, std::array<Word, 5> &words) {
 		std::size_t count = 0;
@@ -3599,8 +3886,8 @@ class [[gnu::warn_unused]] BigInt {
 #endif
 	static void format_word(char *out, Word value) {
 		out[0] = char('0' + value / 100000000);
-		std::memcpy(out + 1, quads[value / 10000 % 10000].data(), 4);
-		std::memcpy(out + 5, quads[value % 10000].data(), 4);
+		std::memcpy(out + 1, bigint_detail::quads[value / 10000 % 10000].data(), 4);
+		std::memcpy(out + 5, bigint_detail::quads[value % 10000].data(), 4);
 	}
 	[[gnu::always_inline]] static char *format_high(char *out, Word value) {
 		if constexpr (std::endian::native != std::endian::little || '0' != 48)
@@ -3609,8 +3896,8 @@ class [[gnu::warn_unused]] BigInt {
 		*out = char('0' + high);
 		out += high != 0;
 		Word a, b;
-		std::memcpy(&a, quads[value / 10000 % 10000].data(), 4);
-		std::memcpy(&b, quads[value % 10000].data(), 4);
+		std::memcpy(&a, bigint_detail::quads[value / 10000 % 10000].data(), 4);
+		std::memcpy(&b, bigint_detail::quads[value % 10000].data(), 4);
 		std::uint64_t digits = a | (std::uint64_t(b) << 32);
 		const auto nonzero = (digits ^ 0x3030303030303030ULL) | high | 0x0100000000000000ULL;
 		const unsigned skip = std::countr_zero(nonzero) / 8;
@@ -4225,273 +4512,302 @@ public:
 };
 
 
-#line 1 "components/fast_io.hpp"
+#line 18 "math/bigint_divmod.hpp"
 
+namespace bigint_divmod_detail {
+using Word = std::uint32_t;
+using Wide = std::uint64_t;
+using Words = std::vector<Word>;
+using bigint_add_detail::strip_sign;
+namespace block = bigint_detail::block_division;
 
+using bigint_detail::quads;
 
-#line 11 "components/fast_io.hpp"
-#include <cstdio>
-#line 18 "components/fast_io.hpp"
-#if defined(__unix__) || defined(__APPLE__)
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <unistd.h>
+inline void store_eight(char *p, Word x) {
+	std::memcpy(p, quads[x / 10000].data(), 4);
+	std::memcpy(p + 4, quads[x % 10000].data(), 4);
+}
+
+inline char *write_top(char *p, Word x, bool neg) {
+	char tmp[8];
+	store_eight(tmp, x);
+	unsigned i = 0;
+	while (i < 7 && tmp[i] == '0') ++i;
+	p -= 8 - i;
+	std::memcpy(p, tmp + i, 8 - i);
+	if (neg && x) *--p = '-';
+	return p;
+}
+
+inline char *write_word(char *p, Wide x, bool neg) {
+	if (x >= 10000000000000000ULL) {
+		p -= 8;
+		store_eight(p, x % 100000000);
+		x /= 100000000;
+	}
+	if (x >= 100000000) {
+		p -= 8;
+		store_eight(p, x % 100000000);
+		x /= 100000000;
+	}
+	return write_top(p, x, neg);
+}
+
+inline Wide read_word(std::string_view s) {
+	Wide v = 0;
+	for (char c : s) v = v * 10 + (c - '0');
+	return v;
+}
+
+#if CP_GCC_LINUX64 && !defined(__FAST_MATH__) && __LDBL_MANT_DIG__ >= 64 && __DBL_MANT_DIG__ == 53
+inline Words read(std::string_view s) {
+	Words a((s.size() + 7) / 8);
+	unsigned i = 0;
+#if defined(__AVX2__)
+	while (s.size() >= 64) {
+		auto parse = [](const char *p) {
+			const auto x = _mm256_sub_epi8(bigint_add_detail::load(p), _mm256_set1_epi8('0'));
+			const auto y = _mm256_maddubs_epi16(x, _mm256_set1_epi16((1 << 8) + 10));
+			return _mm256_madd_epi16(y, _mm256_set1_epi32((1 << 16) + 100));
+		};
+		auto end = s.data() + s.size();
+		const auto digits = _mm256_packus_epi32(parse(end - 64), parse(end - 32));
+		const auto pairs = _mm256_madd_epi16(digits, _mm256_set1_epi32((1 << 16) + 10000));
+		bigint_add_detail::store(a.data() + i, _mm256_permutevar8x32_epi32(pairs, _mm256_setr_epi32(7, 6, 3, 2, 5, 4, 1, 0)));
+		s.remove_suffix(64);
+		i += 8;
+	}
+#endif
+	while (s.size() >= 8) {
+		Wide v;
+		std::memcpy(&v, s.data() + s.size() - 8, 8);
+		v &= 0x0f0f0f0f0f0f0f0fULL;
+		v = (v * 10 + (v >> 8)) & 0x00ff00ff00ff00ffULL;
+		v = (v * 100 + (v >> 16)) & 0x0000ffff0000ffffULL;
+		a[i++] = Word(v * 10000 + (v >> 32));
+		s.remove_suffix(8);
+	}
+	if (!s.empty()) a[i] = read_word(s);
+	return a;
+}
+
+inline char *write(char *end, const Words &a, bool neg) {
+	if (a.empty()) {
+		*--end = '0';
+		return end;
+	}
+	for (std::size_t i = 0; i + 1 < a.size(); ++i) {
+		end -= 8;
+		store_eight(end, a[i]);
+	}
+	return write_top(end, a.back(), neg);
+}
 #endif
 
-namespace fast_io_detail { struct BulkInput; struct BulkOutput; }
+struct Result {
+	char *quotient, *remainder;
+};
 
-class FastInput {
-	using byte = unsigned char;
-	friend struct fast_io_detail::BulkInput;
-	static constexpr std::size_t cap = 1 << 16;
-	FILE *file = nullptr;
-	std::unique_ptr<char[]> buf;
-	const char *current = "", *end = current;
-	std::string scratch;
-	char local[64];
-	void *map = nullptr;
-	std::size_t mapped = 0;
-	bool refill() {
-		if (!file) return false;
-		auto n = std::fread(buf.get(), 1, cap, file);
-		current = buf.get();
-		end = current + n;
-		return n;
+inline char *copy_digits(char *end, std::string_view s, bool neg) {
+	end -= s.size();
+	std::memcpy(end, s.data(), s.size());
+	if (neg && s != "0") *--end = '-';
+	return end;
+}
+
+inline Result divide(std::string_view a, std::string_view b, char *end, char between) {
+	const bool sa = strip_sign(a), sb = strip_sign(b);
+	if (b == "0") throw std::domain_error("Division by zero");
+	if (a.size() <= 18 && b.size() <= 18) {
+		Wide x = read_word(a), y = read_word(b);
+		auto r = write_word(end, x % y, sa);
+		r[-1] = between;
+		return {write_word(r - 1, x / y, sa != sb), r};
 	}
-	bool skip() {
-		do {
-			while (current != end && byte(*current) <= ' ') ++current;
-			if (current != end) return true;
-		} while (refill());
-		return false;
+	if (b == "1") {
+		end[-1] = '0';
+		end[-2] = between;
+		return {copy_digits(end - 2, a, sa != sb), end - 1};
 	}
-	static const char *scan(const char *p, const char *end) {
-		while (end - p >= 8) {
-			std::uint64_t x;
-			std::memcpy(&x, p, 8);
-			const auto mask = (x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL;
-			if (mask) {
-				if constexpr (std::endian::native == std::endian::little) return p + std::countr_zero(mask) / 8;
-				break;
-			}
-			p += 8;
-		}
-		while (p != end && byte(*p) > ' ') ++p;
-		return p;
+	const int order = a.size() == b.size() ? a.compare(b) : (a.size() < b.size() ? -1 : 1);
+	if (!order) {
+		end[-1] = '0';
+		end[-2] = between;
+		return {write_top(end - 2, 1, sa != sb), end - 1};
 	}
-public:
-	explicit FastInput(FILE *input = stdin) {
-#if defined(__unix__) || defined(__APPLE__)
-		struct stat st;
-		int fd = fileno(input);
-		auto offset = ftello(input);
-		if (fd >= 0 && offset >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > offset) {
-			auto n = st.st_size - offset;
-			if (n <= 16384) {
-				if (n > off_t(sizeof local)) buf.reset(new char[n]);
-				char *p = buf ? buf.get() : local;
-				if (pread(fd, p, n, offset) == n) {
-					current = p;
-					end = p + n;
-					return;
-				}
-			}
-			mapped = st.st_size;
-			map = mmap(nullptr, mapped, PROT_READ, MAP_PRIVATE, fd, 0);
-			if (map != MAP_FAILED) {
-				current = static_cast<const char *>(map) + offset;
-				end = current + n;
-				return;
-			}
-			map = nullptr;
-		}
+	if (order < 0) {
+		auto r = copy_digits(end, a, sa);
+		r[-1] = between;
+		r[-2] = '0';
+		return {r - 2, r};
+	}
+#if CP_GCC_LINUX64 && !defined(__FAST_MATH__) && __LDBL_MANT_DIG__ >= 64 && __DBL_MANT_DIG__ == 53
+	if (a.size() <= 8 * (1u << 24) && b.size() <= 8 * ((1u << 18) - 2) && __builtin_cpu_supports("avx2") &&
+	    __builtin_cpu_supports("fma") && _MM_GET_ROUNDING_MODE() == _MM_ROUND_NEAREST) {
+		auto [q, r] = block::Division<10000>::divide(read(a), read(b));
+		auto mid = write(end, r, sa);
+		mid[-1] = between;
+		return {write(mid - 1, q, sa != sb), mid};
+	}
 #endif
-		file = input;
-		buf.reset(new char[cap]);
+	auto [q, r] = divmod(BigInt(a), BigInt(b));
+	auto mid = copy_digits(end, r.to_string(), sa);
+	mid[-1] = between;
+	return {copy_digits(mid - 1, q.to_string(), sa != sb), mid};
+}
+#if defined(__AVX2__)
+inline char *store_short(char *p, Wide x, bool negative) {
+	if (x >= 100000000) {
+		p -= 8;
+		store_eight(p, x % 100000000);
+		x /= 100000000;
 	}
-	explicit FastInput(std::string_view input) : current(input.empty() ? "" : input.data()), end(current + input.size()) {}
-	FastInput(const FastInput &) = delete;
-	FastInput &operator=(const FastInput &) = delete;
-	~FastInput() {
-#if defined(__unix__) || defined(__APPLE__)
-		if (map) munmap(map, mapped);
-#endif
-	}
-	std::string_view token() {
-		if (!skip()) return {};
-		const char *begin = current;
-		current = scan(current, end);
-		if (current != end || !file) return {begin, std::size_t(current - begin)};
-		scratch.assign(begin, end);
-		while (refill()) {
-			current = scan(current, end);
-			scratch.append(buf.get(), current - buf.get());
-			if (current != end) break;
-		}
-		return scratch;
-	}
-	template <class T>
-	bool read(T &value) {
-		if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool>) {
-			if (!skip()) return false;
-			if constexpr (std::is_unsigned_v<T> && sizeof(T) == 4 && std::endian::native == std::endian::little) {
-				if (end - current >= 11) {
-					std::uint64_t x;
-					std::memcpy(&x, current, 8);
-					if (!(((x + 0x4646464646464646ULL) | (x - 0x3030303030303030ULL)) & 0x8080808080808080ULL)) {
-						x &= 0x0f0f0f0f0f0f0f0fULL;
-						x = (x * 10 + (x >> 8)) & 0x00ff00ff00ff00ffULL;
-						x = (x * 100 + (x >> 16)) & 0x0000ffff0000ffffULL;
-						std::uint64_t v = std::uint32_t(x * 10000 + (x >> 32));
-						int n = 8;
-						for (; n < 10 && byte(current[n]) - unsigned('0') < 10; ++n)
-							v = v * 10 + (current[n] - '0');
-						if (byte(current[n]) <= ' ' && v <= 0xffffffffULL) {
-							current += n;
-							value = T(v);
-							return true;
-						}
-					}
-				}
-			}
-			T v{};
-			auto result = std::from_chars(current, end, v);
-			if (result.ec == std::errc{} && (result.ptr != end ? byte(*result.ptr) <= ' ' : !file)) {
-				current = result.ptr;
-				value = v;
-				return true;
-			}
-		}
-		auto s = token();
-		if (s.empty()) return false;
-		if constexpr (std::is_same_v<T, bool>) {
-			assert(s == "0" || s == "1");
-			value = s[0] == '1';
-		} else if constexpr (std::is_integral_v<T>) {
-			auto result = std::from_chars(s.data(), s.data() + s.size(), value);
-			assert(result.ec == std::errc{} && result.ptr == s.data() + s.size());
-			(void)result;
-		} else value = T(s);
+	Word hi, lo;
+	std::memcpy(&hi, quads[x / 10000].data(), 4);
+	std::memcpy(&lo, quads[x % 10000].data(), 4);
+	Wide u = hi + (Wide(lo) << 32);
+	std::memcpy(p - 8, &u, 8);
+	p -= 8 - (std::countr_zero((u ^ 0x3030303030303030ULL) | 0x0100000000000000ULL) >> 3);
+	p[-1] = '-';
+	return p - (negative && x != 0);
+}
+
+inline bool compact(const char *&p, char *&out, char separator, char between, bigint_add_detail::Block last, Wide &bits) {
+	using bigint_add_detail::load;
+	using bigint_add_detail::short_digits;
+	const unsigned right = std::countr_zero(bits), total = std::countr_zero(bits & (bits - 1)), left = total - right - 1;
+	if (right - 1 >= 16 || left - 1 >= 16) return false;
+	const bool sa = *(p - total) == '-', sb = *(p - right) == '-';
+	if (left <= 4 && right <= 4 && !(sa || sb) && *(p - total) != '+' && *(p - right) != '+') {
+		auto read4 = [](const char *e, unsigned n) {
+			Word v;
+			std::memcpy(&v, e - 4, 4);
+			v &= 0x0f0f0f0fU << (32 - n * 8);
+			v = (v * 10 + (v >> 8)) & 0x00ff00ffU;
+			return (v * 100 + (v >> 16)) & 65535u;
+		};
+		auto put4 = [](char *p, Word x) {
+			Word v;
+			std::memcpy(&v, quads[x].data(), 4);
+			std::memcpy(p - 4, &v, 4);
+			return p - 4 + (std::countr_zero((v ^ 0x30303030u) | 0x01000000u) >> 3);
+		};
+		Word a = read4(p - right - 1, left), b = read4(p, right);
+		if (!b) throw std::domain_error("Division by zero");
+		p -= total + 1;
+		bits >>= total + 1;
+		*--out = separator;
+		out = put4(out, a % b);
+		*--out = between;
+		out = put4(out, a / b);
 		return true;
 	}
-};
-
-class FastOutput {
-	friend struct fast_io_detail::BulkOutput;
-	inline static constexpr auto quads = [] {
-		std::array<std::array<char, 4>, 10000> table{};
-		for (int i = 0; i < 10000; ++i)
-			table[i] = {char('0' + i / 1000), char('0' + i / 100 % 10), char('0' + i / 10 % 10), char('0' + i % 10)};
-		return table;
-	}();
-	FILE *file;
-	char local[128], *data = local;
-	std::unique_ptr<char[]> heap;
-	std::size_t cap = sizeof local, length = 0;
-	char *reserve(std::size_t n) {
-		if (n > cap - length) [[unlikely]] {
-			if ((heap || n > 65536 - length) && !flush()) throw std::runtime_error("output failed");
-			if (!heap || n > cap) {
-				auto size = std::max(n, heap ? 2 * cap : std::size_t(65536) << (n > 65536));
-				heap.reset(new char[size]);
-				cap = size;
-				if (length) std::memcpy(heap.get(), local, length);
-				data = heap.get();
-			}
+	auto x = short_digits<10>(load(p - right - 33), left), y = short_digits<10>(last, right);
+	auto z = _mm256_permute2x128_si256(x, y, 0x31);
+	const auto h = _mm256_maddubs_epi16(z, _mm256_set1_epi16((1 << 8) + 10));
+	const auto s = _mm256_madd_epi16(h, _mm256_set1_epi32((1 << 16) + 100));
+	const auto t = _mm256_madd_epi16(_mm256_packus_epi32(s, s), _mm256_set1_epi32((1 << 16) + 10000));
+	Wide a = Wide(_mm256_extract_epi32(t, 0)) * 100000000 + _mm256_extract_epi32(t, 1);
+	Wide b = Wide(_mm256_extract_epi32(t, 4)) * 100000000 + _mm256_extract_epi32(t, 5);
+	if (!b) throw std::domain_error("Division by zero");
+	p -= total + 1;
+	bits >>= total + 1;
+	*--out = separator;
+	out = store_short(out, a % b, sa);
+	*--out = between;
+	out = store_short(out, a / b, sa != sb);
+	return true;
+}
+#endif
+inline std::string_view batch(std::string_view input, std::span<char> buffer, char separator, char between) {
+	assert(buffer.size() / 2 >= input.size());
+	if (input.empty()) return {};
+	const char *begin = input.data(), *p = begin + input.size();
+	char *end = buffer.data() + buffer.size(), *out = end;
+	bigint_add_detail::skip(begin, p);
+	while (p != begin) {
+#if defined(__AVX2__)
+		while (p - begin >= 96) {
+			using bigint_add_detail::load;
+			using bigint_add_detail::reverse_separators;
+			const auto last = load(p - 32);
+			Wide bits = (Wide(reverse_separators(load(p - 64))) << 32) | reverse_separators(last);
+			if (!compact(p, out, separator, between, last, bits)) break;
+			compact(p, out, separator, between, load(p - 32), bits);
 		}
-		return data + length;
+		bigint_add_detail::skip(begin, p);
+		if (p == begin) break;
+#endif
+		const auto b = bigint_add_detail::token(begin, p);
+		bigint_add_detail::skip(begin, p);
+		const auto a = bigint_add_detail::token(begin, p);
+		*--out = separator;
+		out = divide(a, b, out, between).quotient;
+		bigint_add_detail::skip(begin, p);
 	}
+	return {out, end};
+}
+}
 
-public:
-	explicit FastOutput(FILE *output = stdout) : file(output) {}
-	FastOutput(const FastOutput &) = delete;
-	FastOutput &operator=(const FastOutput &) = delete;
-	~FastOutput() { flush(); }
-	bool flush() {
-		std::size_t offset = 0;
-		while (offset < length) {
-			auto n = std::fwrite(data + offset, 1, length - offset, file);
-			if (!n) {
-				std::memmove(data, data + offset, length - offset);
-				length -= offset;
-				return false;
-			}
-			offset += n;
-		}
-		length = 0;
-		return std::fflush(file) == 0;
+[[nodiscard]] inline std::pair<std::string, std::string> bigint_divmod(std::string_view a, std::string_view b) {
+	std::string result(a.size() + b.size() + 2, '0');
+	auto [q, r] = bigint_divmod_detail::divide(a, b, result.data() + result.size(), ' ');
+	return {std::string(q, r - 1), std::string(r, result.data() + result.size())};
+}
+
+[[nodiscard]] inline std::string_view bigint_divmod_batch(std::string_view input, std::span<char> buffer, char separator = '\n',
+                                                          char between = ' ') {
+	return bigint_divmod_detail::batch(input, buffer, separator, between);
+}
+
+#line 1 "test/fixtures/bigint_batch_io.hpp"
+
+
+
+#line 7 "test/fixtures/bigint_batch_io.hpp"
+#include <cstdio>
+#if defined(__linux__)
+#include <sys/mman.h>
+#include <sys/stat.h>
+#endif
+
+template <std::size_t capacity, std::size_t factor = 1>
+int run_bigint_batch(auto operation) {
+#if defined(__linux__)
+	alignas(1 << 21)
+#endif
+	static char output[capacity * factor];
+	std::string_view input;
+#if defined(__linux__)
+	struct stat st;
+	if (fstat(0, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
+		void *p = mmap(nullptr, st.st_size, PROT_READ, MAP_PRIVATE | MAP_POPULATE, 0, 0);
+		if (p != MAP_FAILED) input = {static_cast<const char *>(p), std::size_t(st.st_size)};
 	}
-	void write(char c) { *reserve(1) = c; ++length; }
-	void write(__uint128_t value) {
-		if (value <= UINT64_MAX) return write(std::uint64_t(value));
-		write(value / 10000);
-		write(std::string_view(quads[value % 10000].data(), 4));
+#endif
+	if (input.empty()) {
+		static char buffer[capacity];
+		input = {buffer, std::fread(buffer, 1, sizeof buffer, stdin)};
 	}
-	void write(__int128_t value) {
-		__uint128_t mag = __uint128_t(value);
-		if (value < 0) write('-'), mag = 0 - mag;
-		write(mag);
+	while (!input.empty() && input.front() > ' ') input.remove_prefix(1);
+	std::setbuf(stdout, nullptr);
+	while (!input.empty()) {
+		constexpr std::size_t chunk = 1 << 18;
+		const auto newline = input.substr(0, 2 * chunk).find('\n', chunk);
+		const auto length = newline == input.npos ? input.size() : newline + 1;
+#if defined(__linux__)
+		if (length >= 1 << 20) madvise(output, sizeof output, MADV_HUGEPAGE);
+#endif
+		const auto results = operation(input.substr(0, length), std::span<char>(output));
+		if (std::fwrite(results.data(), 1, results.size(), stdout) != results.size()) return 1;
+		input.remove_prefix(length);
 	}
-	void write(std::string_view s) {
-		char *out = reserve(s.size());
-		if (!s.empty()) std::memcpy(out, s.data(), s.size());
-		length += s.size();
-	}
-	template <class T> requires std::is_integral_v<T>
-	void write(T value) {
-		char *out = reserve(32);
-		if constexpr (std::is_same_v<T, bool>) *out = '0' + value, ++length;
-		else if constexpr (std::is_unsigned_v<T> && sizeof(T) == 4) {
-			char *p = out;
-			if (value >= 100000000) {
-				auto high = value / 100000000, low = value % 100000000;
-				p = std::to_chars(p, p + 2, high).ptr;
-				std::memcpy(p, quads[low / 10000].data(), 4);
-				std::memcpy(p + 4, quads[low % 10000].data(), 4);
-				p += 8;
-			} else if (value >= 10000) {
-				p = std::to_chars(p, p + 4, value / 10000).ptr;
-				std::memcpy(p, quads[value % 10000].data(), 4);
-				p += 4;
-			} else p = std::to_chars(p, p + 4, value).ptr;
-			length += p - out;
-		} else length += std::to_chars(out, out + 32, value).ptr - out;
-	}
-	template <class T> requires requires(const T &value, char *out) { value.decimal_capacity(); value.to_chars(out); }
-	void write(const T &value) {
-		char *out = reserve(value.decimal_capacity());
-		length += value.to_chars(out) - out;
-	}
-	template <class T>
-	void println(const T &value) { write(value); write('\n'); }
-};
+	return 0;
+}
 
 
 #line 4 "test/bigint_divide.test.cpp"
 
 int main() {
-	FastInput input;
-	FastOutput output;
-	int t = 0;
-	input.read(t);
-	while (t--) {
-		const auto left = input.token();
-		if (left.size() <= 18) {
-			std::uint64_t a = 0, b = 0;
-			for (char c : left) a = a * 10 + (c - '0');
-			const auto right = input.token();
-			if (right.size() <= 18) {
-				for (char c : right) b = b * 10 + (c - '0');
-			} else b = UINT64_MAX;
-			output.write(a / b);
-			output.write(' ');
-			output.println(a % b);
-			continue;
-		}
-		BigInt a(left), b(input.token());
-		auto [q, r] = divmod(a, b);
-		output.write(q);
-		output.write(' ');
-		output.println(r);
-	}
+	return run_bigint_batch<9 << 20, 2>([](auto input, auto buffer) { return bigint_divmod_batch(input, buffer); });
 }

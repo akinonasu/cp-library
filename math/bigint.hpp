@@ -26,6 +26,15 @@
 #include <type_traits>
 #include <utility>
 
+namespace bigint_detail {
+inline constexpr auto quads = [] {
+	std::array<std::array<char, 4>, 10000> table{};
+	for (int i = 0; i < 10000; ++i)
+		table[i] = {char('0' + i / 1000), char('0' + i / 100 % 10), char('0' + i / 10 % 10), char('0' + i % 10)};
+	return table;
+}();
+}
+
 class [[gnu::warn_unused]] BigInt {
 	using Word = bigint_detail::Word;
 	using Magnitude = bigint_detail::Magnitude;
@@ -36,12 +45,6 @@ class [[gnu::warn_unused]] BigInt {
 	Wide compact_ = 0;
 	Magnitude digits_;
 	int sign_ = 0;
-	static constexpr auto quads = [] {
-		std::array<std::array<char, 4>, 10000> table{};
-		for (int i = 0; i < 10000; ++i)
-			table[i] = {char('0' + i / 1000), char('0' + i / 100 % 10), char('0' + i / 10 % 10), char('0' + i % 10)};
-		return table;
-	}();
 
 	static std::span<const Word> unpack(Wide value, std::array<Word, 5> &words) {
 		std::size_t count = 0;
@@ -209,8 +212,8 @@ class [[gnu::warn_unused]] BigInt {
 #endif
 	static void format_word(char *out, Word value) {
 		out[0] = char('0' + value / 100000000);
-		std::memcpy(out + 1, quads[value / 10000 % 10000].data(), 4);
-		std::memcpy(out + 5, quads[value % 10000].data(), 4);
+		std::memcpy(out + 1, bigint_detail::quads[value / 10000 % 10000].data(), 4);
+		std::memcpy(out + 5, bigint_detail::quads[value % 10000].data(), 4);
 	}
 	[[gnu::always_inline]] static char *format_high(char *out, Word value) {
 		if constexpr (std::endian::native != std::endian::little || '0' != 48)
@@ -219,8 +222,8 @@ class [[gnu::warn_unused]] BigInt {
 		*out = char('0' + high);
 		out += high != 0;
 		Word a, b;
-		std::memcpy(&a, quads[value / 10000 % 10000].data(), 4);
-		std::memcpy(&b, quads[value % 10000].data(), 4);
+		std::memcpy(&a, bigint_detail::quads[value / 10000 % 10000].data(), 4);
+		std::memcpy(&b, bigint_detail::quads[value % 10000].data(), 4);
 		std::uint64_t digits = a | (std::uint64_t(b) << 32);
 		const auto nonzero = (digits ^ 0x3030303030303030ULL) | high | 0x0100000000000000ULL;
 		const unsigned skip = std::countr_zero(nonzero) / 8;

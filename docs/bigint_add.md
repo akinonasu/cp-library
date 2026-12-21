@@ -4,7 +4,7 @@ documentation_of: //math/bigint_add.hpp
 library_category: math
 ---
 
-符号付きの 10 進文字列または 16 進文字列を足し、和を同じ基数の文字列で返します。16 進文字列の積や商には [16 進文字列の多倍長整数乗除算](bigint_hex.md) を、途中結果を整数として使い続ける場合は [BigInt](bigint.md) を使えます。
+符号付きの 10 進文字列または 16 進文字列を足し、和を同じ基数の文字列で返します。10 進文字列の商と余りには [bigint_divmod](bigint_divmod.md) を、16 進文字列の積や商には [16 進文字列の多倍長整数乗除算](bigint_hex.md) を、途中結果を整数として使い続ける場合は [BigInt](bigint.md) を使えます。
 
 ```cpp
 #include "lib/math/bigint_add.hpp"
