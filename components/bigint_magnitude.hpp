@@ -1,6 +1,7 @@
 #ifndef BIGINT_MAGNITUDE_HPP
 #define BIGINT_MAGNITUDE_HPP
 
+#include "bigint_fft.hpp"
 #include "convolution_mod_backend.hpp"
 #include "small_vector.hpp"
 #include <algorithm>
@@ -299,6 +300,7 @@ inline Magnitude multiply(const Magnitude &a, const Magnitude &b) {
 	if (std::min(a.size(), b.size()) <= 128 || std::max(a.size(), b.size()) <= 256) return multiply_packed(a, b);
 	constexpr std::size_t limit = std::size_t(1) << 24;
 	if (a.size() > limit || b.size() > limit - a.size() + 1) throw std::length_error("BigInt multiplication length");
+	if (auto result = fft_product::try_multiply(a, b); !result.empty()) return result;
 	constexpr Word p = 167772161, q = 469762049, r = 754974721;
 	constexpr std::uint64_t pq = std::uint64_t(p) * q;
 	constexpr __uint128_t modulus = __uint128_t(pq) * r;

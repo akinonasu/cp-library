@@ -96,6 +96,7 @@ min_plus_convolution_convex_arbitrary.cpp	test/min_plus_convex.test.cpp
 min_plus_convolution_convex_convex.cpp	test/min_plus_convex_convex.test.cpp
 minimum_spanning_tree.cpp	test/minimum_spanning_tree.test.cpp
 mul_modp_convolution.cpp	test/multiplicative_convolution.test.cpp
+multiplication_of_big_integers.cpp	test/bigint_multiply.test.cpp
 multipoint_evaluation.cpp	test/multipoint_eval.test.cpp
 multipoint_evaluation_on_geometric_sequence.cpp	test/multipoint_evaluation_on_geometric_sequence.test.cpp
 multivariate_convolution.cpp	test/multivariate_convolution.test.cpp

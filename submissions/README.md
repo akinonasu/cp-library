@@ -1,6 +1,6 @@
 # Library Checker 提出用コード
 
-187 問題の提出用コードです。各 `.cpp` の全体を C++23 として提出してください。ライブラリの依存コードは展開済みです。
+188 問題の提出用コードです。各 `.cpp` の全体を C++23 として提出してください。ライブラリの依存コードは展開済みです。
 
 同じ問題に複数の検証実装がある場合は、代表実装を 1 つ掲載しています。
 
@@ -101,6 +101,7 @@ Prefix Sum of Binomial Coefficient は 2026-10-25 に追加しました。この
 | [Min Plus Convolution (Convex and Convex)](https://judge.yosupo.jp/problem/min_plus_convolution_convex_convex) | [min_plus_convolution_convex_convex.cpp](https://github.com/qandori/cp-library/blob/main/submissions/min_plus_convolution_convex_convex.cpp) | [min_plus_convex_convex.test.cpp](../test/min_plus_convex_convex.test.cpp) | 13.4 ms | [9 ms](https://judge.yosupo.jp/submission/409575) |
 | [Minimum Spanning Tree](https://judge.yosupo.jp/problem/minimum_spanning_tree) | [minimum_spanning_tree.cpp](https://github.com/qandori/cp-library/blob/main/submissions/minimum_spanning_tree.cpp) | [minimum_spanning_tree.test.cpp](../test/minimum_spanning_tree.test.cpp) | 29.7 ms | [25 ms](https://judge.yosupo.jp/submission/364954) |
 | [Convolution on the Multiplicative Monoid of $\mathbb{Z} / P\mathbb{Z}$](https://judge.yosupo.jp/problem/mul_modp_convolution) | [mul_modp_convolution.cpp](https://github.com/qandori/cp-library/blob/main/submissions/mul_modp_convolution.cpp) | [multiplicative_convolution.test.cpp](../test/multiplicative_convolution.test.cpp) | 20.0 ms | [11 ms](https://judge.yosupo.jp/submission/409660) |
+| [Multiplication of Big Integers](https://judge.yosupo.jp/problem/multiplication_of_big_integers) | [multiplication_of_big_integers.cpp](https://github.com/qandori/cp-library/blob/main/submissions/multiplication_of_big_integers.cpp) | [bigint_multiply.test.cpp](../test/bigint_multiply.test.cpp) | — | [最新の順位表](https://judge.yosupo.jp/submissions/?problem=multiplication_of_big_integers&order=%2Btime&status=AC) |
 | [Multipoint Evaluation](https://judge.yosupo.jp/problem/multipoint_evaluation) | [multipoint_evaluation.cpp](https://github.com/qandori/cp-library/blob/main/submissions/multipoint_evaluation.cpp) | [multipoint_eval.test.cpp](../test/multipoint_eval.test.cpp) | 19.1 ms | [15 ms](https://judge.yosupo.jp/submission/409516) |
 | [Multidimensional Convolution (Truncated)](https://judge.yosupo.jp/problem/multivariate_convolution) | [multivariate_convolution.cpp](https://github.com/qandori/cp-library/blob/main/submissions/multivariate_convolution.cpp) | [multivariate_convolution.test.cpp](../test/multivariate_convolution.test.cpp) | 31.0 ms | [11 ms](https://judge.yosupo.jp/submission/409673) |
 | [Number of Substrings](https://judge.yosupo.jp/problem/number_of_substrings) | [number_of_substrings.cpp](https://github.com/qandori/cp-library/blob/main/submissions/number_of_substrings.cpp) | [number_of_substrings.test.cpp](../test/number_of_substrings.test.cpp) | [19.7 ms（旧版）](performance.md) | [16 ms](https://judge.yosupo.jp/submission/408831) |

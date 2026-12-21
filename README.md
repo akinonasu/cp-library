@@ -745,7 +745,8 @@
 | `components/binomial_prefix_core.hpp` | 二項係数の先頭区間和の内部演算 | [使い方](docs/binomial_prefix_core.md) |
 | `components/binomial_prefix_core_light.hpp` | 軽量版の二項係数の先頭区間和 の共通部品 | [使い方](docs/binomial_prefix_core_light.md) |
 | `components/limb_arithmetic.hpp` | 整数を分割した桁配列の演算 | [使い方](docs/limb_arithmetic.md) |
-| `components/bigint_magnitude.hpp` | 多倍長整数の絶対値演算・NTT 乗算・逆数除算 | [使い方](docs/bigint_magnitude.md) |
+| `components/bigint_fft.hpp` | 多倍長整数の FFT 乗算 | [使い方](docs/bigint_fft.md) |
+| `components/bigint_magnitude.hpp` | 多倍長整数の絶対値演算・FFT 乗算・NTT 乗算・逆数除算 | [使い方](docs/bigint_magnitude.md) |
 | `components/integer_arithmetic.hpp` | 整数型の判定・オーバーフローを検出する加算と乗算 | [使い方](docs/integer_arithmetic.md) |
 | `components/field_arithmetic.hpp` | 体の演算・内積・配列の定数倍と加算 | [使い方](docs/field_arithmetic.md) |
 | `components/field_base.hpp` | 汎用型の体の演算 | [使い方](docs/field_base.md) |

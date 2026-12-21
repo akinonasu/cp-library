@@ -357,7 +357,49 @@ void check_operations() {
 	invalid([] { (void)is_prime(BigInt(17), 0); });
 }
 
+void check_decimal_product() {
+	for (int length : {8, 13, 16, 17, 18, 37, 72, 109}) {
+		for (int i = 0; i < length; ++i) for (int byte : {0, 32, 47, 58, 128, 255}) {
+			std::string text(length, '3');
+			text[i] = char(byte);
+			bool caught = false;
+			try { [[maybe_unused]] BigInt x(text); }
+			catch (const std::invalid_argument &) { caught = true; }
+			assert(caught);
+		}
+	}
+	for (int n = 1; n <= 36; ++n) for (char first = '1'; first <= '9'; ++first) {
+		const std::string text = first + std::string(n - 1, '0');
+		assert(BigInt("+00" + text).to_string() == text);
+		assert((BigInt("-" + text) * -1).to_string() == text);
+	}
+	auto repeated = [](int n, int m) {
+		std::string a, b;
+		a.reserve(4 * n);
+		b.reserve(4 * m);
+		for (int i = 0; i < n; ++i) a += "5000";
+		for (int i = 0; i < m; ++i) b += "4999";
+		std::string product(4 * (n + m), '0');
+		std::uint64_t carry = 0;
+		for (int i = 0; i < n + m; ++i) {
+			carry += 5000ULL * 4999 * std::min({i + 1, n, m, n + m - 1 - i});
+			for (int j = 0; j < 4; ++j) {
+				product[product.size() - 1 - 4 * i - j] = char('0' + carry % 10);
+				carry /= 10;
+			}
+		}
+		assert(!carry);
+		assert((BigInt(a) * BigInt(b)).to_string() == product);
+	};
+	repeated(670, 310);
+	repeated(3000, 750);
+	repeated(1001, 7086);
+	repeated(524286, 524286);
+	repeated(524287, 524287);
+}
+
 int main() {
+	check_decimal_product();
 	check_operations();
 	check_sqrt();
 	check_division_boundaries();
