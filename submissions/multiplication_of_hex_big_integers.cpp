@@ -1319,6 +1319,30 @@ struct Division : Engine<B> {
 		assert(!a[n] && compare(a, d, n) < 0);
 	}
 
+	static Word block_count(Word n, Word count, Word m) {
+		if (m < 4096) {
+			const Word bound = std::min(n - 4, m / 2 - 4);
+			const Word chunks = (count + bound - 1) / bound;
+			const Word wide = (count + m - 11) / (m - 10);
+			return n >= 128 && 2 * chunks > 3 * wide + 2 ? wide : chunks;
+		}
+		Word best = 0;
+		Wide cost = ~Wide(0);
+		for (Word width = std::min(m, 1u << 17); width >= m / 4; width /= 2) {
+			const Word bound = width - (width == m ? 10 : 4);
+			const Word chunks = (count + bound - 1) / bound;
+			const Word k = (count + chunks - 1) / chunks;
+			const Word product = std::max(256u, std::bit_ceil(2 * k + 6));
+			const Word reciprocal = std::max(256u, std::bit_ceil(k + 10));
+			const Wide estimate = Wide(m + product) * (2 * chunks + 1) + 14 * Wide(reciprocal);
+			if (estimate < cost) {
+				best = chunks;
+				cost = estimate;
+			}
+		}
+		return best;
+	}
+
 	static std::pair<Words, Words> divide(Words a, const Words &b) {
 		const Word n = b.size();
 		assert(n > 0);
@@ -1332,12 +1356,7 @@ struct Division : Engine<B> {
 			divide_schoolbook(a.data(), q.data(), b.data(), n, count);
 		else {
 			const Word m = std::max(256u, std::bit_ceil(n + 2));
-			const Word bound = std::min(n - 4, m / 2 - 4);
-			Word chunks = (count + bound - 1) / bound;
-			if (m <= (1u << 17) && n >= 128) {
-				const Word wide = (count + m - 11) / (m - 10);
-				if (2 * chunks > 3 * wide + 2) chunks = wide;
-			}
+			const Word chunks = block_count(n, count, m);
 			const Word k = (count + chunks - 1) / chunks;
 			const Word l = std::max(256u, std::bit_ceil(2 * k + 6));
 			assert(k + 10 <= m && l <= 2 * m);

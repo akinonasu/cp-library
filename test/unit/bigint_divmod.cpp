@@ -73,5 +73,14 @@ int main() {
 		check(x * x + x - 1, -x);
 		check(x * x - 1, x + 1);
 	}
+	for (int n : {16368 - 1, 16368, 16368 + 1}) {
+		const auto divisor = "1" + std::string(n - 1, '0') + "1";
+		const auto remainder = "1" + std::string(n, '0');
+		for (int k : {n / 2, n, 4 * n}) {
+			const std::string quotient(k, '9');
+			auto [q, r] = bigint_divmod(remainder + quotient, divisor);
+			assert(q == quotient && r == remainder);
+		}
+	}
 	check_batch(input, expected);
 }
