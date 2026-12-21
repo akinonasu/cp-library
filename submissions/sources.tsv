@@ -1,3 +1,4 @@
+addition_of_big_integers.cpp	test/bigint_add.test.cpp
 adjugate_matrix.cpp	test/matrix_adjugate.test.cpp
 aho_corasick.cpp	test/aho_corasick.test.cpp
 assignment.cpp	test/hungarian.test.cpp

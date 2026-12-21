@@ -1,0 +1,286 @@
+#line 1 "test/bigint_add.test.cpp"
+#define PROBLEM "https://judge.yosupo.jp/problem/addition_of_big_integers"
+#line 1 "math/bigint_add.hpp"
+
+
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
+
+namespace bigint_add_detail {
+#if defined(__AVX2__)
+using Mask = std::uint32_t;
+using Block = __m256i;
+
+inline Block load(const void *p) { return _mm256_loadu_si256(static_cast<const Block *>(p)); }
+inline void store(void *p, Block x) { _mm256_storeu_si256(static_cast<Block *>(p), x); }
+inline Block repeat(int x) { return _mm256_set1_epi8(char(x)); }
+inline Mask mask(Block x) { return Mask(_mm256_movemask_epi8(x)); }
+
+inline Block reverse_lanes(Block x) {
+	const auto order = _mm256_setr_epi8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0,
+	                                    15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
+	return _mm256_shuffle_epi8(x, order);
+}
+
+struct Carries {
+	Mask generate, propagate;
+
+	explicit Carries(Block digits) {
+		const auto x = reverse_lanes(digits);
+		generate = std::rotl(mask(_mm256_cmpgt_epi8(x, repeat(9))), 16);
+		propagate = std::rotl(mask(_mm256_cmpeq_epi8(x, repeat(9))), 16);
+	}
+};
+
+inline Block apply_carries(Block digits, Mask incoming) {
+	const auto index = _mm256_setr_epi8(3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2,
+	                                   1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0);
+	const auto bit = _mm256_set1_epi64x(0x0102040810204080LL);
+	const auto bytes = _mm256_shuffle_epi8(_mm256_set1_epi32(int(incoming)), index);
+	const auto carry = _mm256_cmpeq_epi8(_mm256_and_si256(bytes, bit), bit);
+	const auto sum = _mm256_sub_epi8(digits, carry);
+	return _mm256_min_epu8(sum, _mm256_sub_epi8(sum, repeat(10)));
+}
+
+inline Block short_digits(Block input, unsigned length) {
+	alignas(64) static constexpr auto padding = [] {
+		std::array<unsigned char, 64> table{};
+		for (int i = 0; i < 64; ++i) table[i] = i < 32 ? 255 : '0';
+		return table;
+	}();
+	return _mm256_subs_epu8(input, load(padding.data() + length));
+}
+
+inline char *add_short(const char *end, unsigned right, unsigned total, Block last, char *out) {
+	const auto a = short_digits(load(end - right - 33), total - right - 1);
+	const auto b = short_digits(last, right);
+	const Mask negative = *(end - total) == '-';
+	const Mask subtract = negative ^ (*(end - right) == '-');
+	const auto digits = _mm256_add_epi8(a, _mm256_abs_epi8(_mm256_sub_epi8(b, repeat(9 * subtract))));
+	const Carries c(digits);
+	const Mask sum = c.propagate + 2 * c.generate + subtract;
+	const Mask reverse = sum >> 31;
+	const Mask incoming = (reverse ? -sum : sum) ^ c.propagate;
+	const auto magnitude = _mm256_abs_epi8(_mm256_sub_epi8(digits, repeat(18 * reverse)));
+	const auto value = apply_carries(magnitude, incoming);
+	const Mask nonzero = mask(_mm256_cmpgt_epi8(value, _mm256_setzero_si256()));
+	store(out - 32, _mm256_add_epi8(value, repeat('0')));
+	out = out - 32 + std::countr_zero(nonzero | 0x80000000u);
+	out[-1] = '-';
+	return out - ((negative ^ reverse) & (nonzero != 0));
+}
+
+inline Mask separators(Block x) { return mask(_mm256_cmpgt_epi8(repeat(' ' + 1), x)); }
+inline Mask reverse_separators(Block x) { return std::rotl(separators(reverse_lanes(x)), 16); }
+
+inline bool short_pair(const char *&p, Block last, std::uint64_t &bits, char *&out, char separator) {
+	const unsigned right = std::countr_zero(bits);
+	const unsigned total = std::countr_zero(bits & (bits - 1));
+	if (right - 1 >= 30 || total - right - 2 >= 30) return false;
+	*--out = separator;
+	out = add_short(p, right, total, last, out);
+	p -= total + 1;
+	bits >>= total + 1;
+	return true;
+}
+#endif
+
+template <bool subtract>
+inline char *combine(std::string_view a, std::string_view b, bool negative, char *out) {
+	const char *end = out;
+	std::size_t n = a.size(), m = b.size();
+	unsigned carry = 0;
+#if defined(__AVX2__)
+	while (m >= 32) {
+		n -= 32;
+		m -= 32;
+		const auto x = load(a.data() + n), y = load(b.data() + m);
+		const auto digits = subtract ? _mm256_add_epi8(_mm256_sub_epi8(y, x), repeat(9))
+		                             : _mm256_sub_epi8(_mm256_add_epi8(x, y), repeat(2 * '0'));
+		const Carries c(digits);
+		const auto incoming = (c.propagate + 2 * std::uint64_t(c.generate) + carry) ^ c.propagate;
+		auto value = apply_carries(digits, Mask(incoming));
+		if constexpr (subtract) value = _mm256_sub_epi8(repeat(9), value);
+		out -= 32;
+		store(out, _mm256_add_epi8(value, repeat('0')));
+		carry = unsigned(incoming >> 32);
+	}
+#endif
+	while (m) {
+		const int y = b[--m] - '0' + int(carry);
+		const int x = a[--n] - '0' + (subtract ? -y : y);
+		carry = subtract ? x < 0 : x >= 10;
+		*--out = char('0' + x + (subtract ? 10 : -10) * int(carry));
+	}
+	if (carry) {
+		constexpr char from = subtract ? '0' : '9', to = subtract ? '9' : '0';
+#if defined(__AVX2__)
+		while (n >= 32 && mask(_mm256_cmpeq_epi8(load(a.data() + n - 32), repeat(from))) == ~Mask(0)) {
+			n -= 32;
+			out -= 32;
+			store(out, repeat(to));
+		}
+#endif
+		while (n && a[n - 1] == from) {
+			--n;
+			*--out = to;
+		}
+		if (n) *--out = char(a[--n] + (subtract ? -1 : 1));
+		else *--out = '1';
+	}
+	if (n) {
+		out -= n;
+		std::memcpy(out, a.data(), n);
+	}
+	if constexpr (subtract) {
+#if defined(__AVX2__)
+		while (end - out > 32 && mask(_mm256_cmpeq_epi8(load(out), repeat('0'))) == ~Mask(0)) out += 32;
+#endif
+		while (out + 1 < end && *out == '0') ++out;
+	}
+	if (negative && (out + 1 != end || *out != '0')) *--out = '-';
+	return out;
+}
+
+inline bool strip_sign(std::string_view &s) {
+	assert(!s.empty());
+	const bool negative = s.front() == '-';
+	if (negative || s.front() == '+') s.remove_prefix(1);
+	assert(!s.empty());
+	while (s.size() > 1 && s.front() == '0') s.remove_prefix(1);
+	return negative;
+}
+
+inline char *add(std::string_view a, std::string_view b, char *out) {
+	bool negative = strip_sign(a), other = strip_sign(b);
+	const bool subtract = negative != other;
+	const int order = subtract && a.size() == b.size() ? a.compare(b) : 1;
+	if (!order) {
+		*--out = '0';
+		return out;
+	}
+	if (a.size() < b.size() || order < 0) {
+		std::swap(a, b);
+		negative = other;
+	}
+	return subtract ? combine<true>(a, b, negative, out) : combine<false>(a, b, negative, out);
+}
+
+inline void skip(const char *begin, const char *&p) {
+	while (p != begin && p[-1] <= ' ') --p;
+}
+
+inline std::string_view token(const char *begin, const char *&p) {
+	const char *end = p;
+#if defined(__AVX2__)
+	while (p - begin >= 128) {
+		const auto a = _mm256_min_epu8(load(p - 32), load(p - 64));
+		const auto b = _mm256_min_epu8(load(p - 96), load(p - 128));
+		if (separators(_mm256_min_epu8(a, b))) break;
+		p -= 128;
+	}
+	while (p - begin >= 32) {
+		const auto bits = separators(load(p - 32));
+		if (bits) {
+			p -= std::countl_zero(bits);
+			return {p, end};
+		}
+		p -= 32;
+	}
+#endif
+	while (p != begin && p[-1] > ' ') --p;
+	return {p, end};
+}
+
+inline char *batch(const char *begin, const char *p, char *out, char separator) {
+	skip(begin, p);
+	while (p != begin) {
+#if defined(__AVX2__)
+		while (p - begin >= 96) {
+			const auto last = load(p - 32);
+			auto bits = (std::uint64_t(reverse_separators(load(p - 64))) << 32) | reverse_separators(last);
+			if (!short_pair(p, last, bits, out, separator)) break;
+			short_pair(p, load(p - 32), bits, out, separator);
+		}
+		skip(begin, p);
+		if (p == begin) break;
+#endif
+		const auto b = token(begin, p);
+		skip(begin, p);
+		const auto a = token(begin, p);
+		*--out = separator;
+		out = add(a, b, out);
+		skip(begin, p);
+	}
+	return out;
+}
+}
+
+[[nodiscard]] inline std::string bigint_add(std::string_view a, std::string_view b) {
+	std::string result(std::max(a.size(), b.size()) + 1, '0');
+	const auto first = bigint_add_detail::add(a, b, result.data() + result.size());
+	result.erase(0, first - result.data());
+	return result;
+}
+
+[[nodiscard]] inline std::string_view bigint_add_batch(std::string_view input, std::span<char> buffer, char separator = '\n') {
+	assert(buffer.size() >= input.size());
+	if (input.empty()) return {};
+	char *end = buffer.data() + buffer.size();
+	return {bigint_add_detail::batch(input.data(), input.data() + input.size(), end, separator), end};
+}
+
+
+#line 3 "test/bigint_add.test.cpp"
+#include <cstdio>
+#if defined(__linux__)
+#include <sys/mman.h>
+#include <sys/stat.h>
+#endif
+
+constexpr std::size_t capacity = 6 << 20;
+#if defined(__linux__)
+alignas(1 << 21)
+#endif
+static char output[capacity];
+
+int main() {
+	std::string_view input;
+#if defined(__linux__)
+	struct stat st;
+	if (fstat(0, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
+		void *p = mmap(nullptr, st.st_size, PROT_READ, MAP_PRIVATE | MAP_POPULATE, 0, 0);
+		if (p != MAP_FAILED) input = {static_cast<const char *>(p), std::size_t(st.st_size)};
+	}
+#endif
+	if (input.empty()) {
+		static char buffer[capacity];
+		input = {buffer, std::fread(buffer, 1, sizeof buffer, stdin)};
+	}
+	while (!input.empty() && input.front() > ' ') input.remove_prefix(1);
+	std::setbuf(stdout, nullptr);
+	while (!input.empty()) {
+		constexpr std::size_t chunk = 1 << 18;
+		const auto newline = input.substr(0, 2 * chunk).find('\n', chunk);
+		const auto length = newline == input.npos ? input.size() : newline + 1;
+#if defined(__linux__)
+		if (length >= 1 << 20) madvise(output, sizeof output, MADV_HUGEPAGE);
+#endif
+		const auto sums = bigint_add_batch(input.substr(0, length), output);
+		if (std::fwrite(sums.data(), 1, sums.size(), stdout) != sums.size()) return 1;
+		input.remove_prefix(length);
+	}
+}

@@ -246,13 +246,27 @@ class [[gnu::warn_unused]] BigInt {
 	}
 	static BigInt sum(const BigInt &a, const BigInt &b, int factor) {
 		if (a.compact() && b.compact()) {
-			const int sign = factor * b.sign_;
-			if (a.sign_ == sign || !a.sign_ || !sign) return BigInt(a.compact_ + b.compact_, a.sign_ ? a.sign_ : sign);
-			if (a.compact_ >= b.compact_) return BigInt(a.compact_ - b.compact_, a.sign_);
-			return BigInt(b.compact_ - a.compact_, sign);
+			const auto value = __int128_t(a.compact_) * a.sign_ + __int128_t(b.compact_) * (factor * b.sign_);
+			const auto mask = value >> 127;
+			return BigInt(Wide((value ^ mask) - mask), int(mask) | 1);
 		}
-		BigInt result(a);
-		result.add(b, factor);
+		return sum_large(a, b, factor);
+	}
+	static BigInt sum_large(const BigInt &a, const BigInt &b, int factor) {
+		const bool subtract = a.sign_ != factor * b.sign_;
+		const int order = subtract ? a.compare_magnitude(b) : (a.digits_.size() >= b.digits_.size() ? 1 : -1);
+		if (!order) return {};
+		const BigInt &x = order > 0 ? a : b, &y = order > 0 ? b : a;
+		BigInt result;
+		result.sign_ = order > 0 ? a.sign_ : factor * b.sign_;
+		result.digits_.reserve(x.digits_.size() + !subtract);
+		result.digits_.assign(x.digits_.begin(), x.digits_.end());
+		std::array<Word, 5> buffer;
+		auto words = y.compact() ? unpack(y.compact_, buffer) : std::span<const Word>(y.digits_);
+		if (subtract) {
+			bigint_detail::subtract_words(result.digits_, words);
+			result.compact_digits();
+		} else bigint_detail::add_words(result.digits_, words);
 		return result;
 	}
 
