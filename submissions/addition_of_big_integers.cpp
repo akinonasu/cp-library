@@ -20,6 +20,17 @@
 #endif
 
 namespace bigint_add_detail {
+template <int base>
+constexpr char encode(int x) {
+	if constexpr (base == 16) return "0123456789ABCDEF"[x];
+	return char('0' + x);
+}
+
+template <int base>
+constexpr int decode(char c) {
+	return c - '0' - (base == 16 && c > '9' ? 7 : 0);
+}
+
 #if defined(__AVX2__)
 using Mask = std::uint32_t;
 using Block = __m256i;
@@ -35,16 +46,30 @@ inline Block reverse_lanes(Block x) {
 	return _mm256_shuffle_epi8(x, order);
 }
 
+template <int base>
+inline Block decode_digits(Block x) {
+	if constexpr (base == 16) return _mm256_sub_epi8(x, _mm256_and_si256(_mm256_cmpgt_epi8(x, repeat(9)), repeat(7)));
+	return x;
+}
+
+template <int base>
+inline Block encode_digits(Block x) {
+	if constexpr (base == 16) return _mm256_shuffle_epi8(load("0123456789ABCDEF0123456789ABCDEF"), x);
+	return _mm256_add_epi8(x, repeat('0'));
+}
+
+template <int base>
 struct Carries {
 	Mask generate, propagate;
 
 	explicit Carries(Block digits) {
 		const auto x = reverse_lanes(digits);
-		generate = std::rotl(mask(_mm256_cmpgt_epi8(x, repeat(9))), 16);
-		propagate = std::rotl(mask(_mm256_cmpeq_epi8(x, repeat(9))), 16);
+		generate = std::rotl(mask(_mm256_cmpgt_epi8(x, repeat(base - 1))), 16);
+		propagate = std::rotl(mask(_mm256_cmpeq_epi8(x, repeat(base - 1))), 16);
 	}
 };
 
+template <int base>
 inline Block apply_carries(Block digits, Mask incoming) {
 	const auto index = _mm256_setr_epi8(3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2,
 	                                   1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -52,32 +77,36 @@ inline Block apply_carries(Block digits, Mask incoming) {
 	const auto bytes = _mm256_shuffle_epi8(_mm256_set1_epi32(int(incoming)), index);
 	const auto carry = _mm256_cmpeq_epi8(_mm256_and_si256(bytes, bit), bit);
 	const auto sum = _mm256_sub_epi8(digits, carry);
+	if constexpr (base == 16) return _mm256_and_si256(sum, repeat(15));
 	return _mm256_min_epu8(sum, _mm256_sub_epi8(sum, repeat(10)));
 }
 
+template <int base>
 inline Block short_digits(Block input, unsigned length) {
 	alignas(64) static constexpr auto padding = [] {
 		std::array<unsigned char, 64> table{};
 		for (int i = 0; i < 64; ++i) table[i] = i < 32 ? 255 : '0';
 		return table;
 	}();
-	return _mm256_subs_epu8(input, load(padding.data() + length));
+	return decode_digits<base>(_mm256_subs_epu8(input, load(padding.data() + length)));
 }
 
+template <int base>
 inline char *add_short(const char *end, unsigned right, unsigned total, Block last, char *out) {
-	const auto a = short_digits(load(end - right - 33), total - right - 1);
-	const auto b = short_digits(last, right);
+	const auto a = short_digits<base>(load(end - right - 33), total - right - 1);
+	const auto b = short_digits<base>(last, right);
 	const Mask negative = *(end - total) == '-';
 	const Mask subtract = negative ^ (*(end - right) == '-');
-	const auto digits = _mm256_add_epi8(a, _mm256_abs_epi8(_mm256_sub_epi8(b, repeat(9 * subtract))));
-	const Carries c(digits);
+	const auto flip = repeat((base - 1) * subtract);
+	const auto digits = _mm256_add_epi8(a, base == 16 ? _mm256_xor_si256(b, flip) : _mm256_abs_epi8(_mm256_sub_epi8(b, flip)));
+	const Carries<base> c(digits);
 	const Mask sum = c.propagate + 2 * c.generate + subtract;
 	const Mask reverse = sum >> 31;
 	const Mask incoming = (reverse ? -sum : sum) ^ c.propagate;
-	const auto magnitude = _mm256_abs_epi8(_mm256_sub_epi8(digits, repeat(18 * reverse)));
-	const auto value = apply_carries(magnitude, incoming);
+	const auto magnitude = _mm256_abs_epi8(_mm256_sub_epi8(digits, repeat(2 * (base - 1) * reverse)));
+	const auto value = apply_carries<base>(magnitude, incoming);
 	const Mask nonzero = mask(_mm256_cmpgt_epi8(value, _mm256_setzero_si256()));
-	store(out - 32, _mm256_add_epi8(value, repeat('0')));
+	store(out - 32, encode_digits<base>(value));
 	out = out - 32 + std::countr_zero(nonzero | 0x80000000u);
 	out[-1] = '-';
 	return out - ((negative ^ reverse) & (nonzero != 0));
@@ -86,19 +115,20 @@ inline char *add_short(const char *end, unsigned right, unsigned total, Block la
 inline Mask separators(Block x) { return mask(_mm256_cmpgt_epi8(repeat(' ' + 1), x)); }
 inline Mask reverse_separators(Block x) { return std::rotl(separators(reverse_lanes(x)), 16); }
 
+template <int base>
 inline bool short_pair(const char *&p, Block last, std::uint64_t &bits, char *&out, char separator) {
 	const unsigned right = std::countr_zero(bits);
 	const unsigned total = std::countr_zero(bits & (bits - 1));
 	if (right - 1 >= 30 || total - right - 2 >= 30) return false;
 	*--out = separator;
-	out = add_short(p, right, total, last, out);
+	out = add_short<base>(p, right, total, last, out);
 	p -= total + 1;
 	bits >>= total + 1;
 	return true;
 }
 #endif
 
-template <bool subtract>
+template <int base, bool subtract>
 inline char *combine(std::string_view a, std::string_view b, bool negative, char *out) {
 	const char *end = out;
 	std::size_t n = a.size(), m = b.size();
@@ -107,26 +137,26 @@ inline char *combine(std::string_view a, std::string_view b, bool negative, char
 	while (m >= 32) {
 		n -= 32;
 		m -= 32;
-		const auto x = load(a.data() + n), y = load(b.data() + m);
-		const auto digits = subtract ? _mm256_add_epi8(_mm256_sub_epi8(y, x), repeat(9))
-		                             : _mm256_sub_epi8(_mm256_add_epi8(x, y), repeat(2 * '0'));
-		const Carries c(digits);
+		const auto x = decode_digits<base>(_mm256_sub_epi8(load(a.data() + n), repeat('0')));
+		const auto y = decode_digits<base>(_mm256_sub_epi8(load(b.data() + m), repeat('0')));
+		const auto digits = subtract ? _mm256_add_epi8(_mm256_sub_epi8(y, x), repeat(base - 1)) : _mm256_add_epi8(x, y);
+		const Carries<base> c(digits);
 		const auto incoming = (c.propagate + 2 * std::uint64_t(c.generate) + carry) ^ c.propagate;
-		auto value = apply_carries(digits, Mask(incoming));
-		if constexpr (subtract) value = _mm256_sub_epi8(repeat(9), value);
+		auto value = apply_carries<base>(digits, Mask(incoming));
+		if constexpr (subtract) value = _mm256_sub_epi8(repeat(base - 1), value);
 		out -= 32;
-		store(out, _mm256_add_epi8(value, repeat('0')));
+		store(out, encode_digits<base>(value));
 		carry = unsigned(incoming >> 32);
 	}
 #endif
 	while (m) {
-		const int y = b[--m] - '0' + int(carry);
-		const int x = a[--n] - '0' + (subtract ? -y : y);
-		carry = subtract ? x < 0 : x >= 10;
-		*--out = char('0' + x + (subtract ? 10 : -10) * int(carry));
+		const int y = decode<base>(b[--m]) + int(carry);
+		const int x = decode<base>(a[--n]) + (subtract ? -y : y);
+		carry = subtract ? x < 0 : x >= base;
+		*--out = encode<base>(x + (subtract ? base : -base) * int(carry));
 	}
 	if (carry) {
-		constexpr char from = subtract ? '0' : '9', to = subtract ? '9' : '0';
+		constexpr char last = encode<base>(base - 1), from = subtract ? '0' : last, to = subtract ? last : '0';
 #if defined(__AVX2__)
 		while (n >= 32 && mask(_mm256_cmpeq_epi8(load(a.data() + n - 32), repeat(from))) == ~Mask(0)) {
 			n -= 32;
@@ -138,7 +168,7 @@ inline char *combine(std::string_view a, std::string_view b, bool negative, char
 			--n;
 			*--out = to;
 		}
-		if (n) *--out = char(a[--n] + (subtract ? -1 : 1));
+		if (n) *--out = encode<base>(decode<base>(a[--n]) + (subtract ? -1 : 1));
 		else *--out = '1';
 	}
 	if (n) {
@@ -164,6 +194,7 @@ inline bool strip_sign(std::string_view &s) {
 	return negative;
 }
 
+template <int base>
 inline char *add(std::string_view a, std::string_view b, char *out) {
 	bool negative = strip_sign(a), other = strip_sign(b);
 	const bool subtract = negative != other;
@@ -176,7 +207,7 @@ inline char *add(std::string_view a, std::string_view b, char *out) {
 		std::swap(a, b);
 		negative = other;
 	}
-	return subtract ? combine<true>(a, b, negative, out) : combine<false>(a, b, negative, out);
+	return subtract ? combine<base, true>(a, b, negative, out) : combine<base, false>(a, b, negative, out);
 }
 
 inline void skip(const char *begin, const char *&p) {
@@ -205,6 +236,7 @@ inline std::string_view token(const char *begin, const char *&p) {
 	return {p, end};
 }
 
+template <int base>
 inline char *batch(const char *begin, const char *p, char *out, char separator) {
 	skip(begin, p);
 	while (p != begin) {
@@ -212,8 +244,8 @@ inline char *batch(const char *begin, const char *p, char *out, char separator) 
 		while (p - begin >= 96) {
 			const auto last = load(p - 32);
 			auto bits = (std::uint64_t(reverse_separators(load(p - 64))) << 32) | reverse_separators(last);
-			if (!short_pair(p, last, bits, out, separator)) break;
-			short_pair(p, load(p - 32), bits, out, separator);
+			if (!short_pair<base>(p, last, bits, out, separator)) break;
+			short_pair<base>(p, load(p - 32), bits, out, separator);
 		}
 		skip(begin, p);
 		if (p == begin) break;
@@ -222,25 +254,43 @@ inline char *batch(const char *begin, const char *p, char *out, char separator) 
 		skip(begin, p);
 		const auto a = token(begin, p);
 		*--out = separator;
-		out = add(a, b, out);
+		out = add<base>(a, b, out);
 		skip(begin, p);
 	}
 	return out;
 }
-}
 
-[[nodiscard]] inline std::string bigint_add(std::string_view a, std::string_view b) {
+template <int base>
+inline std::string sum(std::string_view a, std::string_view b) {
 	std::string result(std::max(a.size(), b.size()) + 1, '0');
-	const auto first = bigint_add_detail::add(a, b, result.data() + result.size());
+	const auto first = add<base>(a, b, result.data() + result.size());
 	result.erase(0, first - result.data());
 	return result;
 }
 
-[[nodiscard]] inline std::string_view bigint_add_batch(std::string_view input, std::span<char> buffer, char separator = '\n') {
+template <int base>
+inline std::string_view sum_batch(std::string_view input, std::span<char> buffer, char separator) {
 	assert(buffer.size() >= input.size());
 	if (input.empty()) return {};
 	char *end = buffer.data() + buffer.size();
-	return {bigint_add_detail::batch(input.data(), input.data() + input.size(), end, separator), end};
+	return {batch<base>(input.data(), input.data() + input.size(), end, separator), end};
+}
+}
+
+[[nodiscard]] inline std::string bigint_add(std::string_view a, std::string_view b) {
+	return bigint_add_detail::sum<10>(a, b);
+}
+
+[[nodiscard]] inline std::string_view bigint_add_batch(std::string_view input, std::span<char> buffer, char separator = '\n') {
+	return bigint_add_detail::sum_batch<10>(input, buffer, separator);
+}
+
+[[nodiscard]] inline std::string bigint_add_hex(std::string_view a, std::string_view b) {
+	return bigint_add_detail::sum<16>(a, b);
+}
+
+[[nodiscard]] inline std::string_view bigint_add_hex_batch(std::string_view input, std::span<char> buffer, char separator = '\n') {
+	return bigint_add_detail::sum_batch<16>(input, buffer, separator);
 }
 
 

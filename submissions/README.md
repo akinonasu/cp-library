@@ -1,6 +1,6 @@
 # Library Checker 提出用コード
 
-190 問題の提出用コードです。各 `.cpp` の全体を C++23 として提出してください。ライブラリの依存コードは展開済みです。
+191 問題の提出用コードです。各 `.cpp` の全体を C++23 として提出してください。ライブラリの依存コードは展開済みです。
 
 同じ問題に複数の検証実装がある場合は、代表実装を 1 つ掲載しています。
 
@@ -33,6 +33,7 @@ Prefix Sum of Binomial Coefficient は 2026-10-25 に追加しました。この
 | 問題 | 提出用コード | 元の検証コード | ローカル | yosupo fastest |
 | --- | --- | --- | ---: | ---: |
 | [Addition of Big Integers](https://judge.yosupo.jp/problem/addition_of_big_integers) | [addition_of_big_integers.cpp](https://github.com/qandori/cp-library/blob/main/submissions/addition_of_big_integers.cpp) | [bigint_add.test.cpp](../test/bigint_add.test.cpp) | — | [最新の順位表](https://judge.yosupo.jp/submissions/?problem=addition_of_big_integers&order=%2Btime&status=AC) |
+| [Addition of Hex Big Integers](https://judge.yosupo.jp/problem/addition_of_hex_big_integers) | [addition_of_hex_big_integers.cpp](https://github.com/qandori/cp-library/blob/main/submissions/addition_of_hex_big_integers.cpp) | [bigint_add_hex.test.cpp](../test/bigint_add_hex.test.cpp) | — | [最新の順位表](https://judge.yosupo.jp/submissions/?problem=addition_of_hex_big_integers&order=%2Btime&status=AC) |
 | [Adjugate Matrix](https://judge.yosupo.jp/problem/adjugate_matrix) | [adjugate_matrix.cpp](https://github.com/qandori/cp-library/blob/main/submissions/adjugate_matrix.cpp) | [matrix_adjugate.test.cpp](../test/matrix_adjugate.test.cpp) | 27.2 ms | [34 ms](https://judge.yosupo.jp/submission/401318) |
 | [Aho Corasick](https://judge.yosupo.jp/problem/aho_corasick) | [aho_corasick.cpp](https://github.com/qandori/cp-library/blob/main/submissions/aho_corasick.cpp) | [aho_corasick.test.cpp](../test/aho_corasick.test.cpp) | 76.4 ms | [102 ms](https://judge.yosupo.jp/submission/307744) |
 | [Assignment Problem](https://judge.yosupo.jp/problem/assignment) | [assignment.cpp](https://github.com/qandori/cp-library/blob/main/submissions/assignment.cpp) | [hungarian.test.cpp](../test/hungarian.test.cpp) | 7.0 ms | [4 ms](https://judge.yosupo.jp/submission/410724) |

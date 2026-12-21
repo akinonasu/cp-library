@@ -1,6 +1,7 @@
 #include "math/bigint_add.hpp"
 #include <boost/multiprecision/cpp_int.hpp>
 #include <cassert>
+#include <ios>
 #include <random>
 #include <span>
 #include <string>
@@ -16,7 +17,52 @@ void check_batch(std::string_view input, std::string_view expected, char separat
 	if (!result.empty()) assert(result.data() + result.size() == buffer.data() + buffer.size() - 1);
 }
 
+std::string hex_text(const Integer &x) {
+	if (x < 0) return "-" + hex_text(-x);
+	return x.str(0, std::ios_base::hex | std::ios_base::uppercase);
+}
+
+void check_hex() {
+	assert(bigint_add_hex("+0000A", "-B") == "-1");
+	assert(bigint_add_hex("99", "1") == "9A");
+	assert(bigint_add_hex("AB0", "-1") == "AAF");
+	assert(bigint_add_hex_batch({}, {}).empty());
+	std::string input, expected;
+	auto append = [&](const std::string &a, const std::string &b, const std::string &sum) {
+		assert(bigint_add_hex(a, b) == sum);
+		assert(bigint_add_hex(b, a) == sum);
+		input += a + " " + b + "\n";
+		expected += sum + ",";
+	};
+	for (int n : {1, 2, 15, 16, 17, 28, 29, 30, 31, 32, 33, 63, 64, 65, 97, 1024, 100001}) {
+		std::string power = "1" + std::string(n, '0'), full(n, 'F');
+		append(full, "1", power);
+		append("-" + full, "-1", "-" + power);
+		append("1", "-" + power, "-" + full);
+		append("-" + full, power, "1");
+		append(full, "-" + full, "0");
+	}
+	std::mt19937_64 rng(971230);
+	auto generate = [&](int n) {
+		Integer v = 0;
+		for (int i = 0; i < n; ++i) v = (v << 4) + rng() % 16;
+		return rng() & 1 ? -v : v;
+	};
+	for (int i = 0; i < 6000; ++i) {
+		int limit = i < 5000 ? 32 : 520;
+		auto a = generate(rng() % limit), b = generate(rng() % limit);
+		if (i % 31 == 0) b = -a;
+		append(hex_text(a), hex_text(b), hex_text(a + b));
+	}
+	input += "\t+A  -0\r\n-FF\t+001";
+	expected += "A,-FE,";
+	std::string buffer(input.size() + 2, '#');
+	assert(bigint_add_hex_batch(input, std::span(buffer).subspan(1, input.size()), ',') == expected);
+	assert(buffer.front() == '#' && buffer.back() == '#');
+}
+
 int main() {
+	check_hex();
 	assert(bigint_add("-0", "-0000") == "0");
 	assert(bigint_add("+00004", "-18") == "-14");
 	assert(bigint_add("-123", "+123") == "0");
