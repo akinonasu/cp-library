@@ -50,7 +50,7 @@ $$
 \displaystyle\left\lfloor\frac{B^{2n}}{A}\right\rfloor.
 $$
 
-乗除算は誤差なく求めます。大きな入力の内部乗算には [FFT 乗算](bigint_fft.md) または NTT を使います。NTT を使う乗算ごとに、繰り上げ前の係数列の長さが $$2^{24}$$ 以下である必要があります。これを超える場合は `std::length_error` を送出します。`reciprocal`・`divide`・`sqrt_words` も内部乗算について同じ条件が必要です。
+乗除算は誤差なく求めます。`divide` は入力の大きさなどに応じて [ブロック除算](bigint_division.md) を使います。大きな入力の内部乗算には [FFT 乗算](bigint_fft.md) または NTT を使います。NTT を使う乗算ごとに、繰り上げ前の係数列の長さが $$2^{24}$$ 以下である必要があります。これを超える場合は `std::length_error` を送出します。`reciprocal`・`divide`・`sqrt_words` も内部乗算について同じ条件が必要です。
 
 基数桁数を $$n,m$$、$$n\ge m$$、長さ $$k$$ の乗算時間を $$M(k)$$ とします。`trim`・`compare`・1 桁演算・`add`・`subtract`・`increment`・`decrement` は最悪 $$O(n)$$ 時間です。小さい `multiply` は $$O(nm)$$、FFT・NTT を使う場合は $$O((n+m)\log(n+m))$$ 時間です。`divide_schoolbook` は被除数が除数以上の場合、商の桁数を $$q$$ として $$O(qm)$$ 時間で、$$q\le n-m+1$$ です。被除数が除数未満の除算は、余りのコピーを含め $$O(n)$$ 時間です。`reciprocal` は $$O(M(n))$$、逆数を使う `divide` は $$O(\displaystyle\frac{n}{m}M(m))$$ 時間です。FFT 用の固定長の表は初回に $$O(1)$$ 時間で用意し、$$O(1)$$ 空間に保持します。乗除算の追加空間は $$O(n+m)$$、`reciprocal` は $$O(n)$$、`trim`・`compare`・`divide_word`・`remainder_word`・`subtract`・`decrement` は $$O(1)$$ です。`multiply_word` は返す配列に $$O(n)$$ 空間を使います。`add` と `increment` は結果を保存する `a` の拡張分を除き、$$O(1)$$ 空間です。
 

@@ -577,6 +577,19 @@ int main() {
 		equal(q, quotient - 1);
 		equal(r, divisor - 1);
 	}
+	for (int n : {35, 36, 64, 82, 99, 127, 128, 129, 254, 255, 256, 512}) {
+		const Oracle divisor = parse_decimal("1" + std::string(8 * (n - 1) - 1, '0') + "1");
+		for (int length : {12, 129, 2 * n + 7}) {
+			const Oracle quotient = parse_decimal(std::string(8 * length, '9'));
+			for (int sign : {-1, 1}) {
+				const Oracle remainder = sign < 0 ? Oracle(divisor - 1) : Oracle(0);
+				const Oracle dividend = sign * (quotient * divisor + remainder);
+				const auto [q, r] = divmod(BigInt(dividend.str()), -BigInt(divisor.str()));
+				equal(q, -sign * quotient);
+				equal(r, sign * remainder);
+			}
+		}
+	}
 	for (int length : {4096, 10000}) {
 		Oracle a = parse_decimal(digits(random, length));
 		Oracle b = parse_decimal(digits(random, length / 2));

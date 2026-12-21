@@ -1,6 +1,7 @@
 #ifndef BIGINT_MAGNITUDE_HPP
 #define BIGINT_MAGNITUDE_HPP
 
+#include "bigint_division.hpp"
 #include "bigint_fft.hpp"
 #include "convolution_mod_backend.hpp"
 #include "small_vector.hpp"
@@ -444,6 +445,7 @@ inline Magnitude reciprocal(const Magnitude &a) {
 inline std::pair<Magnitude, Magnitude> divide(const Magnitude &a, const Magnitude &b) {
 	if (b.empty()) throw std::domain_error("BigInt division by zero");
 	if (compare(a, b) < 0) return {{}, a};
+	if (auto qr = block_division::try_divide(a, b); !qr.first.empty()) return qr;
 	if (b.size() <= 64 || a.size() - b.size() <= 64 || (b.size() <= 512 && a.size() - b.size() <= 512)) return divide_schoolbook(a, b);
 	const std::size_t precision = a.size() - b.size() + 2;
 	if (precision <= b.size() / 2) {

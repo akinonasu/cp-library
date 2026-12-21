@@ -1,6 +1,6 @@
 # Library Checker 提出用コード
 
-189 問題の提出用コードです。各 `.cpp` の全体を C++23 として提出してください。ライブラリの依存コードは展開済みです。
+190 問題の提出用コードです。各 `.cpp` の全体を C++23 として提出してください。ライブラリの依存コードは展開済みです。
 
 同じ問題に複数の検証実装がある場合は、代表実装を 1 つ掲載しています。
 
@@ -57,6 +57,7 @@ Prefix Sum of Binomial Coefficient は 2026-10-25 に追加しました。この
 | [Deque](https://judge.yosupo.jp/problem/deque) | [deque.cpp](https://github.com/qandori/cp-library/blob/main/submissions/deque.cpp) | [deque.test.cpp](../test/deque.test.cpp) | 12.3 ms | [7 ms](https://judge.yosupo.jp/submission/400806) |
 | [Discrete Logarithm (Fixed Mod)](https://judge.yosupo.jp/problem/discrete_logarithm_fixed_mod) | [discrete_logarithm_fixed_mod.cpp](https://github.com/qandori/cp-library/blob/main/submissions/discrete_logarithm_fixed_mod.cpp) | [mod_pow_log.test.cpp](../test/mod_pow_log.test.cpp) | 77.8 ms | [71 ms](https://judge.yosupo.jp/submission/370158) |
 | [Discrete Logarithm](https://judge.yosupo.jp/problem/discrete_logarithm_mod) | [discrete_logarithm_mod.cpp](https://github.com/qandori/cp-library/blob/main/submissions/discrete_logarithm_mod.cpp) | [discrete_log.test.cpp](../test/discrete_log.test.cpp) | 6.4 ms | [27 ms](https://judge.yosupo.jp/submission/412908) |
+| [Division of Big Integers](https://judge.yosupo.jp/problem/division_of_big_integers) | [division_of_big_integers.cpp](https://github.com/qandori/cp-library/blob/main/submissions/division_of_big_integers.cpp) | [bigint_divide.test.cpp](../test/bigint_divide.test.cpp) | — | [最新の順位表](https://judge.yosupo.jp/submissions/?problem=division_of_big_integers&order=%2Btime&status=AC) |
 | [Division of Polynomials](https://judge.yosupo.jp/problem/division_of_polynomials) | [division_of_polynomials.cpp](https://github.com/qandori/cp-library/blob/main/submissions/division_of_polynomials.cpp) | [fps_divmod.test.cpp](../test/fps_divmod.test.cpp) | 9.2 ms | [12 ms](https://judge.yosupo.jp/submission/409561) |
 | [Double-Ended Priority Queue](https://judge.yosupo.jp/problem/double_ended_priority_queue) | [double_ended_priority_queue.cpp](https://github.com/qandori/cp-library/blob/main/submissions/double_ended_priority_queue.cpp) | [predecessor_set_priority_queue.test.cpp](../test/predecessor_set_priority_queue.test.cpp) | 41.3 ms | [26 ms](https://judge.yosupo.jp/submission/410602) |
 | [Dynamic Graph Vertex Add Component Sum](https://judge.yosupo.jp/problem/dynamic_graph_vertex_add_component_sum) | [dynamic_graph_vertex_add_component_sum.cpp](https://github.com/qandori/cp-library/blob/main/submissions/dynamic_graph_vertex_add_component_sum.cpp) | [offline_dynamic_connectivity.test.cpp](../test/offline_dynamic_connectivity.test.cpp) | 89.5 ms | [57 ms](https://judge.yosupo.jp/submission/402761) |

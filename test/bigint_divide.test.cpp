@@ -8,11 +8,23 @@ int main() {
 	int t = 0;
 	input.read(t);
 	while (t--) {
-		BigInt a, b;
-		input.read(a), input.read(b);
+		const auto left = input.token();
+		if (left.size() <= 18) {
+			std::uint64_t a = 0, b = 0;
+			for (char c : left) a = a * 10 + (c - '0');
+			const auto right = input.token();
+			if (right.size() <= 18) {
+				for (char c : right) b = b * 10 + (c - '0');
+			} else b = UINT64_MAX;
+			output.write(a / b);
+			output.write(' ');
+			output.println(a % b);
+			continue;
+		}
+		BigInt a(left), b(input.token());
 		auto [q, r] = divmod(a, b);
-		output.write(q.to_string());
+		output.write(q);
 		output.write(' ');
-		output.println(r.to_string());
+		output.println(r);
 	}
 }
