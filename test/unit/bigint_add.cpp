@@ -115,6 +115,17 @@ int main() {
 		append(nines, "-" + nines, "0");
 		append("-" + power, "-" + nines, "-1" + nines);
 	}
+	for (char x = '0'; x <= '9'; ++x) {
+		for (char y = '0'; y <= '9'; ++y) {
+			for (char carry : {'0', '1'}) {
+				const auto a = "1" + std::string(64, x) + '9';
+				const auto b = "2" + std::string(64, y) + carry;
+				const auto sum = Integer(Integer(a) + Integer(b)).str();
+				append(a, b, sum);
+				append("-" + a, "-" + b, "-" + sum);
+			}
+		}
+	}
 	check_chains('9', '8', append);
 	check_batch(input, expected);
 	input.clear();

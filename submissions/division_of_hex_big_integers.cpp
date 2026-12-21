@@ -73,18 +73,18 @@ inline Block encode_digits(Block x) {
 	return _mm256_add_epi8(x, repeat('0'));
 }
 
-template <int base>
+template <int base, int offset = 0>
 struct Carries {
 	Mask generate, propagate;
 
 	explicit Carries(Block digits) {
 		const auto x = reverse_lanes(digits);
-		generate = std::rotl(mask(_mm256_cmpgt_epi8(x, repeat(base - 1))), 16);
-		propagate = std::rotl(mask(_mm256_cmpeq_epi8(x, repeat(base - 1))), 16);
+		generate = std::rotl(mask(_mm256_cmpgt_epi8(x, repeat(offset + base - 1))), 16);
+		propagate = std::rotl(mask(_mm256_cmpeq_epi8(x, repeat(offset + base - 1))), 16);
 	}
 };
 
-template <int base>
+template <int base, int offset = 0>
 inline Block encode_sum(Block digits, Mask incoming, Mask reverse) {
 	alignas(64) static constexpr auto alphabet = [] {
 		std::array<char, 64> table{};
@@ -99,7 +99,7 @@ inline Block encode_sum(Block digits, Mask incoming, Mask reverse) {
 	const auto bit = _mm256_set1_epi64x(0x0102040810204080LL);
 	const auto bytes = _mm256_shuffle_epi8(_mm256_set1_epi32(int(incoming)), index);
 	const auto carry = _mm256_cmpeq_epi8(_mm256_and_si256(bytes, bit), bit);
-	if constexpr (base == 10) digits = _mm256_min_epu8(digits, _mm256_sub_epi8(digits, repeat(10)));
+	if constexpr (base == 10) digits = _mm256_min_epu8(digits, _mm256_sub_epi8(digits, repeat(offset + 10)));
 	const auto value = _mm256_sub_epi8(digits, carry);
 	return _mm256_shuffle_epi8(load(alphabet.data() + 32 * reverse), value);
 }
@@ -164,12 +164,16 @@ inline char *combine(std::string_view a, std::string_view b, bool negative, char
 			n -= width;
 			m -= width;
 			out -= width;
-			const auto x = decode_digits<base>(_mm256_sub_epi8(load(a.data() + n), repeat('0')));
-			const auto y = decode_digits<base>(_mm256_sub_epi8(load(b.data() + m), repeat('0')));
+			constexpr int offset = base == 10 && !subtract ? 2 * '0' : 0;
+			auto read = [](const char *p) {
+				if constexpr (base == 10) return load(p);
+				return decode_digits<base>(_mm256_sub_epi8(load(p), repeat('0')));
+			};
+			const auto x = read(a.data() + n), y = read(b.data() + m);
 			const auto digits = subtract ? _mm256_add_epi8(_mm256_sub_epi8(y, x), repeat(base - 1)) : _mm256_add_epi8(x, y);
-			const Carries<base> c(digits);
+			const Carries<base, offset> c(digits);
 			const auto incoming = (c.propagate + 2 * std::uint64_t(c.generate) + first) ^ c.propagate;
-			store(out, encode_sum<base>(digits, Mask(incoming), subtract));
+			store(out, encode_sum<base, offset>(digits, Mask(incoming), subtract));
 			return incoming;
 		};
 		std::uint64_t incoming = 0;
