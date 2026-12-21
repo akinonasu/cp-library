@@ -72,6 +72,19 @@ class [[gnu::warn_unused]] BigInt {
 		for (std::size_t i = digits_.size(); i--;) value = value * base + digits_[i];
 		assign(value, sign_);
 	}
+	[[gnu::noinline]] static std::pair<BigInt, BigInt> divide_large(const BigInt &a, const BigInt &b) {
+		if (b.compact() && b.compact_ < double_base) {
+			const auto divisor = std::uint64_t(b.compact_);
+			Magnitude quotient(a.digits_.size() - 1);
+			const auto rem = bigint_detail::block_division::divide_two<base>(
+				a.digits_.data(), quotient.data(), quotient.size(), divisor, a.digits_.back());
+			bigint_detail::trim(quotient);
+			return {BigInt(std::move(quotient), a.sign_ * b.sign_), BigInt(rem, a.sign_)};
+		}
+		Magnitude b_buffer;
+		auto [quotient, remainder] = bigint_detail::divide(a.digits_, b.magnitude(b_buffer));
+		return {BigInt(std::move(quotient), a.sign_ * b.sign_), BigInt(std::move(remainder), a.sign_)};
+	}
 	BigInt(Magnitude digits, int sign) : digits_(std::move(digits)), sign_(sign) { compact_digits(); }
 	BigInt(Wide value, int sign) { assign(value, sign); }
 	bool compact() const { return digits_.empty(); }
@@ -666,12 +679,10 @@ public:
 		}
 		if (b.compact() && b.compact_ < base) {
 			auto quotient = a.digits_;
-			auto remainder = bigint_detail::divide_word(quotient, Word(b.compact_));
-			return {BigInt(std::move(quotient), a.sign_ * b.sign_), BigInt(remainder, a.sign_)};
+			auto rem = bigint_detail::divide_word(quotient, Word(b.compact_));
+			return {BigInt(std::move(quotient), a.sign_ * b.sign_), BigInt(rem, a.sign_)};
 		}
-		Magnitude b_buffer;
-		auto [quotient, remainder] = bigint_detail::divide(a.digits_, b.magnitude(b_buffer));
-		return {BigInt(std::move(quotient), a.sign_ * b.sign_), BigInt(std::move(remainder), a.sign_)};
+		return divide_large(a, b);
 	}
 	[[nodiscard]] friend BigInt sqrt(const BigInt &a) {
 		if (a.sign_ < 0) throw std::domain_error("BigInt square root of negative number");

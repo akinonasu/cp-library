@@ -1,5 +1,6 @@
 #include "math/bigint_divmod.hpp"
 #include <boost/multiprecision/cpp_int.hpp>
+#include <array>
 #include <cassert>
 #include <random>
 #include <span>
@@ -74,6 +75,19 @@ int main() {
 		check(-x * x, x + 1);
 		check(x * x + x - 1, -x);
 		check(x * x - 1, x + 1);
+	}
+	const Integer base = 100000000;
+	auto power = [](int n) -> Integer { return Integer("1" + std::string(8 * n, '0')); };
+	const Integer x = power(257);
+	for (const auto &d : std::array<Integer, 7>{2, 3, base - 1, base, base + 1, base * base - 1, base * base + 1}) {
+		check(d * x - 1, d);
+		check(-(d * x + 1), -d);
+	}
+	for (int n : {79, 80, 81, 192, 200, 201, 511, 512, 513, 516, 517, 1028, 1029}) {
+		const Integer d = power(n - 1) + 1;
+		const int k = n <= 81 ? 257 : n < 512 ? 200 : 48;
+		check(-(d * power(k) - 1), d);
+		check(d * power(k) + d - 1, d);
 	}
 	for (int n : {16368 - 1, 16368, 16368 + 1, 24560, 24561, 49136, 49137}) {
 		const auto divisor = "1" + std::string(n - 1, '0') + "1";

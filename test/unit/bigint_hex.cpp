@@ -1,5 +1,6 @@
 #include "math/bigint_hex.hpp"
 #include <boost/multiprecision/cpp_int.hpp>
+#include <array>
 #include <cassert>
 #include <cstdint>
 #include <ios>
@@ -89,6 +90,19 @@ int main() {
 		check(-x * x, x + 1);
 		check(x * x + x - 1, -x);
 		check(x * x - 1, x + 1);
+	}
+	const Integer base = 1 << 26;
+	auto power = [](int n) -> Integer { return Integer(1) << (26 * n); };
+	const Integer x = power(257);
+	for (const auto &d : std::array<Integer, 7>{2, 3, base - 1, base, base + 1, base * base - 1, base * base + 1}) {
+		check(d * x - 1, d);
+		check(-(d * x + 1), -d);
+	}
+	for (int n : {79, 80, 81, 192, 200, 201, 511, 512, 513, 516, 517, 1028, 1029}) {
+		const Integer d = power(n - 1) + 1;
+		const int k = n <= 81 ? 257 : n < 512 ? 200 : 48;
+		check(-(d * power(k) - 1), d);
+		check(d * power(k) + d - 1, d);
 	}
 	for (int n : {13299 - 1, 13299, 13299 + 1, 19955, 19956, 39923, 39924}) {
 		const auto divisor = "1" + std::string(n - 1, '0') + "1";

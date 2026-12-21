@@ -73,18 +73,9 @@ inline Word remainder_word(const Magnitude &v, Word divisor) {
 
 inline Word divide_word(Magnitude &a, Word b) {
 	assert(b && b < base);
-	if (b == 1) { trim(a); return 0; }
-	const std::uint64_t inverse = UINT64_MAX / b;
-	std::uint64_t remainder = 0;
-	for (std::size_t i = a.size(); i--;) {
-		std::uint64_t value = remainder * base + a[i];
-		Word q = Word((__uint128_t(value) * inverse) >> 64);
-		Word r = Word(value) - q * b;
-		a[i] = q + (r >= b);
-		remainder = r >= b ? r - b : r;
-	}
+	const Word rem = block_division::divide_one<base>(a.data(), a.data(), a.size(), b, 0);
 	trim(a);
-	return Word(remainder);
+	return rem;
 }
 
 #if defined(__x86_64__) || defined(__i386__)
@@ -360,6 +351,15 @@ inline std::pair<Magnitude, Magnitude> divide_schoolbook(const Magnitude &a, con
 		return {std::move(quotient), remainder ? Magnitude{remainder} : Magnitude{}};
 	}
 	std::size_t n = a.size(), m = b.size();
+	if (m == 2) {
+		const std::uint64_t divisor = std::uint64_t(b[1]) * base + b[0];
+		Magnitude q(n - 1);
+		const auto rem = block_division::divide_two<base>(a.data(), q.data(), n - 1, divisor, a.back());
+		Magnitude r{Word(rem % base), Word(rem / base)};
+		trim(q);
+		trim(r);
+		return {std::move(q), std::move(r)};
+	}
 	Word normalization = base / (b.back() + 1);
 	Magnitude u = multiply_word(a, normalization), v = multiply_word(b, normalization);
 	u.resize(n + 1);

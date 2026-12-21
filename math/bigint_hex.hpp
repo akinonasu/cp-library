@@ -13,10 +13,12 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 namespace bigint_hex_detail {
 namespace bin = bigint_detail::binary;
+namespace block = bigint_detail::block_division;
 using bigint_add_detail::decode;
 using bigint_add_detail::encode;
 using bigint_add_detail::strip_sign;
@@ -98,8 +100,10 @@ inline void read_into(std::string_view s, std::span<Word> a) {
 	if (i < a.size()) a[i] = x >> bin::bits;
 }
 
+template <bool extend = false>
 inline Words read(std::string_view s) {
-	Words a(length(s));
+	Words a(length(s) + extend);
+	if constexpr (extend) a.pop_back();
 	read_into(s, a);
 	bin::trim(a);
 	return a;
@@ -171,7 +175,8 @@ struct Result {
 	char *quotient, *remainder;
 };
 
-inline Result quotient(std::string_view a, std::string_view b, char *end, char separator) {
+inline Result quotient(std::string_view a, std::string_view b, char *end, char separator,
+                       block::Workspace *workspace = nullptr) {
 	const bool sa = strip_sign(a), sb = strip_sign(b);
 	if (b == "0") throw std::domain_error("Division by zero");
 	if (a.size() <= 16 && b.size() <= 16) {
@@ -185,7 +190,7 @@ inline Result quotient(std::string_view a, std::string_view b, char *end, char s
 		mid[-1] = separator;
 		return {copy_digits(q, sa != sb, mid - 1), mid};
 	}
-	auto [q, rem] = bin::divide(read(a), read(b));
+	auto [q, rem] = bin::divide_impl(read<true>(a), read(b), workspace);
 	auto r = write(rem, sa, end);
 	r[-1] = separator;
 	return {write(q, sa != sb, r - 1), r};
@@ -292,6 +297,7 @@ inline bool compact(const char *&p, char *&out, char separator, char between, bi
 
 template <bool divide>
 inline std::string_view batch(std::string_view input, std::span<char> buffer, char separator, char between) {
+	std::conditional_t<divide, block::Workspace, std::nullptr_t> workspace{};
 	assert(input.size() <= buffer.size() / (divide ? 2 : 1));
 	if (input.empty()) return {};
 	const char *begin = input.data(), *p = begin + input.size();
@@ -315,7 +321,7 @@ inline std::string_view batch(std::string_view input, std::span<char> buffer, ch
 		const auto a = bigint_add_detail::token(begin, p);
 		*--out = separator;
 		if constexpr (divide)
-			out = quotient(a, b, out, between).quotient;
+			out = quotient(a, b, out, between, &workspace).quotient;
 		else
 			out = product(a, b, out);
 		bigint_add_detail::skip(begin, p);

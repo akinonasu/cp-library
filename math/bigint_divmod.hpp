@@ -62,8 +62,9 @@ inline Wide read_word(std::string_view s) {
 }
 
 #if CP_GCC_LINUX64 && !defined(__FAST_MATH__) && __LDBL_MANT_DIG__ >= 64 && __DBL_MANT_DIG__ == 53
-inline Words read(std::string_view s) {
-	Words a((s.size() + 7) / 8);
+inline Words read(std::string_view s, bool extend = false) {
+	Words a((s.size() + 7) / 8 + extend);
+	if (extend) a.pop_back();
 	unsigned i = 0;
 #if defined(__AVX2__)
 	while (s.size() >= 64) {
@@ -117,7 +118,8 @@ inline char *copy_digits(char *end, std::string_view s, bool neg) {
 	return end;
 }
 
-inline Result divide(std::string_view a, std::string_view b, char *end, char between) {
+inline Result divide(std::string_view a, std::string_view b, char *end, char between,
+                     [[maybe_unused]] block::Workspace *workspace = nullptr) {
 	const bool sa = strip_sign(a), sb = strip_sign(b);
 	if (b == "0") throw std::domain_error("Division by zero");
 	if (a.size() <= 18 && b.size() <= 18) {
@@ -134,7 +136,7 @@ inline Result divide(std::string_view a, std::string_view b, char *end, char bet
 #if CP_GCC_LINUX64 && !defined(__FAST_MATH__) && __LDBL_MANT_DIG__ >= 64 && __DBL_MANT_DIG__ == 53
 	if (a.size() <= 8 * (1u << 24) && b.size() <= 8 * ((1u << 18) - 2) && __builtin_cpu_supports("avx2") &&
 	    __builtin_cpu_supports("fma") && _MM_GET_ROUNDING_MODE() == _MM_ROUND_NEAREST) {
-		auto [q, r] = block::Division<10000>::divide(read(a), read(b));
+		auto [q, r] = block::Division<10000>::divide(read(a, true), read(b), workspace);
 		auto mid = write(end, r, sa);
 		mid[-1] = between;
 		return {write(mid - 1, q, sa != sb), mid};
@@ -210,6 +212,7 @@ inline bool compact(const char *&p, char *&out, char separator, char between, bi
 }
 #endif
 inline std::string_view batch(std::string_view input, std::span<char> buffer, char separator, char between) {
+	block::Workspace workspace;
 	assert(buffer.size() / 2 >= input.size());
 	if (input.empty()) return {};
 	const char *begin = input.data(), *p = begin + input.size();
@@ -232,7 +235,7 @@ inline std::string_view batch(std::string_view input, std::span<char> buffer, ch
 		bigint_add_detail::skip(begin, p);
 		const auto a = bigint_add_detail::token(begin, p);
 		*--out = separator;
-		out = divide(a, b, out, between).quotient;
+		out = divide(a, b, out, between, &workspace).quotient;
 		bigint_add_detail::skip(begin, p);
 	}
 	return {out, end};

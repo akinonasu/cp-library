@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <string_view>
@@ -13,7 +14,55 @@
 #include <vector>
 
 namespace bigint_detail::block_division {
-using Words = std::vector<std::uint32_t>;
+using Word = std::uint32_t;
+using Wide = std::uint64_t;
+using Words = std::vector<Word>;
+
+template <Word R>
+inline Word divide_one(const Word *a, Word *q, std::size_t count, Word divisor, Wide rem) {
+	static_assert(1 < R && R <= 1000000000);
+	if (divisor == 1) {
+		if (q != a) std::copy_n(a, count, q);
+		return 0;
+	}
+	const unsigned shift = std::bit_width(divisor) - 2;
+	const Wide inv = ((__uint128_t(1) << (64 + shift)) - 1) / divisor + 1;
+	for (std::size_t i = count; i--;) {
+		const Wide t = rem * R + a[i];
+		const Wide high = (__uint128_t(t) * inv) >> 64;
+		const Wide digit = high >> shift;
+		q[i] = digit;
+		rem = Word(t) - Word(digit) * divisor;
+	}
+	return Word(rem);
+}
+
+template <Word R>
+inline Wide divide_two(const Word *a, Word *q, std::size_t count, Wide divisor, Wide rem) {
+	static_assert(1 < R && R <= 1000000000);
+	const Wide inv = ((__uint128_t(R) << 64) - 1) / divisor;
+	for (std::size_t i = count; i--;) {
+		const Wide digit = (__uint128_t(rem) * inv) >> 64;
+		const Wide t = rem * R + a[i] - digit * divisor;
+		const bool up = t >= divisor;
+		q[i] = digit + up;
+		rem = up ? t - divisor : t;
+	}
+	return rem;
+}
+
+struct Workspace {
+	fps_detail::FpsWords data;
+	std::size_t capacity = 0;
+
+	unsigned *get(std::size_t count) {
+		if (capacity < count) {
+			data = fps_detail::allocate_fps_words(count);
+			capacity = count;
+		}
+		return data.get();
+	}
+};
 
 inline std::pair<std::string_view, std::string_view> split_digits(std::string_view a, std::string_view b) {
 	if (a.size() < b.size()) return {"0", a};
@@ -39,8 +88,6 @@ using kernel::Complex;
 using kernel::lanes;
 using kernel::Table;
 using kernel::Vec;
-using Word = std::uint32_t;
-using Wide = std::uint64_t;
 using Signed = std::int64_t;
 
 struct SmallTable {
@@ -135,7 +182,7 @@ template <bool reverse>
 }
 
 template <bool odd, bool prepare>
-void transform_radix3(const unsigned char *a, Buffer x, Buffer y, Buffer out, unsigned n, const Table &table) {
+void transform_radix3(const unsigned char *a, Buffer x, Buffer y, Buffer out, unsigned n, bool full, const Table &table) {
 	static const auto roots = [] {
 		std::array<Complex, 3> t{};
 		constexpr double k = 0.86602540378443864676;
@@ -153,7 +200,9 @@ void transform_radix3(const unsigned char *a, Buffer x, Buffer y, Buffer out, un
 		auto read = [&](unsigned k) __attribute__((always_inline, target("avx2,fma"))) {
 			return fft_product::load_digits(a + 2 * (j + k * step));
 		};
-		const Triple v{ {read(0), -read(3)}, {read(4), read(1)}, {-read(2), read(5)} };
+		const Triple v{ {read(0), full ? -read(3) : Vec{}},
+		                {full ? read(4) : Vec{}, read(1)},
+		                {-read(2), full ? read(5) : Vec{}} };
 		const auto z = butterfly3<false>(v, roots[j / lanes % 3]);
 		put(x + 2 * j, z.a);
 		put(x + 2 * (j + step), z.b);
@@ -324,10 +373,11 @@ struct Division : Engine<B> {
 		if (std::has_single_bit(n)) return E::template transform<prepare>(a, count, n, data);
 		assert(n >= 3072 && n <= (1u << 18) && n % 3 == 0 && std::has_single_bit(n / 3));
 		auto p = reinterpret_cast<unsigned char *>(this->out.words);
-		E::split(a, count, p, n);
+		const bool full = count >= n / 2;
+		E::split(a, count, p, full ? n : n / 2);
 		auto x = prepare ? data : this->work;
-		if (std::countr_zero(n) & 1) return transform_radix3<true, prepare>(p, x, data, this->out, n, factors());
-		transform_radix3<false, prepare>(p, x, data, this->out, n, factors());
+		if (std::countr_zero(n) & 1) return transform_radix3<true, prepare>(p, x, data, this->out, n, full, factors());
+		transform_radix3<false, prepare>(p, x, data, this->out, n, full, factors());
 	}
 
 	static void decrement(Word *v) {
@@ -350,40 +400,56 @@ struct Division : Engine<B> {
 		while (!v.empty() && !v.back()) v.pop_back();
 	}
 
-	static void scale(Word *a, Word n, Word d) {
-		Wide carry = 0;
-		for (Word i = 0; i < n; ++i) {
-			Wide t = a[i] * Wide(d) + carry;
-			a[i] = t % R;
-			carry = t / R;
-		}
-	}
-
+	template <bool large = false>
 	static void divide_delayed(Word *a, Word *q, const Word *d, Word n, Word count) {
+		assert(count <= 256 && n >= 2);
 		alignas(64) Signed scratch[768];
 		Signed *v = scratch + 1;
-		assert(n + count < 768 && count <= 256 && n >= 2);
+		const Word split = large ? n - 4 : 0;
+		const Word top = n - split;
+		assert(large ? n >= 512 && count <= 48 : n + count < 768);
 		v[-1] = 0;
-		for (Word i = 0; i < n + count; ++i) v[i] = a[i];
+		for (Word i = 0; i < top + count; ++i) v[i] = a[split + i];
 		const double inv = 1. / (d[n - 1] * double(R) + d[n - 2] + (n >= 3 ? double(d[n - 3]) / R : 0.));
 		for (Word j = count; j--;) {
-			const Signed high = v[j + n] * R + v[j + n - 1];
-			const double num = double(high) * R + double(v[j + n - 2]) + double(v[Signed(j) + n - 3]) * (1. / R);
-			const int digit = int(__builtin_llrint(num * inv));
+			const Signed high = v[j + top] * R + v[j + top - 1];
+			const double num = double(high) * R + double(v[j + top - 2]) + double(v[Signed(j) + top - 3]) * (1. / R);
+			const int digit = _mm_cvtsd_si32(_mm_set_sd(num * inv));
 			assert(digit >= -int(R) && digit <= int(R));
 			q[j] = Word(digit);
-			v[j + n - 1] = high - Signed(digit) * d[n - 1];
+			v[j + top - 1] = high - Signed(digit) * d[n - 1];
 			if (!digit) continue;
+			const Word first = large ? split - j : 0;
+			Signed *dst = v + (large ? 0 : j);
+			const Word *src = d + first;
 #pragma GCC ivdep
-			for (Word i = 0; i < n - 1; ++i) v[j + i] -= Signed(digit) * int(d[i]);
+			for (Word i = 0; i < n - 1 - first; ++i) dst[i] -= Signed(digit) * int(src[i]);
 		}
 		constexpr Signed offset = 300 * Signed(R);
 		Signed carry = 0;
-		for (Word i = 0; i < n; ++i) {
-			const Wide z = Wide(v[i] + carry + offset * R);
-			a[i] = z % R;
-			carry = Signed(z / R) - offset;
+		auto collect = [&](Word *dst, const Signed *src, Word length) __attribute__((always_inline, target("avx2,fma"))) {
+			for (Word i = 0; i < length; ++i) {
+				const Wide z = Wide(src[i] + carry + offset * R);
+				dst[i] = z % R;
+				carry = Signed(z / R) - offset;
+			}
+		};
+		for (Word base = 0; base < split;) {
+			const Word len = std::min(split - base, 512u);
+			auto t = scratch + 64;
+			for (Word i = 0; i < len; ++i) t[i] = a[base + i];
+			for (Word j = 0; j < count; ++j) {
+				const int digit = int(q[j]);
+				if (!digit) continue;
+				const Word start = j > base ? j - base : 0;
+				const Word *src = d + (base + start - j);
+#pragma GCC ivdep
+				for (Word i = 0; i < len - start; ++i) (t + start)[i] -= Signed(digit) * int(src[i]);
+			}
+			collect(a + base, t, len);
+			base += len;
 		}
+		collect(a + split, v, top);
 		assert(carry == 0 || carry == -1);
 		if (carry) {
 			Word up = 0;
@@ -407,59 +473,21 @@ struct Division : Engine<B> {
 
 	static void divide_schoolbook(Word *a, Word *q, const Word *d, Word n, Word count) {
 		if (n == 1) {
-			Wide carry = a[count];
-			for (Word i = count; i--;) {
-				Wide t = carry * R + a[i];
-				q[i] = t / d[0];
-				carry = t % d[0];
-			}
-			a[0] = carry;
+			a[0] = divide_one<R>(a, q, count, d[0], a[count]);
 			return;
 		}
-		if (count <= 256 && n + count < 768) return divide_delayed(a, q, d, n, count);
-		const Word factor = R / (d[n - 1] + 1);
-		Words b;
-		if (factor != 1) {
-			b.assign(d, d + n);
-			d = b.data();
-			scale(b.data(), n, factor);
-			scale(a, n + count, factor);
+		if (n == 2) {
+			const Wide divisor = d[1] * Wide(R) + d[0];
+			const Wide rem = divide_two<R>(a, q, count, divisor, a[count + 1] * Wide(R) + a[count]);
+			a[0] = rem % R;
+			a[1] = rem / R;
+			return;
 		}
-		Wide hi = d[n - 1], lo = d[n - 2];
-		for (Word j = count; j--;) {
-			Wide numerator = a[j + n] * Wide(R) + a[j + n - 1];
-			Wide digit = std::min<Wide>(R - 1, numerator / hi);
-			Wide rem = numerator - digit * hi;
-			while (rem < R && digit * lo > rem * R + a[j + n - 2]) {
-				--digit;
-				rem += hi;
-			}
-			Word c = 0;
-			for (Word i = 0; i < n; ++i) {
-				Wide v = digit * d[i] + (R - 1 - a[j + i]);
-				Word t = Word(v % R) + c;
-				Word up = t >= R;
-				a[j + i] = R - 1 - t + up * R;
-				c = Word(v / R) + up;
-			}
-			if (a[j + n] < c) {
-				--digit;
-				Word up = 0;
-				for (Word i = 0; i < n; ++i) {
-					Word t = a[j + i] + d[i] + up;
-					up = t >= R;
-					a[j + i] = t - R * up;
-				}
-			}
-			q[j] = Word(digit);
-		}
-		if (factor != 1) {
-			Wide rem = 0;
-			for (Word i = n; i--;) {
-				Wide t = a[i] + rem * R;
-				a[i] = t / factor;
-				rem = t % factor;
-			}
+		if (n >= 512) return divide_delayed<true>(a, q, d, n, count);
+		while (count) {
+			const Word block = std::min(count, 256u);
+			count -= block;
+			divide_delayed(a + count, q + count, d, n, block);
 		}
 	}
 
@@ -577,7 +605,7 @@ struct Division : Engine<B> {
 		return best;
 	}
 
-	static std::pair<Words, Words> divide(Words a, const Words &b) {
+	static std::pair<Words, Words> divide(Words a, const Words &b, Workspace *workspace = nullptr) {
 		const Word n = b.size();
 		assert(n > 0);
 		if (a.size() < n) return {{}, std::move(a)};
@@ -586,7 +614,7 @@ struct Division : Engine<B> {
 		if (!count) return {{}, std::move(a)};
 		Words q(count);
 		a.resize(count + n);
-		if (n < 36 || count <= 12 || (n <= 128 && count <= 128))
+		if (n <= 80 || count <= 48 || (n < 512 && Wide(n) * count <= 40000))
 			divide_schoolbook(a.data(), q.data(), b.data(), n, count);
 		else {
 			const Word bound = std::max(256u, std::bit_ceil(n + 2));
@@ -596,8 +624,8 @@ struct Division : Engine<B> {
 			const Word l = transform_size(2 * k + 6);
 			assert(k + 10 <= m && l <= 2 * m);
 			const Word cap = std::max(l, m);
-			auto block = fps_detail::allocate_fps_words(8 * cap + 4 * (m + l));
-			Buffer buf{block.get()};
+			Workspace local;
+			Buffer buf{(workspace ? *workspace : local).get(8 * cap + 4 * (m + l))};
 			Division eng{{buf, buf + 2 * cap}, buf + 4 * cap, buf + 4 * cap + 2 * m};
 			Words inv = eng.inverse(b.data(), n, k + 2);
 			eng.template transform<true>(b.data(), n, m, eng.divisor_fft);
@@ -676,7 +704,8 @@ inline std::pair<Words, Words> decimal(const Words &a, const Words &b) {
 
 inline std::pair<Words, Words> try_divide(const Words &a, const Words &b) {
 #if CP_GCC_LINUX64 && !defined(__FAST_MATH__) && __LDBL_MANT_DIG__ >= 64 && __DBL_MANT_DIG__ == 53
-	if (b.size() >= 6 && a.size() >= b.size() + 5 && b.size() <= ((1u << 18) - 2) * 8 / 9 && a.size() <= (1u << 24) &&
+	if (b.size() < 3 || (b.size() < 6 && a.size() < 192)) return {};
+	if (a.size() >= b.size() + 5 && b.size() <= ((1u << 18) - 2) * 8 / 9 && a.size() <= (1u << 24) &&
 	    __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") && _MM_GET_ROUNDING_MODE() == _MM_ROUND_NEAREST)
 		return decimal(a, b);
 #else

@@ -237,14 +237,18 @@ inline std::pair<Words, Words> divide_generic(Words a, const Words &d) {
 	return {std::move(q), std::move(a)};
 }
 
-inline std::pair<Words, Words> divide(Words a, const Words &d) {
+inline std::pair<Words, Words> divide_impl(Words a, const Words &d, [[maybe_unused]] block_division::Workspace *workspace) {
 	if (a.size() > limit || d.size() > limit) throw std::length_error("Big integer division too long");
 	if (d.empty()) throw std::domain_error("Division by zero");
 	if (compare(a, d) < 0) return {{}, std::move(a)};
 #if CP_GCC_LINUX64 && !defined(__FAST_MATH__) && __LDBL_MANT_DIG__ >= 64 && __DBL_MANT_DIG__ == 53
-	if (d.size() <= (1u << 18) - 2 && use_fft()) return block_division::Division<8192>::divide(std::move(a), d);
+	if (d.size() <= (1u << 18) - 2 && use_fft()) return block_division::Division<8192>::divide(std::move(a), d, workspace);
 #endif
 	return divide_generic(std::move(a), d);
+}
+
+inline std::pair<Words, Words> divide(Words a, const Words &d) {
+	return divide_impl(std::move(a), d, nullptr);
 }
 }
 #endif

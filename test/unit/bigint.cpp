@@ -184,6 +184,32 @@ void check_division_boundaries() {
 			a.back() |= 1;
 		}
 	}
+	const std::uint64_t radix = base, square = radix * radix;
+	for (std::uint64_t d : {radix, radix + 1, 2 * radix - 1, 2 * radix, square / 2, square / 2 + 1, square - 1}) {
+		Magnitude b{Word(d % base), Word(d / base)};
+		for (int n : {4, 5, 16, 33}) {
+			Oracle x = 1;
+			for (int i = 0; i < n; ++i) x *= base;
+			for (int delta : {-1, 0, 1}) {
+				Oracle a = x * d + delta;
+				auto [q, r] = divmod(-BigInt(a.str()), BigInt(d));
+				equal(q, -(a / d));
+				equal(r, -(a % d));
+			}
+			auto [u, v] = divide_schoolbook(Magnitude(n + 1, base - 1), b);
+			Oracle z = x * base - 1;
+			assert(magnitude_value(u) == z / d && magnitude_value(v) == z % d);
+		}
+	}
+	for (int n : {191, 192, 193}) {
+		Oracle a = magnitude_value(Magnitude(n, base - 1));
+		for (int m : {3, 4, 5}) {
+			Oracle b = magnitude_value(Magnitude(m, 1));
+			auto [q, r] = divmod(BigInt(a.str()), -BigInt(b.str()));
+			equal(q, -(a / b));
+			equal(r, a % b);
+		}
+	}
 	for (int n : {128, 129, 130, 255, 256, 257, 511, 512, 513, 1024}) {
 		Magnitude a(n);
 		Oracle power = 1;
