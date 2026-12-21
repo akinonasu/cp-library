@@ -42,6 +42,11 @@ void check_hex() {
 		append("-" + full, power, "1");
 		append(full, "-" + full, "0");
 	}
+	for (int n = 32; n < 64; ++n) {
+		const std::string full(n, 'F'), tail(n - 1, 'F');
+		append(full, full, "1" + tail + "E");
+		append("1" + std::string(n, '0'), "-1" + std::string(n - 2, '0') + "1", "E" + tail);
+	}
 	std::mt19937_64 rng(971230);
 	auto generate = [&](int n) {
 		Integer v = 0;
@@ -86,6 +91,11 @@ int main() {
 		append(power, "-" + nines, "1");
 		append(nines, "-" + nines, "0");
 		append("-" + power, "-" + nines, "-1" + nines);
+	}
+	for (int n = 32; n < 64; ++n) {
+		const std::string full(n, '9'), tail(n - 1, '9');
+		append(full, full, "1" + tail + "8");
+		append("1" + std::string(n, '0'), "-1" + std::string(n - 2, '0') + "1", "8" + tail);
 	}
 	check_batch(input, expected);
 	input.clear();

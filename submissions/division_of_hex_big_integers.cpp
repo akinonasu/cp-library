@@ -106,11 +106,19 @@ inline char *add_short(const char *end, unsigned right, unsigned total, Block la
 	const Carries<base> c(digits);
 	const Mask sum = c.propagate + 2 * c.generate + subtract;
 	const Mask reverse = sum >> 31;
-	const Mask incoming = (reverse ? -sum : sum) ^ c.propagate;
-	const auto magnitude = _mm256_abs_epi8(_mm256_sub_epi8(digits, repeat(2 * (base - 1) * reverse)));
-	const auto value = apply_carries<base>(magnitude, incoming);
-	const Mask nonzero = mask(_mm256_cmpgt_epi8(value, _mm256_setzero_si256()));
-	store(out - 32, encode_digits<base>(value));
+	const Mask incoming = (sum - reverse) ^ c.propagate;
+	const auto value = apply_carries<base>(digits, incoming);
+	alignas(64) static constexpr auto alphabet = [] {
+		std::array<char, 64> table{};
+		for (int i = 0; i < base; ++i) {
+			table[i] = table[i + 16] = encode<base>(i);
+			table[i + 32] = table[i + 48] = encode<base>(base - 1 - i);
+		}
+		return table;
+	}();
+	const auto text = _mm256_shuffle_epi8(load(alphabet.data() + 32 * reverse), value);
+	const Mask nonzero = mask(_mm256_cmpgt_epi8(text, repeat('0')));
+	store(out - 32, text);
 	out = out - 32 + std::countr_zero(nonzero | 0x80000000u);
 	out[-1] = '-';
 	return out - ((negative ^ reverse) & (nonzero != 0));
@@ -138,18 +146,26 @@ inline char *combine(std::string_view a, std::string_view b, bool negative, char
 	std::size_t n = a.size(), m = b.size();
 	unsigned carry = 0;
 #if defined(__AVX2__)
-	while (m >= 32) {
-		n -= 32;
-		m -= 32;
-		const auto x = decode_digits<base>(_mm256_sub_epi8(load(a.data() + n), repeat('0')));
-		const auto y = decode_digits<base>(_mm256_sub_epi8(load(b.data() + m), repeat('0')));
-		const auto digits = subtract ? _mm256_add_epi8(_mm256_sub_epi8(y, x), repeat(base - 1)) : _mm256_add_epi8(x, y);
-		const Carries<base> c(digits);
-		const auto incoming = (c.propagate + 2 * std::uint64_t(c.generate) + carry) ^ c.propagate;
-		auto value = apply_carries<base>(digits, Mask(incoming));
-		if constexpr (subtract) value = _mm256_sub_epi8(repeat(base - 1), value);
-		out -= 32;
-		store(out, encode_digits<base>(value));
+	if (m >= 32) {
+		auto block = [&](std::size_t width, unsigned first) {
+			n -= width;
+			m -= width;
+			out -= width;
+			const auto x = decode_digits<base>(_mm256_sub_epi8(load(a.data() + n), repeat('0')));
+			const auto y = decode_digits<base>(_mm256_sub_epi8(load(b.data() + m), repeat('0')));
+			const auto digits = subtract ? _mm256_add_epi8(_mm256_sub_epi8(y, x), repeat(base - 1)) : _mm256_add_epi8(x, y);
+			const Carries<base> c(digits);
+			const auto incoming = (c.propagate + 2 * std::uint64_t(c.generate) + first) ^ c.propagate;
+			auto value = apply_carries<base>(digits, Mask(incoming));
+			if constexpr (subtract) value = _mm256_sub_epi8(repeat(base - 1), value);
+			store(out, encode_digits<base>(value));
+			return incoming;
+		};
+		std::uint64_t incoming = 0;
+		do {
+			incoming = block(32, unsigned(incoming >> 32));
+		} while (m >= 32);
+		if (m) incoming = block(m, unsigned(incoming >> m) & 1);
 		carry = unsigned(incoming >> 32);
 	}
 #endif
