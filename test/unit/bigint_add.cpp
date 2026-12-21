@@ -43,6 +43,9 @@ void check_chains(char last, char previous, auto append) {
 		append("-" + zeros + "1", "+" + zeros, "-1");
 		append("+" + full, "-" + full, "0");
 		append("-" + full, "-" + full, "-1" + full.substr(1) + previous);
+		append("2" + zeros + "2" + full, "1", "2" + zeros + "3" + zeros);
+		append("1" + zeros + "1" + zeros, "-1", "1" + zeros + "0" + full);
+		append("1" + zeros + "4", "-1" + zeros + "5", "-1");
 	}
 }
 

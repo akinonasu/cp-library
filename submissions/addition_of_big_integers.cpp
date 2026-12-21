@@ -186,21 +186,25 @@ inline char *combine(std::string_view a, std::string_view b, bool negative, char
 	}
 	if (carry) {
 		constexpr char last = encode<base>(base - 1), from = subtract ? '0' : last, to = subtract ? last : '0';
+		const auto start = n;
 #if defined(__AVX2__)
-		while (n >= 128 && uniform_digits<base, subtract>(a.data() + n - 128)) {
-			n -= 128;
-			out -= 128;
-			std::memset(out, to, 128);
+		while (n >= 128 && uniform_digits<base, subtract>(a.data() + n - 128)) n -= 128;
+		while (n >= 32) {
+			const auto keep = ~mask(_mm256_cmpeq_epi8(load(a.data() + n - 32), repeat(from)));
+			n -= std::countl_zero(keep);
+			if (keep) break;
 		}
-		while (n >= 32 && mask(_mm256_cmpeq_epi8(load(a.data() + n - 32), repeat(from))) == ~Mask(0)) {
-			n -= 32;
-			out -= 32;
-			store(out, repeat(to));
-		}
+		if (n && n < 32 && a.size() >= 32) {
+			const auto keep = ~mask(_mm256_cmpeq_epi8(load(a.data()), repeat(from)));
+			n = std::bit_width(keep & ((Mask(1) << n) - 1));
+		} else
 #endif
-		while (n && a[n - 1] == from) {
-			--n;
-			*--out = to;
+		{
+			while (n && a[n - 1] == from) --n;
+		}
+		if (n != start) {
+			out -= start - n;
+			std::memset(out, to, start - n);
 		}
 		if (n) *--out = encode<base>(decode<base>(a[--n]) + (subtract ? -1 : 1));
 		else *--out = '1';
@@ -210,13 +214,19 @@ inline char *combine(std::string_view a, std::string_view b, bool negative, char
 		std::memcpy(out, a.data(), n);
 	}
 	if constexpr (subtract) {
+		if (!n) {
 #if defined(__AVX2__)
-		while (end - out > 128 && uniform_digits<base, true>(out)) out += 128;
-		while (end - out > 32 && mask(_mm256_cmpeq_epi8(load(out), repeat('0'))) == ~Mask(0)) out += 32;
+			while (end - out > 128 && uniform_digits<base, true>(out)) out += 128;
+			while (end - out >= 32) {
+				const auto next = ~mask(_mm256_cmpeq_epi8(load(out), repeat('0')));
+				out += std::countr_zero(next);
+				if (next) break;
+			}
 #endif
-		while (out + 1 < end && *out == '0') ++out;
-	}
-	if (negative && (out + 1 != end || *out != '0')) *--out = '-';
+			while (out + 1 < end && *out == '0') ++out;
+		}
+		if (negative) *--out = '-';
+	} else if (negative && (out + 1 != end || *out != '0')) *--out = '-';
 	return out;
 }
 
