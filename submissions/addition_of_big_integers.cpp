@@ -70,15 +70,23 @@ struct Carries {
 };
 
 template <int base>
-inline Block apply_carries(Block digits, Mask incoming) {
+inline Block encode_sum(Block digits, Mask incoming, Mask reverse) {
+	alignas(64) static constexpr auto alphabet = [] {
+		std::array<char, 64> table{};
+		for (int i = 0; i < 16; ++i) {
+			table[i] = table[i + 16] = encode<base>(i % base);
+			table[i + 32] = table[i + 48] = encode<base>(base - 1 - i % base);
+		}
+		return table;
+	}();
 	const auto index = _mm256_setr_epi8(3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2,
 	                                   1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0);
 	const auto bit = _mm256_set1_epi64x(0x0102040810204080LL);
 	const auto bytes = _mm256_shuffle_epi8(_mm256_set1_epi32(int(incoming)), index);
 	const auto carry = _mm256_cmpeq_epi8(_mm256_and_si256(bytes, bit), bit);
-	const auto sum = _mm256_sub_epi8(digits, carry);
-	if constexpr (base == 16) return _mm256_and_si256(sum, repeat(15));
-	return _mm256_min_epu8(sum, _mm256_sub_epi8(sum, repeat(10)));
+	if constexpr (base == 10) digits = _mm256_min_epu8(digits, _mm256_sub_epi8(digits, repeat(10)));
+	const auto value = _mm256_sub_epi8(digits, carry);
+	return _mm256_shuffle_epi8(load(alphabet.data() + 32 * reverse), value);
 }
 
 template <int base>
@@ -92,7 +100,7 @@ inline Block short_digits(Block input, unsigned length) {
 }
 
 template <int base>
-inline char *add_short(const char *end, unsigned right, unsigned total, Block last, char *out) {
+[[gnu::always_inline]] inline char *add_short(const char *end, unsigned right, unsigned total, Block last, char *out) {
 	const auto a = short_digits<base>(load(end - right - 33), total - right - 1);
 	const auto b = short_digits<base>(last, right);
 	const Mask negative = *(end - total) == '-';
@@ -103,16 +111,7 @@ inline char *add_short(const char *end, unsigned right, unsigned total, Block la
 	const Mask sum = c.propagate + 2 * c.generate + subtract;
 	const Mask reverse = sum >> 31;
 	const Mask incoming = (sum - reverse) ^ c.propagate;
-	const auto value = apply_carries<base>(digits, incoming);
-	alignas(64) static constexpr auto alphabet = [] {
-		std::array<char, 64> table{};
-		for (int i = 0; i < base; ++i) {
-			table[i] = table[i + 16] = encode<base>(i);
-			table[i + 32] = table[i + 48] = encode<base>(base - 1 - i);
-		}
-		return table;
-	}();
-	const auto text = _mm256_shuffle_epi8(load(alphabet.data() + 32 * reverse), value);
+	const auto text = encode_sum<base>(digits, incoming, reverse);
 	const Mask nonzero = mask(_mm256_cmpgt_epi8(text, repeat('0')));
 	store(out - 32, text);
 	out = out - 32 + std::countr_zero(nonzero | 0x80000000u);
@@ -124,7 +123,7 @@ inline Mask separators(Block x) { return mask(_mm256_cmpgt_epi8(repeat(' ' + 1),
 inline Mask reverse_separators(Block x) { return std::rotl(separators(reverse_lanes(x)), 16); }
 
 template <int base>
-inline bool short_pair(const char *&p, Block last, std::uint64_t &bits, char *&out, char separator) {
+[[gnu::always_inline]] inline bool short_pair(const char *&p, Block last, std::uint64_t &bits, char *&out, char separator) {
 	const unsigned right = std::countr_zero(bits);
 	const unsigned total = std::countr_zero(bits & (bits - 1));
 	if (right - 1 >= 30 || total - right - 2 >= 30) return false;
@@ -143,7 +142,7 @@ inline char *combine(std::string_view a, std::string_view b, bool negative, char
 	unsigned carry = 0;
 #if defined(__AVX2__)
 	if (m >= 32) {
-		auto block = [&](std::size_t width, unsigned first) {
+		auto block = [&](std::size_t width, unsigned first) __attribute__((always_inline)) {
 			n -= width;
 			m -= width;
 			out -= width;
@@ -152,15 +151,15 @@ inline char *combine(std::string_view a, std::string_view b, bool negative, char
 			const auto digits = subtract ? _mm256_add_epi8(_mm256_sub_epi8(y, x), repeat(base - 1)) : _mm256_add_epi8(x, y);
 			const Carries<base> c(digits);
 			const auto incoming = (c.propagate + 2 * std::uint64_t(c.generate) + first) ^ c.propagate;
-			auto value = apply_carries<base>(digits, Mask(incoming));
-			if constexpr (subtract) value = _mm256_sub_epi8(repeat(base - 1), value);
-			store(out, encode_digits<base>(value));
+			store(out, encode_sum<base>(digits, Mask(incoming), subtract));
 			return incoming;
 		};
 		std::uint64_t incoming = 0;
-		do {
+		if (m & 32) incoming = block(32, 0);
+		while (m >= 64) {
 			incoming = block(32, unsigned(incoming >> 32));
-		} while (m >= 32);
+			incoming = block(32, unsigned(incoming >> 32));
+		}
 		if (m) incoming = block(m, unsigned(incoming >> m) & 1);
 		carry = unsigned(incoming >> 32);
 	}

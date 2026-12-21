@@ -22,6 +22,19 @@ std::string hex_text(const Integer &x) {
 	return x.str(0, std::ios_base::hex | std::ios_base::uppercase);
 }
 
+void check_chains(char last, char previous, auto append) {
+	for (int n = 2; n <= 129; ++n) {
+		const std::string full(n, last), tail(n - 1, last);
+		const auto a = previous + tail, b = "1" + std::string(n - 2, '0') + "1";
+		const auto power = "1" + std::string(n, '0');
+		append(full, full, "1" + tail + previous);
+		append(a, b, power);
+		append("-" + a, "-" + b, "-" + power);
+		append(power, "-" + b, a);
+		append("-" + power, a, "-" + b);
+	}
+}
+
 void check_hex() {
 	assert(bigint_add_hex("+0000A", "-B") == "-1");
 	assert(bigint_add_hex("99", "1") == "9A");
@@ -42,11 +55,7 @@ void check_hex() {
 		append("-" + full, power, "1");
 		append(full, "-" + full, "0");
 	}
-	for (int n = 32; n < 64; ++n) {
-		const std::string full(n, 'F'), tail(n - 1, 'F');
-		append(full, full, "1" + tail + "E");
-		append("1" + std::string(n, '0'), "-1" + std::string(n - 2, '0') + "1", "E" + tail);
-	}
+	check_chains('F', 'E', append);
 	std::mt19937_64 rng(971230);
 	auto generate = [&](int n) {
 		Integer v = 0;
@@ -92,11 +101,7 @@ int main() {
 		append(nines, "-" + nines, "0");
 		append("-" + power, "-" + nines, "-1" + nines);
 	}
-	for (int n = 32; n < 64; ++n) {
-		const std::string full(n, '9'), tail(n - 1, '9');
-		append(full, full, "1" + tail + "8");
-		append("1" + std::string(n, '0'), "-1" + std::string(n - 2, '0') + "1", "8" + tail);
-	}
+	check_chains('9', '8', append);
 	check_batch(input, expected);
 	input.clear();
 	expected.clear();
