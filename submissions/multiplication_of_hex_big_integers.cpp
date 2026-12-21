@@ -910,10 +910,24 @@ inline std::vector<std::uint32_t> try_multiply(const std::vector<std::uint32_t> 
 }
 }
 
-#line 12 "components/bigint_division.hpp"
+#line 14 "components/bigint_division.hpp"
 
 namespace bigint_detail::block_division {
 using Words = std::vector<std::uint32_t>;
+
+inline std::pair<std::string_view, std::string_view> split_digits(std::string_view a, std::string_view b) {
+	if (a.size() < b.size()) return {"0", a};
+	if (a.size() == b.size()) {
+		const int order = a.compare(b);
+		if (order < 0) return {"0", a};
+		if (!order) return {"1", "0"};
+	}
+	if (b.front() != '1' || b.find_first_not_of('0', 1) != b.npos) return {};
+	const auto cut = a.size() - b.size() + 1;
+	const auto first = a.find_first_not_of('0', cut);
+	return {a.substr(0, cut), first == a.npos ? std::string_view("0") : a.substr(first)};
+}
+
 #if CP_GCC_LINUX64 && !defined(__FAST_MATH__) && __LDBL_MANT_DIG__ >= 64 && __DBL_MANT_DIG__ == 53
 #pragma GCC push_options
 _Pragma("GCC target(\"avx2,fma\")")
@@ -1000,6 +1014,86 @@ void stage(Buffer x, Buffer y, unsigned j, unsigned n, const Table &t) {
 		stage<prepare>(x + offset, y + offset, 4 * j + i, n / 4, t);
 	}
 	if constexpr (!prepare) inverse_stage(x, n, roots);
+}
+
+struct Triple {
+	Complex a, b, c;
+};
+
+template <bool reverse>
+[[gnu::always_inline]] inline Triple butterfly3(Triple x, Complex w) {
+	const auto k = kernel::broadcast(0.86602540378443864676), half = kernel::broadcast(0.5);
+	if constexpr (reverse) {
+		x.b = mul_conj(x.b, w);
+		x.c = multiply(x.c, w);
+	}
+	const auto s = x.b + x.c, d = x.b - x.c;
+	const Complex z{x.a.r - half * s.r, x.a.i - half * s.i};
+	const Complex u{z.r - k * d.i, z.i + k * d.r}, v{z.r + k * d.i, z.i - k * d.r};
+	if constexpr (reverse) return {x.a + s, v, u};
+	else return {x.a + s, multiply(u, w), mul_conj(v, w)};
+}
+
+template <bool odd, bool prepare>
+void transform_radix3(const unsigned char *a, Buffer x, Buffer y, Buffer out, unsigned n, const Table &table) {
+	static const auto roots = [] {
+		std::array<Complex, 3> t{};
+		constexpr double k = 0.86602540378443864676;
+		for (unsigned j = 0; j < 3; ++j) {
+			for (unsigned i = 0; i < lanes; ++i) {
+				const unsigned p = (j * lanes + i) * (odd ? 2 : 1) % 3;
+				t[j].r[i] = p ? -0.5 : 1.;
+				t[j].i[i] = p == 0 ? 0. : (p == 1 ? k : -k);
+			}
+		}
+		return t;
+	}();
+	const unsigned step = n / 3;
+	for (unsigned j = 0; j < step; j += lanes) {
+		auto read = [&](unsigned k) __attribute__((always_inline, target("avx2,fma"))) {
+			return fft_product::load_digits(a + 2 * (j + k * step));
+		};
+		const Triple v{ {read(0), -read(3)}, {read(4), read(1)}, {-read(2), read(5)} };
+		const auto z = butterfly3<false>(v, roots[j / lanes % 3]);
+		put(x + 2 * j, z.a);
+		put(x + 2 * (j + step), z.b);
+		put(x + 2 * (j + 2 * step), z.c);
+	}
+	const auto k = kernel::broadcast(0.7071067811865475244);
+	for (unsigned t = 0; t < 3; ++t) {
+		auto u = x + 2 * step * t, v = y + 2 * step * t;
+		if constexpr (!odd) stage<prepare>(u, v, 1, step, table);
+		else {
+			for (unsigned j = 0; j < step; j += 2 * lanes) {
+				const auto a = get(u + j), b = get(u + step + j);
+				const Complex r{(b.r - b.i) * k, (b.r + b.i) * k};
+				put(u + j, a + r);
+				put(u + step + j, a - r);
+			}
+			stage<prepare>(u, v, 2, step / 2, table);
+			stage<prepare>(u + step, v + step, 3, step / 2, table);
+			if constexpr (!prepare) {
+				for (unsigned j = 0; j < step; j += 2 * lanes) {
+					const auto a = get(u + j), b = get(u + step + j), d = a - b;
+					put(u + j, a + b);
+					put(u + step + j, {(d.r + d.i) * k, (d.i - d.r) * k});
+				}
+			}
+		}
+	}
+	if constexpr (!prepare) {
+		const auto bias = kernel::broadcast(fft_product::rounding_bias), scale = kernel::broadcast(1. / n);
+		for (unsigned j = 0; j < step; j += lanes) {
+			const Triple v{get(x + 2 * j), get(x + 2 * (j + step)), get(x + 2 * (j + 2 * step))};
+			const auto z = butterfly3<true>(v, roots[j / lanes % 3]);
+			(out + j).store(bias + scale * z.a.r);
+			(out + j + step).store(bias + scale * z.b.i);
+			(out + j + 2 * step).store(bias - scale * z.c.r);
+			(out + j + 3 * step).store(bias - scale * z.a.i);
+			(out + j + 4 * step).store(bias + scale * z.b.r);
+			(out + j + 5 * step).store(bias + scale * z.c.i);
+		}
+	}
 }
 
 template <unsigned blocks, bool prepare>
@@ -1120,6 +1214,22 @@ struct Division : Engine<B> {
 	using E::value;
 	Buffer divisor_fft, inverse_fft;
 
+	static const Table &factors() {
+		static const Table table;
+		return table;
+	}
+
+	template <bool prepare>
+	void transform(const Word *a, Word count, Word n, Buffer data) const {
+		if (std::has_single_bit(n)) return E::template transform<prepare>(a, count, n, data);
+		assert(n >= 3072 && n <= (1u << 18) && n % 3 == 0 && std::has_single_bit(n / 3));
+		auto p = reinterpret_cast<unsigned char *>(this->out.words);
+		E::split(a, count, p, n);
+		auto x = prepare ? data : this->work;
+		if (std::countr_zero(n) & 1) return transform_radix3<true, prepare>(p, x, data, this->out, n, factors());
+		transform_radix3<false, prepare>(p, x, data, this->out, n, factors());
+	}
+
 	static void decrement(Word *v) {
 		while (!*v) *v++ = R - 1;
 		--*v;
@@ -1163,6 +1273,7 @@ struct Division : Engine<B> {
 			assert(digit >= -int(R) && digit <= int(R));
 			q[j] = Word(digit);
 			v[j + n - 1] = high - Signed(digit) * d[n - 1];
+			if (!digit) continue;
 #pragma GCC ivdep
 			for (Word i = 0; i < n - 1; ++i) v[j + i] -= Signed(digit) * int(d[i]);
 		}
@@ -1262,6 +1373,11 @@ struct Division : Engine<B> {
 		return (last + prior / Signed(R) + Signed(bias * R + R / 2)) / Signed(R) - Signed(bias);
 	}
 
+	static Word transform_size(Word required) {
+		const Word p = std::max(256u, std::bit_ceil(required));
+		return p >= 4096 && required <= 3 * p / 4 ? 3 * p / 4 : p;
+	}
+
 	Words inverse(const Word *d, Word n, Word k) const {
 		const Word h = std::min(n, k + 4);
 		auto top = d + n - h;
@@ -1276,7 +1392,7 @@ struct Division : Engine<B> {
 		const Word r = (k + 1) / 2 + 2, s = k - r + 3;
 		assert(h >= s);
 		const Words z = inverse(d, n, r);
-		const Word m = std::max(256u, std::bit_ceil(k + 8));
+		const Word m = transform_size(k + 8);
 		this->template transform<true>(z.data(), r + 1, m, divisor_fft);
 		this->template transform<false>(top, h, m, divisor_fft);
 		const Word pos = (h + r) % m;
@@ -1344,16 +1460,18 @@ struct Division : Engine<B> {
 		}
 		Word best = 0;
 		Wide cost = ~Wide(0);
-		for (Word width = std::min(m, 1u << 17); width >= m / 4; width /= 2) {
-			const Word bound = width - (width == m ? 10 : 4);
-			const Word chunks = (count + bound - 1) / bound;
-			const Word k = (count + chunks - 1) / chunks;
-			const Word product = std::max(256u, std::bit_ceil(2 * k + 6));
-			const Word reciprocal = std::max(256u, std::bit_ceil(k + 10));
-			const Wide estimate = Wide(m + product) * (2 * chunks + 1) + 14 * Wide(reciprocal);
-			if (estimate < cost) {
-				best = chunks;
-				cost = estimate;
+		for (Word p = m; p >= m / 4; p /= 2) {
+			for (Word width : {p, 3 * p / 4}) {
+				if (width > 1u << 17) continue;
+				const Word chunks = (count + width - 11) / (width - 10);
+				const Word k = (count + chunks - 1) / chunks;
+				const Word product = transform_size(2 * k + 6), reciprocal = transform_size(k + 10);
+				const Word rem = transform_size(std::max(n + 2, k + 10));
+				const Wide estimate = Wide(rem + product) * (2 * chunks + 1) + 14 * Wide(reciprocal);
+				if (estimate < cost) {
+					best = chunks;
+					cost = estimate;
+				}
 			}
 		}
 		return best;
@@ -1371,10 +1489,11 @@ struct Division : Engine<B> {
 		if (n < 36 || count <= 12 || (n <= 128 && count <= 128))
 			divide_schoolbook(a.data(), q.data(), b.data(), n, count);
 		else {
-			const Word m = std::max(256u, std::bit_ceil(n + 2));
-			const Word chunks = block_count(n, count, m);
+			const Word bound = std::max(256u, std::bit_ceil(n + 2));
+			const Word chunks = block_count(n, count, bound);
 			const Word k = (count + chunks - 1) / chunks;
-			const Word l = std::max(256u, std::bit_ceil(2 * k + 6));
+			const Word m = transform_size(std::max(n + 2, k + 10));
+			const Word l = transform_size(2 * k + 6);
 			assert(k + 10 <= m && l <= 2 * m);
 			const Word cap = std::max(l, m);
 			auto block = fps_detail::allocate_fps_words(8 * cap + 4 * (m + l));
@@ -2894,7 +3013,7 @@ inline std::pair<Words, Words> divide(Words a, const Words &d) {
 }
 }
 
-#line 15 "math/bigint_hex.hpp"
+#line 17 "math/bigint_hex.hpp"
 
 namespace bigint_hex_detail {
 namespace bin = bigint_detail::binary;
@@ -3061,22 +3180,10 @@ inline Result quotient(std::string_view a, std::string_view b, char *end, char s
 		r[-1] = separator;
 		return {write_short(x / y, sa != sb, r - 1), r};
 	}
-	if (b == "1") {
-		end[-1] = '0';
-		end[-2] = separator;
-		return {copy_digits(a, sa != sb, end - 2), end - 1};
-	}
-	const auto order = a.size() == b.size() ? a.compare(b) : (a.size() < b.size() ? -1 : 1);
-	if (!order) {
-		end[-1] = '0';
-		end[-2] = separator;
-		return {write_short(1, sa != sb, end - 2), end - 1};
-	}
-	if (order < 0) {
-		auto r = copy_digits(a, sa, end);
-		r[-1] = separator;
-		r[-2] = '0';
-		return {r - 2, r};
+	if (const auto [q, r] = bigint_detail::block_division::split_digits(a, b); !q.empty()) {
+		auto mid = copy_digits(r, sa, end);
+		mid[-1] = separator;
+		return {copy_digits(q, sa != sb, mid - 1), mid};
 	}
 	auto [q, rem] = bin::divide(read(a), read(b));
 	auto r = write(rem, sa, end);
@@ -3108,6 +3215,27 @@ inline char *store_short(char *end, Wide x, bool negative) {
 	return end - (negative && x != 0);
 }
 
+inline Word read_four_digits(const char *end, unsigned count) {
+	Word v;
+	std::memcpy(&v, end - 4, 4);
+	v &= ~0u << (32 - 8 * count);
+	v = (v & 0x0f0f0f0fu) + 9 * ((v >> 6) & 0x01010101u);
+	v = __builtin_bswap32(v);
+	v = (v | (v >> 4)) & 0x00ff00ffu;
+	return (v | (v >> 8)) & 0xffffu;
+}
+
+inline char *write_four_digits(char *end, Word x) {
+	static constexpr auto pairs = [] {
+		std::array<Word, 256> table{};
+		for (Word i = 0; i < 256; ++i) table[i] = Word(encode<16>(i >> 4)) | (Word(encode<16>(i & 15)) << 8);
+		return table;
+	}();
+	const Word digits = pairs[x >> 8] | (pairs[x & 255] << 16);
+	std::memcpy(end - 4, &digits, 4);
+	return end - (std::bit_width(x | 1u) + 3) / 4;
+}
+
 template <bool divide>
 inline bool compact(const char *&p, char *&out, char separator, char between, bigint_add_detail::Block last, Wide &bits) {
 	using bigint_add_detail::Block;
@@ -3117,6 +3245,19 @@ inline bool compact(const char *&p, char *&out, char separator, char between, bi
 	unsigned right = std::countr_zero(bits), total = std::countr_zero(bits & (bits - 1)), left = total - right - 1;
 	constexpr unsigned bound = divide ? 16 : 31;
 	if (right - 1 >= bound || left - 1 >= bound) return false;
+	if constexpr (divide) {
+		if (left <= 4 && right <= 4 && *(p - total) >= '0' && *(p - right) >= '0') {
+			const Word a = read_four_digits(p - right - 1, left), b = read_four_digits(p, right);
+			if (!b) throw std::domain_error("Division by zero");
+			p -= total + 1;
+			bits >>= total + 1;
+			*--out = separator;
+			out = write_four_digits(out, a % b);
+			*--out = between;
+			out = write_four_digits(out, a / b);
+			return true;
+		}
+	}
 	const bool sa = *(p - total) == '-', sb = *(p - right) == '-';
 	auto bin16 = [](Block x, unsigned n) {
 		return _mm256_maddubs_epi16(reverse_lanes(short_digits<16>(x, n)), _mm256_set1_epi16(0x1001));

@@ -126,22 +126,10 @@ inline Result divide(std::string_view a, std::string_view b, char *end, char bet
 		r[-1] = between;
 		return {write_word(r - 1, x / y, sa != sb), r};
 	}
-	if (b == "1") {
-		end[-1] = '0';
-		end[-2] = between;
-		return {copy_digits(end - 2, a, sa != sb), end - 1};
-	}
-	const int order = a.size() == b.size() ? a.compare(b) : (a.size() < b.size() ? -1 : 1);
-	if (!order) {
-		end[-1] = '0';
-		end[-2] = between;
-		return {write_top(end - 2, 1, sa != sb), end - 1};
-	}
-	if (order < 0) {
-		auto r = copy_digits(end, a, sa);
-		r[-1] = between;
-		r[-2] = '0';
-		return {r - 2, r};
+	if (const auto [q, r] = block::split_digits(a, b); !q.empty()) {
+		auto mid = copy_digits(end, r, sa);
+		mid[-1] = between;
+		return {copy_digits(mid - 1, q, sa != sb), mid};
 	}
 #if CP_GCC_LINUX64 && !defined(__FAST_MATH__) && __LDBL_MANT_DIG__ >= 64 && __DBL_MANT_DIG__ == 53
 	if (a.size() <= 8 * (1u << 24) && b.size() <= 8 * ((1u << 18) - 2) && __builtin_cpu_supports("avx2") &&

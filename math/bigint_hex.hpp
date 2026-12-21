@@ -4,6 +4,8 @@
 #include "bigint_add.hpp"
 #include "../components/bigint_binary.hpp"
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -178,22 +180,10 @@ inline Result quotient(std::string_view a, std::string_view b, char *end, char s
 		r[-1] = separator;
 		return {write_short(x / y, sa != sb, r - 1), r};
 	}
-	if (b == "1") {
-		end[-1] = '0';
-		end[-2] = separator;
-		return {copy_digits(a, sa != sb, end - 2), end - 1};
-	}
-	const auto order = a.size() == b.size() ? a.compare(b) : (a.size() < b.size() ? -1 : 1);
-	if (!order) {
-		end[-1] = '0';
-		end[-2] = separator;
-		return {write_short(1, sa != sb, end - 2), end - 1};
-	}
-	if (order < 0) {
-		auto r = copy_digits(a, sa, end);
-		r[-1] = separator;
-		r[-2] = '0';
-		return {r - 2, r};
+	if (const auto [q, r] = bigint_detail::block_division::split_digits(a, b); !q.empty()) {
+		auto mid = copy_digits(r, sa, end);
+		mid[-1] = separator;
+		return {copy_digits(q, sa != sb, mid - 1), mid};
 	}
 	auto [q, rem] = bin::divide(read(a), read(b));
 	auto r = write(rem, sa, end);
@@ -225,6 +215,27 @@ inline char *store_short(char *end, Wide x, bool negative) {
 	return end - (negative && x != 0);
 }
 
+inline Word read_four_digits(const char *end, unsigned count) {
+	Word v;
+	std::memcpy(&v, end - 4, 4);
+	v &= ~0u << (32 - 8 * count);
+	v = (v & 0x0f0f0f0fu) + 9 * ((v >> 6) & 0x01010101u);
+	v = __builtin_bswap32(v);
+	v = (v | (v >> 4)) & 0x00ff00ffu;
+	return (v | (v >> 8)) & 0xffffu;
+}
+
+inline char *write_four_digits(char *end, Word x) {
+	static constexpr auto pairs = [] {
+		std::array<Word, 256> table{};
+		for (Word i = 0; i < 256; ++i) table[i] = Word(encode<16>(i >> 4)) | (Word(encode<16>(i & 15)) << 8);
+		return table;
+	}();
+	const Word digits = pairs[x >> 8] | (pairs[x & 255] << 16);
+	std::memcpy(end - 4, &digits, 4);
+	return end - (std::bit_width(x | 1u) + 3) / 4;
+}
+
 template <bool divide>
 inline bool compact(const char *&p, char *&out, char separator, char between, bigint_add_detail::Block last, Wide &bits) {
 	using bigint_add_detail::Block;
@@ -234,6 +245,19 @@ inline bool compact(const char *&p, char *&out, char separator, char between, bi
 	unsigned right = std::countr_zero(bits), total = std::countr_zero(bits & (bits - 1)), left = total - right - 1;
 	constexpr unsigned bound = divide ? 16 : 31;
 	if (right - 1 >= bound || left - 1 >= bound) return false;
+	if constexpr (divide) {
+		if (left <= 4 && right <= 4 && *(p - total) >= '0' && *(p - right) >= '0') {
+			const Word a = read_four_digits(p - right - 1, left), b = read_four_digits(p, right);
+			if (!b) throw std::domain_error("Division by zero");
+			p -= total + 1;
+			bits >>= total + 1;
+			*--out = separator;
+			out = write_four_digits(out, a % b);
+			*--out = between;
+			out = write_four_digits(out, a / b);
+			return true;
+		}
+	}
 	const bool sa = *(p - total) == '-', sb = *(p - right) == '-';
 	auto bin16 = [](Block x, unsigned n) {
 		return _mm256_maddubs_epi16(reverse_lanes(short_digits<16>(x, n)), _mm256_set1_epi16(0x1001));

@@ -66,6 +66,8 @@ int main() {
 		Integer x = 1;
 		for (int i = 0; i < n; ++i) x *= 10;
 		check(-x, 1);
+		check(-x * x, -x);
+		check(-(x * x + 7), x);
 		check(x - 1, -x);
 		check(x - 1, x - 1);
 		check(-x, -x);
@@ -73,7 +75,7 @@ int main() {
 		check(x * x + x - 1, -x);
 		check(x * x - 1, x + 1);
 	}
-	for (int n : {16368 - 1, 16368, 16368 + 1}) {
+	for (int n : {16368 - 1, 16368, 16368 + 1, 24560, 24561, 49136, 49137}) {
 		const auto divisor = "1" + std::string(n - 1, '0') + "1";
 		const auto remainder = "1" + std::string(n, '0');
 		for (int k : {n / 2, n, 4 * n}) {

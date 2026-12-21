@@ -35,13 +35,14 @@ int main() {
 	check_batch(" \t\n", "", "");
 	check_batch("FF 10  -12 5", "FF0/-5A/", "F,F/-3,-3/");
 	check_batch("-FF 2", "-1FE/", "-7F,-1/");
-	for (int i = 0; i < 2; ++i) {
+	check_batch(std::string(150, ' ') + "FFFF C0 100 A F ABCD 0000 0FED", "BFFF40/A00/A1103/0/", "155,3F/19,6/0,F/0,0/");
+	for (int i = 0; i < 3; ++i) {
 		bool caught = false;
 		try {
 			if (i == 0) static_cast<void>(bigint_divmod_hex("1", "-00"));
 			else {
 				std::string input(150, ' '), buffer(400, '#');
-				input += "1 +00";
+				input += i == 1 ? "1 +00" : "1 0000";
 				static_cast<void>(bigint_divmod_hex_batch(input, buffer));
 			}
 		} catch (const std::domain_error &) { caught = true; }
@@ -80,6 +81,8 @@ int main() {
 	for (int n : {1, 6, 7, 12, 13, 14, 15, 16, 17, 30, 31, 32, 52, 55, 56, 104, 128, 624, 625, 832, 1651, 1664, 3328, 6656}) {
 		Integer x = Integer(1) << (4 * n);
 		check(-x, 1);
+		check(-x * x, -x);
+		check(-(x * x + 7), x);
 		check(-x, -x);
 		check(x - 1, -x);
 		check(x - 1, x - 1);
@@ -87,7 +90,7 @@ int main() {
 		check(x * x + x - 1, -x);
 		check(x * x - 1, x + 1);
 	}
-	for (int n : {13299 - 1, 13299, 13299 + 1}) {
+	for (int n : {13299 - 1, 13299, 13299 + 1, 19955, 19956, 39923, 39924}) {
 		const auto divisor = "1" + std::string(n - 1, '0') + "1";
 		const auto remainder = "1" + std::string(n, '0');
 		for (int k : {n / 2, n, 4 * n}) {
