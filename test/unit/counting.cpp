@@ -18,18 +18,16 @@
 using Row = std::vector<mint>;
 
 static void bell_numbers() {
-	Row row{1}, expected{1};
-	for (int i = 1; i <= 4128; ++i) {
-		mint next = row.back();
-		expected.push_back(next);
-		for (auto &x : row) {
-			const mint old = x;
-			x = next;
-			next += old;
+	Row stirling(4129), expected(4129);
+	stirling[0] = expected[0] = 1;
+	for (int i = 1; i < int(expected.size()); ++i) {
+		for (int j = i; j > 0; --j) {
+			stirling[j] = stirling[j - 1] + j * stirling[j];
+			expected[i] += stirling[j];
 		}
-		row.push_back(next);
+		stirling[0] = 0;
 	}
-	for (int m = 256; m <= 4096; m *= 2) {
+	for (int m = 128; m <= 4096; m *= 2) {
 		for (int start : {m, m + m / 4, m + m / 2, m + 3 * m / 4}) {
 			for (int offset : {-2, -1, 0, 1, 6, 7, 8, 15, 16, 31, 32}) {
 				const int n = start + offset;
@@ -37,6 +35,16 @@ static void bell_numbers() {
 				const auto actual = bell_number(n);
 				assert(actual.size() == std::size_t(n + 1));
 				assert(std::equal(actual.begin(), actual.end(), expected.begin()));
+#if CP_GCC_LINUX64
+				if (bell_number_detail::use_native(n)) {
+					using namespace bell_number_detail;
+					const auto size = actual.size();
+					Arena arena(Arena::footprint(size) + scratch_words(size));
+					const auto words = arena.take(size);
+					compute<false>(arena, words.data(), size);
+					for (int i = 0; i <= n; ++i) assert(words[i] == expected[i].val());
+				}
+#endif
 			}
 		}
 	}
