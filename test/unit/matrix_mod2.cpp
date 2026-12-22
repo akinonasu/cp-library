@@ -345,6 +345,29 @@ void check_large_products(std::mt19937_64& rng) {
 	check(a, random_matrix(1024, 1024));
 }
 
+void check_large_inverses(std::mt19937_64& rng) {
+	for (int n : {512, 513, 1027}) {
+		int shift = n == 512 ? 1 : 193;
+		MatrixMod2 a(n), expected(n);
+		for (int i = 0; i < n; ++i) {
+			int j = (i + shift) % n;
+			a(i, j) = expected(j, i) = true;
+		}
+		for (int t = 0; t < n * 4; ++t) {
+			int i = 1 + rng() % (n - 1), j = rng() % i;
+			for (int k = 0; k < n; ++k) {
+				a(i, k) ^= a(j, k);
+				expected(k, j) ^= expected(k, i);
+			}
+		}
+		auto original = a;
+		assert(a.inverse() == expected && a == original);
+		assert(expected.inverse() == original);
+		a.set_row(n - 1, a.row(0));
+		assert(!a.inverse());
+	}
+}
+
 void check_access() {
 	MatrixMod2 a{{1, 0, 1}, {0, 1, 0}};
 	assert(a == MatrixMod2(std::vector<std::vector<int>>{{1, 0, 1}, {0, 1, 0}}));
@@ -407,4 +430,5 @@ int main() {
 	check_shapes(rng);
 	check_boundaries(rng);
 	check_large_products(rng);
+	check_large_inverses(rng);
 }

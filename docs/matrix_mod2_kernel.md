@@ -20,8 +20,10 @@ library_category: components/math
 | `bit(row,column)` | 行の列 `column` の値を `bool` で返す | $$O(1)$$ | $$O(1)$$ |
 | `xor_row(to,from,first,stride)` | `to[j] ^= from[j]` を `first <= j < stride` に対して行う。返り値は `void` | $$O(\mathrm{stride}-\mathrm{first})$$ | $$O(1)$$ |
 | `eliminate(data,rows,stride,columns,reduced)` | `data` を行階段形／簡約行階段形に変更し、ピボットの列番号を昇順の `vector<int>` で返す | $$O(n\min(n,c)s+nc+ns)$$ | $$O(n+\min(n,c)+s)$$ |
+| `transpose_block(block)` | 64 ワードに格納された 64 行 64 列の行列をその場で転置する。返り値は `void` | $$O(1)$$ | $$O(1)$$ |
 | `transpose(data,n,m)` | `n` 行 `m` 列の転置を、行ごとに詰めた `vector<Word>` で返す | $$O(nW(m)+mW(n))$$ | $$O(mW(n))$$ |
 | `multiply(a,b,n,inner,m)` | `n` 行 `inner` 列と `inner` 行 `m` 列の積を、行ごとに詰めた `vector<Word>` で返す | 後述の $$O(P(n,k,m))$$ | $$O(nW(m)+mW(k)+W(m))$$ |
+| `PackedInverse(n).invert(input,result)` | 正方行列の逆行列を `result` に書き、成否を `bool` で返す | $$O(n^2W(n))$$ | $$O(nW(n))$$ |
 
 `bit` の `row` は、その列を含むワードまで読み取れる必要があります。`column` は非負です。`xor_row` の `first`・`stride` はビット番号ではなくワード番号です。`0 <= first <= stride` とし、読み書きする `to[first..stride)` と `from[first..stride)` は重ならないようにします。
 
@@ -48,5 +50,9 @@ $$P(n,k,m)=nkW(m)+nmW(k)+kW(m)+nW(m)$$
 この方法は $$512\le n,k,m\le8192$$ かつ $$n\le4m$$ の場合に限ります。配列の並べ替えと部分行列の計算に使う $$O(nW(k)+kW(m)+nW(m))$$ ワードは、$$nW(k)\le4mW(k)$$ および $$kW(m)\le2mW(k)$$ より、上表の追加空間に含まれます。分割数と表の大きさは定数で、時間も $$O(P(n,k,m))$$ です。
 
 `n == 0`・`k == 0`・`m == 0` の積も扱い、指定された形の零行列を返します。特に `k == 0` でも、出力の初期化に $$O(nW(m))$$ 時間・空間が必要です。空入力で配列を確保しない処理にも定数時間かかります。
+
+`PackedInverse` は $$512\le n\le8192$$ の正方行列用です。`input` と `result` には、行ごとに $$W(n)$$ ワードずつ詰めた $$nW(n)$$ ワードの領域を渡します。逆行列が存在しなければ `false` を返し、`result` には書き込みません。それ以外のサイズや、この部品を使えない環境でも、`MatrixMod2::inverse()` から通常の掃き出しを利用できます。
+
+64 列ごとに独立な 64 行を選び、残りの行への加算に行列積と同じ組合せ表を使います。末尾に足りない行と列は単位行列で補います。行の交換は合計で $$n$$ 回以下で、逆行列の列を逆順に交換して元の行順に対応させます。各段階の行列の更新に $$O(nW(n))$$ 時間、行と列の交換全体に $$O(n^2)$$ 時間かかります。係数変換用に 16 KiB、行加算用に 56 KiB の表を使います。
 
 作業配列と組合せ表は呼び出しごとに確保・解放します。共有する可変状態や、呼び出しをまたいで保持する前計算表はありません。

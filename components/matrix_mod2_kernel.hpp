@@ -11,6 +11,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace matrix_mod2_detail {
@@ -142,6 +143,17 @@ inline std::vector<int> eliminate(std::vector<Word>& data, int rows, int stride,
 	return pivots;
 }
 
+inline void transpose_block(Word* block) {
+	Word select = 0xffffffffULL;
+	for (unsigned shift = 32; shift; shift >>= 1, select ^= select << shift) {
+		for (unsigned k = 0; k < 64; k = (k + shift + 1) & ~shift) {
+			Word change = ((block[k] >> shift) ^ block[k + shift]) & select;
+			block[k] ^= change << shift;
+			block[k + shift] ^= change;
+		}
+	}
+}
+
 inline std::vector<Word> transpose(const std::vector<Word>& data, int n, int m) {
 	std::size_t input = words(m), output = words(n);
 	std::vector<Word> result(std::size_t(m) * output);
@@ -165,14 +177,7 @@ inline std::vector<Word> transpose(const std::vector<Word>& data, int n, int m) 
 			std::array<Word, 64> block{};
 			Word valid = mask(width);
 			for (int k = 0; k < height; ++k) block[k] = data[std::size_t(i + k) * input + unsigned(j) / 64] & valid;
-			Word select = 0xffffffffULL;
-			for (unsigned shift = 32; shift; shift >>= 1, select ^= select << shift) {
-				for (unsigned k = 0; k < 64; k = (k + shift + 1) & ~shift) {
-					Word change = ((block[k] >> shift) ^ block[k + shift]) & select;
-					block[k] ^= change << shift;
-					block[k + shift] ^= change;
-				}
-			}
+			transpose_block(block.data());
 			for (int k = 0; k < width; ++k) result[std::size_t(j + k) * output + unsigned(i) / 64] = block[k];
 			j += width;
 		}
@@ -340,6 +345,119 @@ struct PackedProduct {
 			for (int t = 0; t < std::min(out - j, width); t += 8)
 				std::copy_n(src + t * rows, std::min(out - j - t, 8), c + i * out + j + t);
 		}
+	}
+};
+
+struct PackedInverse {
+	int n, rows, width;
+
+	explicit PackedInverse(int n) : n(n), rows((n + 63) / 64 * 64), width((n + 511) / 512 * 8) {}
+	Word* at(Word* work, int i, int j) const {
+		return work + (j & ~7) * rows + i * 8 + j % 8;
+	}
+	using Swaps = std::vector<std::pair<int, int>>;
+	void restore(Word* work, Word* temp, const Swaps& swaps) const {
+		if (swaps.size() > unsigned(rows / 8)) {
+			for (int i = 0; i < rows; i += 64) {
+				for (int j = 0; j < rows; j += 64) {
+					Word* p = at(work, i, j / 64);
+					for (int k = 0; k < 64; ++k) temp[j + k] = p[k * 8];
+					transpose_block(temp + j);
+				}
+				for (auto it = swaps.rbegin(); it != swaps.rend(); ++it)
+					std::swap(temp[it->first], temp[it->second]);
+				for (int j = 0; j < rows; j += 64) {
+					transpose_block(temp + j);
+					Word* p = at(work, i, j / 64);
+					for (int k = 0; k < 64; ++k) p[k * 8] = temp[j + k];
+				}
+			}
+			return;
+		}
+		for (auto it = swaps.rbegin(); it != swaps.rend(); ++it) {
+			auto [u, v] = *it;
+			Word *x = at(work, 0, u / 64), *y = at(work, 0, v / 64);
+			for (int i = 0; i < rows * 8; i += 8) {
+				Word bit = ((x[i] >> (u & 63)) ^ (y[i] >> (v & 63))) & 1;
+				x[i] ^= bit << (u & 63);
+				y[i] ^= bit << (v & 63);
+			}
+		}
+	}
+	bool run(Word* work) const {
+		for (int i = n; i < rows; ++i) *at(work, i, i / 64) = Word(1) << (i % 64);
+		std::vector<Word> keys(rows);
+		Swaps swaps;
+		alignas(64) Word table[PackedProduct::offset(10)]{};
+		for (int j = 0; j < rows / 64; ++j) {
+			int first = j * 64;
+			Word* col = at(work, 0, j);
+			Word basis[64]{}, inverse[64]{}, missing = ~Word(0);
+			for (int i = first; missing && i < rows; ++i) {
+				int t = i < first + 64 ? i - first : std::countr_zero(missing);
+				Word x = col[i * 8], y = Word(1) << t;
+				while (x) {
+					int k = std::countr_zero(x);
+					if (!basis[k]) {
+						basis[k] = x;
+						inverse[k] = y;
+						missing ^= Word(1) << t;
+						if (i != first + t) {
+							for (int s = 0; s < width; s += 8) {
+								Word* p = work + s * rows;
+								std::swap_ranges(p + i * 8, p + i * 8 + 8, p + (first + t) * 8);
+							}
+							swaps.emplace_back(i, first + t);
+						}
+						break;
+					}
+					x ^= basis[k];
+					y ^= inverse[k];
+				}
+			}
+			if (missing) return false;
+			for (int k = 63; k >= 0; --k) {
+				for (Word x = basis[k] & (basis[k] - 1); x; x &= x - 1)
+					inverse[k] ^= inverse[std::countr_zero(x)];
+			}
+			Word small[8][256];
+			for (int g = 0; g < 8; ++g) {
+				small[g][0] = 0;
+				for (int k = 0; k < 8; ++k) for (int i = 0; i < (1 << k); ++i)
+					small[g][i + (1 << k)] = small[g][i] ^ inverse[8 * g + k];
+			}
+			Word outside = 0;
+			for (int i = 0; i < rows; ++i) {
+				Word key = col[i * 8], value = 0;
+#pragma GCC unroll 8
+				for (int g = 0; g < 8; ++g) value ^= small[g][(key >> (g * 8)) & 255];
+				keys[i] = value;
+				if (unsigned(i - first) >= 64) outside |= key;
+			}
+			std::copy_n(inverse, 64, keys.data() + first);
+			for (int s = 0; s < width; s += 8) {
+				Word* p = work + s * rows;
+				Word* src = p + first * 8;
+				PackedProduct::build(table, src, 8);
+				std::fill_n(src, 64 * 8, Word(0));
+				if (outside) PackedProduct::accumulate(keys.data(), p, table, rows);
+				else PackedProduct::accumulate(inverse, src, table, 64);
+			}
+			for (int i = 0; i < rows; ++i) col[i * 8] = keys[i];
+		}
+		restore(work, keys.data(), swaps);
+		return true;
+	}
+	bool invert(const Word* input, Word* result) const {
+		std::vector<Word> memory(rows * width + 7);
+		auto* work = memory.data() + ((-reinterpret_cast<std::uintptr_t>(memory.data()) & 63) / sizeof(Word));
+		int stride = rows / 64;
+		for (int i = 0; i < n; ++i) for (int j = 0; j < stride; j += 8)
+			std::copy_n(input + i * stride + j, std::min(8, stride - j), at(work, i, j));
+		if (!run(work)) return false;
+		for (int i = 0; i < n; ++i) for (int j = 0; j < stride; j += 8)
+			std::copy_n(at(work, i, j), std::min(8, stride - j), result + i * stride + j);
+		return true;
 	}
 };
 #pragma GCC pop_options
