@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from support_tests import fingerprint, run, suite
+from support_tests import fingerprint, modules, run, run_module, run_suite
 
 
 class SupportTestsCache(unittest.TestCase):
@@ -78,11 +78,23 @@ class SupportTestsCache(unittest.TestCase):
     def test_suite_discovers_new_checks_and_leaves_highlighting_to_its_stage(self):
         self.write('.verify-helper/code_highlight_test.py', 'separate stage')
         self.write('.verify-helper/new_test.py', 'new check')
-        with patch('support_tests.unittest.TestLoader') as loader:
-            loader.return_value.loadTestsFromName.return_value = unittest.TestSuite()
-            suite(self.root)
-        names = [call.args[0] for call in loader.return_value.loadTestsFromName.call_args_list]
-        self.assertEqual(names, ['helper_test', 'new_test'])
+        self.assertEqual(modules(self.root), ['helper_test', 'new_test'])
+
+    def test_parallel_suite_reports_failure_and_runs_every_module_once(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import io
+        self.write('.verify-helper/other_test.py', '')
+        with patch('support_tests.ProcessPoolExecutor', ThreadPoolExecutor), \
+                patch('support_tests.run_module', side_effect=lambda name: (name == 'other_test', name)) as execute, \
+                patch('sys.stderr', new_callable=io.StringIO) as log:
+            self.assertFalse(run_suite(self.root))
+            self.assertCountEqual([c.args[0] for c in execute.call_args_list], modules(self.root))
+            self.assertIn('helper_test', log.getvalue())
+
+    def test_missing_module_fails(self):
+        passed, log = run_module('nonexistent_ci_test_module')
+        self.assertFalse(passed)
+        self.assertIn('nonexistent_ci_test_module', log)
 
     def test_workflow_installs_both_dependency_sets_before_support_checks(self):
         import yaml

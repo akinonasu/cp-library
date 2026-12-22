@@ -1,5 +1,7 @@
 import argparse
+from concurrent.futures import ProcessPoolExecutor, as_completed
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -37,13 +39,30 @@ def run(root, path, key, *, enabled=True, force=False):
         path.write_text(json.dumps({'version': 1, 'fingerprint': key}) + '\n')
 
 
-def suite(root):
-    loader = unittest.TestLoader()
-    tests = unittest.TestSuite()
-    for path in sorted((root / '.verify-helper').glob('*_test.py')):
-        if path.stem != 'code_highlight_test':
-            tests.addTests(loader.loadTestsFromName(path.stem))
-    return tests
+def modules(root):
+    return sorted(path.stem for path in (root / '.verify-helper').glob('*_test.py')
+                  if path.stem != 'code_highlight_test')
+
+
+def run_module(name):
+    output = io.StringIO()
+    tests = unittest.defaultTestLoader.loadTestsFromName(name)
+    result = unittest.TextTestRunner(stream=output).run(tests)
+    return result.wasSuccessful(), output.getvalue()
+
+
+def run_suite(root):
+    names = modules(root)
+    heavy = ('implementation_variant_bundle_test', 'bundle_test', 'compiler_warnings_test', 'fps_constexpr_test')
+    names.sort(key=lambda name: heavy.index(name) if name in heavy else len(heavy))
+    success = True
+    with ProcessPoolExecutor(max_workers=3) as pool:
+        pending = {pool.submit(run_module, name): name for name in names}
+        for task in as_completed(pending):
+            passed, log = task.result()
+            print(pending[task], log, sep='\n', file=sys.stderr, flush=True)
+            success &= passed
+    return success
 
 
 def main():
@@ -52,7 +71,7 @@ def main():
     parser.add_argument('--state', type=Path, default=ROOT / '.verify-helper/support-state.json')
     args = parser.parse_args()
     if args.command == 'suite':
-        sys.exit(not unittest.TextTestRunner().run(suite(ROOT)).wasSuccessful())
+        sys.exit(not run_suite(ROOT))
     key = fingerprint(ROOT, environment_key())
     if args.command == 'key':
         if os.environ.get('GITHUB_OUTPUT'):

@@ -50,6 +50,14 @@ class MacOSScopeTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse(macos_scope.documentation_only(path))
 
+    def test_linux_support_tests_only(self):
+        self.assertFalse(self.select(['.verify-helper/support_tests.py', '.verify-helper/ci_test.py',
+                                      '.verify-helper/library_code_test.cjs', 'docs/a.md']))
+        self.assertTrue(self.select(['.verify-helper/bundle_test.py', 'math/a.hpp']))
+        self.assertTrue(self.select(['.verify-helper/ci.py']))
+        self.assertTrue(self.select(['.verify-helper/macos_scope.py']))
+        self.assertTrue(self.select(['.verify-helper/new_test.py'], message='change\n\nVerify-Mode: no-cache'))
+
     def test_header_deletion(self):
         (self.root / 'graph/a.hpp').unlink()
         self.assertTrue(self.select(['docs/example.md']))

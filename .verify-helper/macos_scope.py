@@ -11,6 +11,11 @@ def git(root, *args):
     return subprocess.check_output(['git', '-C', str(root), *args], stderr=subprocess.PIPE)
 
 
+def linux_only(path):
+    return (path in ('.verify-helper/support_tests.py', '.verify-helper/library_code_test.cjs')
+            or re.fullmatch(r'\.verify-helper/[^/]+_test\.py', path) is not None)
+
+
 def documentation_only(path):
     return path.startswith(('docs/', 'submissions/')) or path in ('README.md', 'AGENTS.md')
 
@@ -34,7 +39,7 @@ def needed(root, event, context):
         paths = git(root, 'diff', '--no-renames', '--name-only', '-z', diff).decode().split('\0')
     except (subprocess.CalledProcessError, UnicodeError):
         return True
-    return any(not documentation_only(path) for path in paths if path)
+    return any(not (documentation_only(path) or linux_only(path)) for path in paths if path)
 
 
 def main():
@@ -47,7 +52,7 @@ def main():
     value = 'true' if run else 'false'
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         output.write('needed=' + value + '\n')
-    print('macOS verification required' if run else 'Skipping macOS: only documentation/submission changes')
+    print('macOS verification required' if run else 'Skipping macOS: no macOS verification inputs changed')
 
 
 if __name__ == '__main__':
