@@ -8,8 +8,7 @@ int main() {
 	int t = 0;
 	input.read(t);
 	while (t--) {
-		BigInt a, b;
-		input.read(a), input.read(b);
-		output.println((a * b).to_string());
+		BigInt a(input.token()), b(input.token());
+		output.println(a * b);
 	}
 }

@@ -1,6 +1,8 @@
 #ifndef BIGINT_MAGNITUDE_HPP
 #define BIGINT_MAGNITUDE_HPP
 
+#include "bigint_division.hpp"
+#include "bigint_fft.hpp"
 #include "convolution_mod_backend.hpp"
 #include "small_vector.hpp"
 #include <algorithm>
@@ -71,18 +73,9 @@ inline Word remainder_word(const Magnitude &v, Word divisor) {
 
 inline Word divide_word(Magnitude &a, Word b) {
 	assert(b && b < base);
-	if (b == 1) { trim(a); return 0; }
-	const std::uint64_t inverse = UINT64_MAX / b;
-	std::uint64_t remainder = 0;
-	for (std::size_t i = a.size(); i--;) {
-		std::uint64_t value = remainder * base + a[i];
-		Word q = Word((__uint128_t(value) * inverse) >> 64);
-		Word r = Word(value) - q * b;
-		a[i] = q + (r >= b);
-		remainder = r >= b ? r - b : r;
-	}
+	const Word rem = block_division::divide_one<base>(a.data(), a.data(), a.size(), b, 0);
 	trim(a);
-	return Word(remainder);
+	return rem;
 }
 
 #if defined(__x86_64__) || defined(__i386__)
@@ -299,6 +292,7 @@ inline Magnitude multiply(const Magnitude &a, const Magnitude &b) {
 	if (std::min(a.size(), b.size()) <= 128 || std::max(a.size(), b.size()) <= 256) return multiply_packed(a, b);
 	constexpr std::size_t limit = std::size_t(1) << 24;
 	if (a.size() > limit || b.size() > limit - a.size() + 1) throw std::length_error("BigInt multiplication length");
+	if (auto result = fft_product::try_multiply(a, b); !result.empty()) return result;
 	constexpr Word p = 167772161, q = 469762049, r = 754974721;
 	constexpr std::uint64_t pq = std::uint64_t(p) * q;
 	constexpr __uint128_t modulus = __uint128_t(pq) * r;
@@ -357,6 +351,15 @@ inline std::pair<Magnitude, Magnitude> divide_schoolbook(const Magnitude &a, con
 		return {std::move(quotient), remainder ? Magnitude{remainder} : Magnitude{}};
 	}
 	std::size_t n = a.size(), m = b.size();
+	if (m == 2) {
+		const std::uint64_t divisor = std::uint64_t(b[1]) * base + b[0];
+		Magnitude q(n - 1);
+		const auto rem = block_division::divide_two<base>(a.data(), q.data(), n - 1, divisor, a.back());
+		Magnitude r{Word(rem % base), Word(rem / base)};
+		trim(q);
+		trim(r);
+		return {std::move(q), std::move(r)};
+	}
 	Word normalization = base / (b.back() + 1);
 	Magnitude u = multiply_word(a, normalization), v = multiply_word(b, normalization);
 	u.resize(n + 1);
@@ -442,6 +445,7 @@ inline Magnitude reciprocal(const Magnitude &a) {
 inline std::pair<Magnitude, Magnitude> divide(const Magnitude &a, const Magnitude &b) {
 	if (b.empty()) throw std::domain_error("BigInt division by zero");
 	if (compare(a, b) < 0) return {{}, a};
+	if (auto qr = block_division::try_divide(a, b); !qr.first.empty()) return qr;
 	if (b.size() <= 64 || a.size() - b.size() <= 64 || (b.size() <= 512 && a.size() - b.size() <= 512)) return divide_schoolbook(a, b);
 	const std::size_t precision = a.size() - b.size() + 2;
 	if (precision <= b.size() / 2) {

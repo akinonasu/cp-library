@@ -184,6 +184,32 @@ void check_division_boundaries() {
 			a.back() |= 1;
 		}
 	}
+	const std::uint64_t radix = base, square = radix * radix;
+	for (std::uint64_t d : {radix, radix + 1, 2 * radix - 1, 2 * radix, square / 2, square / 2 + 1, square - 1}) {
+		Magnitude b{Word(d % base), Word(d / base)};
+		for (int n : {4, 5, 16, 33}) {
+			Oracle x = 1;
+			for (int i = 0; i < n; ++i) x *= base;
+			for (int delta : {-1, 0, 1}) {
+				Oracle a = x * d + delta;
+				auto [q, r] = divmod(-BigInt(a.str()), BigInt(d));
+				equal(q, -(a / d));
+				equal(r, -(a % d));
+			}
+			auto [u, v] = divide_schoolbook(Magnitude(n + 1, base - 1), b);
+			Oracle z = x * base - 1;
+			assert(magnitude_value(u) == z / d && magnitude_value(v) == z % d);
+		}
+	}
+	for (int n : {191, 192, 193}) {
+		Oracle a = magnitude_value(Magnitude(n, base - 1));
+		for (int m : {3, 4, 5}) {
+			Oracle b = magnitude_value(Magnitude(m, 1));
+			auto [q, r] = divmod(BigInt(a.str()), -BigInt(b.str()));
+			equal(q, -(a / b));
+			equal(r, a % b);
+		}
+	}
 	for (int n : {128, 129, 130, 255, 256, 257, 511, 512, 513, 1024}) {
 		Magnitude a(n);
 		Oracle power = 1;
@@ -357,7 +383,49 @@ void check_operations() {
 	invalid([] { (void)is_prime(BigInt(17), 0); });
 }
 
+void check_decimal_product() {
+	for (int length : {8, 13, 16, 17, 18, 37, 72, 109}) {
+		for (int i = 0; i < length; ++i) for (int byte : {0, 32, 47, 58, 128, 255}) {
+			std::string text(length, '3');
+			text[i] = char(byte);
+			bool caught = false;
+			try { [[maybe_unused]] BigInt x(text); }
+			catch (const std::invalid_argument &) { caught = true; }
+			assert(caught);
+		}
+	}
+	for (int n = 1; n <= 36; ++n) for (char first = '1'; first <= '9'; ++first) {
+		const std::string text = first + std::string(n - 1, '0');
+		assert(BigInt("+00" + text).to_string() == text);
+		assert((BigInt("-" + text) * -1).to_string() == text);
+	}
+	auto repeated = [](int n, int m) {
+		std::string a, b;
+		a.reserve(4 * n);
+		b.reserve(4 * m);
+		for (int i = 0; i < n; ++i) a += "5000";
+		for (int i = 0; i < m; ++i) b += "4999";
+		std::string product(4 * (n + m), '0');
+		std::uint64_t carry = 0;
+		for (int i = 0; i < n + m; ++i) {
+			carry += 5000ULL * 4999 * std::min({i + 1, n, m, n + m - 1 - i});
+			for (int j = 0; j < 4; ++j) {
+				product[product.size() - 1 - 4 * i - j] = char('0' + carry % 10);
+				carry /= 10;
+			}
+		}
+		assert(!carry);
+		assert((BigInt(a) * BigInt(b)).to_string() == product);
+	};
+	repeated(670, 310);
+	repeated(3000, 750);
+	repeated(1001, 7086);
+	repeated(524286, 524286);
+	repeated(524287, 524287);
+}
+
 int main() {
+	check_decimal_product();
 	check_operations();
 	check_sqrt();
 	check_division_boundaries();
@@ -534,6 +602,19 @@ int main() {
 		auto [q, r] = divmod(a, b);
 		equal(q, quotient - 1);
 		equal(r, divisor - 1);
+	}
+	for (int n : {35, 36, 64, 82, 99, 127, 128, 129, 254, 255, 256, 512}) {
+		const Oracle divisor = parse_decimal("1" + std::string(8 * (n - 1) - 1, '0') + "1");
+		for (int length : {12, 129, 2 * n + 7}) {
+			const Oracle quotient = parse_decimal(std::string(8 * length, '9'));
+			for (int sign : {-1, 1}) {
+				const Oracle remainder = sign < 0 ? Oracle(divisor - 1) : Oracle(0);
+				const Oracle dividend = sign * (quotient * divisor + remainder);
+				const auto [q, r] = divmod(BigInt(dividend.str()), -BigInt(divisor.str()));
+				equal(q, -sign * quotient);
+				equal(r, sign * remainder);
+			}
+		}
 	}
 	for (int length : {4096, 10000}) {
 		Oracle a = parse_decimal(digits(random, length));

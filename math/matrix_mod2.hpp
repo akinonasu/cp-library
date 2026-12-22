@@ -309,6 +309,13 @@ class MatrixMod2 {
 	std::pair<MatrixMod2, std::vector<int>> rref() const { return echelon(true); }
 	std::optional<MatrixMod2> inverse() const {
 		assert(h_ == w_ && w_ <= std::numeric_limits<int>::max() / 2);
+#if CP_GCC_X86
+		if (h_ >= 512 && h_ <= 8192 && __builtin_cpu_supports("avx2")) {
+			MatrixMod2 result(h_);
+			if (!matrix_mod2_detail::PackedInverse(h_).invert(data_.data(), result.data_.data())) return std::nullopt;
+			return result;
+		}
+#endif
 		MatrixMod2 work(h_, w_ * 2);
 		for (int i = 0; i < h_; ++i) {
 			if (stride_) std::copy_n(raw_row(i), stride_, work.raw_row(i));

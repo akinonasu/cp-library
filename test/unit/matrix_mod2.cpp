@@ -307,6 +307,67 @@ void check_boundaries(std::mt19937_64& rng) {
 	}
 }
 
+void check_large_products(std::mt19937_64& rng) {
+	auto random_matrix = [&](int n, int m) {
+		std::vector<std::uint64_t> data(n * ((m + 63) / 64));
+		for (auto& word : data) word = rng();
+		return MatrixMod2::from_words(n, m, data);
+	};
+	auto check = [](const MatrixMod2& a, const MatrixMod2& b) {
+		auto c = a * b;
+		assert(c.rows() == a.rows() && c.cols() == b.cols());
+		for (int i = 0; i < a.rows(); ++i) {
+			std::vector<std::uint64_t> row(b.words_per_row());
+			for (int t = 0; t < a.cols(); ++t) if (a(i, t)) {
+				auto src = b.row_words(t);
+				for (int j = 0; j < b.words_per_row(); ++j) row[j] ^= src[j];
+			}
+			assert(std::equal(row.begin(), row.end(), c.row_words(i).begin()));
+		}
+	};
+	for (int k : {2047, 2048, 2053, 4099}) for (bool flip : {false, true}) {
+		MatrixMod2 a(128, k, flip);
+		for (int i = 0; i < a.rows(); ++i) {
+			a.flip(i, i * 73 % k);
+			a.flip(i, k - 1);
+		}
+		check(a, random_matrix(k, 65));
+	}
+	auto square = random_matrix(512, 512);
+	check(square, square);
+	for (auto [n, k, m] : {std::tuple{513, 577, 513}, {1537, 1025, 1537}, {1551, 1089, 1025}})
+		check(random_matrix(n, k), random_matrix(k, m));
+	auto a = random_matrix(1536, 1024);
+	for (int i = 0; i < 768; ++i) for (int j = 0; j < 512; ++j) {
+		a(i + 768, j) = a(i, j);
+		a(i, j + 512) = i % 512 != j;
+	}
+	check(a, random_matrix(1024, 1024));
+}
+
+void check_large_inverses(std::mt19937_64& rng) {
+	for (int n : {512, 513, 1027}) {
+		int shift = n == 512 ? 1 : 193;
+		MatrixMod2 a(n), expected(n);
+		for (int i = 0; i < n; ++i) {
+			int j = (i + shift) % n;
+			a(i, j) = expected(j, i) = true;
+		}
+		for (int t = 0; t < n * 4; ++t) {
+			int i = 1 + rng() % (n - 1), j = rng() % i;
+			for (int k = 0; k < n; ++k) {
+				a(i, k) ^= a(j, k);
+				expected(k, j) ^= expected(k, i);
+			}
+		}
+		auto original = a;
+		assert(a.inverse() == expected && a == original);
+		assert(expected.inverse() == original);
+		a.set_row(n - 1, a.row(0));
+		assert(!a.inverse());
+	}
+}
+
 void check_access() {
 	MatrixMod2 a{{1, 0, 1}, {0, 1, 0}};
 	assert(a == MatrixMod2(std::vector<std::vector<int>>{{1, 0, 1}, {0, 1, 0}}));
@@ -368,4 +429,6 @@ int main() {
 	check_access();
 	check_shapes(rng);
 	check_boundaries(rng);
+	check_large_products(rng);
+	check_large_inverses(rng);
 }

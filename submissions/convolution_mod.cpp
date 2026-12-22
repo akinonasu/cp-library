@@ -2111,7 +2111,11 @@ struct Factor {
 	Factor(Word value, Word value_quotient) : w(broadcast(value)), q(broadcast(value_quotient)) {}
 };
 
-inline Vec multiply(Vec x, const Factor& f) { return mint_detail::Ops::fixed_mul8(x, f.w, f.q); }
+inline Vec multiply(Vec x, const Factor& f) {
+	Vec y = mint_detail::Ops::fixed_mul8(x, f.w, f.q);
+	asm("" : "+x"(y));
+	return y;
+}
 
 inline size_t slot(size_t k) { return (k >> 3 << 4) | (k & 7); }
 
@@ -2322,6 +2326,7 @@ inline void fill_window(Window& window, Vec a, const Factor& w) {
 		const Vec hi = _mm256_loadu_si256(reinterpret_cast<const Vec*>(window.word + 9 - i));
 		even = _mm256_add_epi64(even, _mm256_mul_epu32(lo, bi));
 		odd = _mm256_add_epi64(odd, _mm256_mul_epu32(hi, bi));
+		if (i % 2) asm("" : "+x"(even), "+x"(odd));
 	}
 	return reduce(mint_detail::Ops::reduce8(even, odd), 2 * kP);
 }
@@ -2440,7 +2445,7 @@ struct InverseProductSumBottom {
 	}
 };
 
-template<bool Raw = false>
+template<bool Raw = false, bool Reduce = !Raw>
 struct ForwardProductBottom {
 	static constexpr bool kForward = true, kInverse = false;
 	ProductBottom product;
@@ -2455,7 +2460,8 @@ struct ForwardProductBottom {
 #pragma GCC unroll 4
 			for (int t = 0; t < 4; ++t) {
 				Vec x = leaf_product(window[j & 1][t], b + 8 * t);
-				if constexpr (!Raw) x = reduce(times(x, undo_montgomery), kP);
+				if constexpr (!Raw) x = times(x, undo_montgomery);
+				if constexpr (Reduce) x = reduce(x, kP);
 				store(a + 8 * t, x);
 			}
 		}

@@ -1,15 +1,7 @@
 #define PROBLEM "https://judge.yosupo.jp/problem/addition_of_big_integers"
-#include "math/bigint.hpp"
-#include "components/fast_io.hpp"
+#include "math/bigint_add.hpp"
+#include "fixtures/bigint_batch_io.hpp"
 
 int main() {
-	FastInput input;
-	FastOutput output;
-	int t = 0;
-	input.read(t);
-	while (t--) {
-		BigInt a, b;
-		input.read(a), input.read(b);
-		output.println(a + b);
-	}
+	return run_bigint_batch<6 << 20>([](auto input, auto buffer) { return bigint_add_batch(input, buffer); });
 }

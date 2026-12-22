@@ -1,18 +1,7 @@
 #define PROBLEM "https://judge.yosupo.jp/problem/division_of_big_integers"
-#include "math/bigint.hpp"
-#include "components/fast_io.hpp"
+#include "math/bigint_divmod.hpp"
+#include "fixtures/bigint_batch_io.hpp"
 
 int main() {
-	FastInput input;
-	FastOutput output;
-	int t = 0;
-	input.read(t);
-	while (t--) {
-		BigInt a, b;
-		input.read(a), input.read(b);
-		auto [q, r] = divmod(a, b);
-		output.write(q.to_string());
-		output.write(' ');
-		output.println(r.to_string());
-	}
+	return run_bigint_batch<9 << 20, 2>([](auto input, auto buffer) { return bigint_divmod_batch(input, buffer); });
 }

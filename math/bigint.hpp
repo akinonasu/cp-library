@@ -26,6 +26,15 @@
 #include <type_traits>
 #include <utility>
 
+namespace bigint_detail {
+inline constexpr auto quads = [] {
+	std::array<std::array<char, 4>, 10000> table{};
+	for (int i = 0; i < 10000; ++i)
+		table[i] = {char('0' + i / 1000), char('0' + i / 100 % 10), char('0' + i / 10 % 10), char('0' + i % 10)};
+	return table;
+}();
+}
+
 class [[gnu::warn_unused]] BigInt {
 	using Word = bigint_detail::Word;
 	using Magnitude = bigint_detail::Magnitude;
@@ -36,11 +45,6 @@ class [[gnu::warn_unused]] BigInt {
 	Wide compact_ = 0;
 	Magnitude digits_;
 	int sign_ = 0;
-	static constexpr auto pairs = [] {
-		std::array<std::array<char, 2>, 100> result{};
-		for (int i = 0; i < 100; ++i) result[i] = {char('0' + i / 10), char('0' + i % 10)};
-		return result;
-	}();
 
 	static std::span<const Word> unpack(Wide value, std::array<Word, 5> &words) {
 		std::size_t count = 0;
@@ -67,6 +71,19 @@ class [[gnu::warn_unused]] BigInt {
 		Wide value = 0;
 		for (std::size_t i = digits_.size(); i--;) value = value * base + digits_[i];
 		assign(value, sign_);
+	}
+	[[gnu::noinline]] static std::pair<BigInt, BigInt> divide_large(const BigInt &a, const BigInt &b) {
+		if (b.compact() && b.compact_ < double_base) {
+			const auto divisor = std::uint64_t(b.compact_);
+			Magnitude quotient(a.digits_.size() - 1);
+			const auto rem = bigint_detail::block_division::divide_two<base>(
+				a.digits_.data(), quotient.data(), quotient.size(), divisor, a.digits_.back());
+			bigint_detail::trim(quotient);
+			return {BigInt(std::move(quotient), a.sign_ * b.sign_), BigInt(rem, a.sign_)};
+		}
+		Magnitude b_buffer;
+		auto [quotient, remainder] = bigint_detail::divide(a.digits_, b.magnitude(b_buffer));
+		return {BigInt(std::move(quotient), a.sign_ * b.sign_), BigInt(std::move(remainder), a.sign_)};
 	}
 	BigInt(Magnitude digits, int sign) : digits_(std::move(digits)), sign_(sign) { compact_digits(); }
 	BigInt(Wide value, int sign) { assign(value, sign); }
@@ -162,12 +179,70 @@ class [[gnu::warn_unused]] BigInt {
 		}
 		return value;
 	}
-	static void format_word(char *out, Word value) {
-		for (int j = 7; j > 0; j -= 2) {
-			std::memcpy(out + j, pairs[value % 100].data(), 2);
-			value /= 100;
+#if defined(__AVX2__)
+	[[gnu::always_inline]] static __m128i parse_pairs(__m128i x) {
+		const auto pairs = _mm_maddubs_epi16(x, _mm_set1_epi16(0x010a));
+		const auto groups = _mm_madd_epi16(pairs, _mm_set1_epi32(0x00010064));
+		return _mm_madd_epi16(_mm_packs_epi32(groups, groups), _mm_set1_epi32(0x00012710));
+	}
+	[[gnu::always_inline]] static std::uint64_t parse_short(const char *text, std::size_t length) {
+		if (length < 8) return parse_word(text, length);
+		if (length > 16) return std::uint64_t(parse_word(text, length - 9)) * base + parse_word(text + length - 9, 9);
+		const auto zero = _mm_set1_epi8('0');
+		const auto head = _mm_sub_epi8(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(text)), zero);
+		const auto tail = _mm_sub_epi8(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(text + length - 8)), zero);
+		const auto shift = _mm_cvtsi32_si128((16 - length) * 8);
+		const auto bytes = _mm_unpacklo_epi64(_mm_sll_epi64(head, shift), tail);
+		const auto bad = _mm_subs_epu8(bytes, _mm_set1_epi8(9));
+		if (!_mm_testz_si128(bad, bad)) throw std::invalid_argument("BigInt decimal string");
+		const auto digits = parse_pairs(bytes);
+		return std::uint64_t(_mm_cvtsi128_si32(digits)) * 100000000 + _mm_extract_epi32(digits, 1);
+	}
+	static void parse_blocks(Word *dst, const char *text, std::size_t n) {
+		const auto zero = _mm256_set1_epi8('0'), tens = _mm256_set1_epi16(0x010a);
+		auto largest = _mm256_setzero_si256();
+		auto extra = _mm_setzero_si128();
+		for (; n >= 4; n -= 4, dst += 4) {
+			const char *p = text + 9 * (n - 4);
+			const auto input = _mm256_loadu2_m128i(reinterpret_cast<const __m128i *>(p + 19), reinterpret_cast<const __m128i *>(p + 1));
+			const auto bytes = _mm256_sub_epi8(input, zero);
+			largest = _mm256_max_epu8(largest, bytes);
+			const auto groups = _mm256_madd_epi16(_mm256_maddubs_epi16(bytes, tens), _mm256_set1_epi32(0x00010064));
+			const auto digits = _mm256_madd_epi16(_mm256_packs_epi32(groups, groups), _mm256_set1_epi32(0x00012710));
+			const auto x = _mm_unpacklo_epi64(_mm256_castsi256_si128(digits), _mm256_extracti128_si256(digits, 1));
+			const auto y = _mm_sub_epi32(_mm_setr_epi32(p[0], p[17], p[18], p[35]), _mm_set1_epi32('0'));
+			extra = _mm_max_epu32(extra, y);
+			const auto high = _mm_mullo_epi32(x, _mm_setr_epi32(1, 10, 1, 10));
+			const auto low = _mm_mullo_epi32(y, _mm_setr_epi32(100000000, 1, 100000000, 1));
+			_mm_storeu_si128(reinterpret_cast<__m128i *>(dst), _mm_shuffle_epi32(_mm_add_epi32(high, low), 0x1b));
 		}
-		out[0] = char('0' + value);
+		const auto bad = _mm256_subs_epu8(largest, _mm256_set1_epi8(9));
+		const auto valid = _mm_cmpeq_epi32(_mm_min_epu32(extra, _mm_set1_epi32(9)), extra);
+		if (!_mm256_testz_si256(bad, bad) || _mm_movemask_epi8(valid) != 0xffff)
+			throw std::invalid_argument("BigInt decimal string");
+		for (; n; --n) *dst++ = parse_word(text + 9 * (n - 1), 9);
+	}
+#endif
+	static void format_word(char *out, Word value) {
+		out[0] = char('0' + value / 100000000);
+		std::memcpy(out + 1, bigint_detail::quads[value / 10000 % 10000].data(), 4);
+		std::memcpy(out + 5, bigint_detail::quads[value % 10000].data(), 4);
+	}
+	[[gnu::always_inline]] static char *format_high(char *out, Word value) {
+		if constexpr (std::endian::native != std::endian::little || '0' != 48)
+			return std::to_chars(out, out + 9, value).ptr;
+		const Word high = value / 100000000;
+		*out = char('0' + high);
+		out += high != 0;
+		Word a, b;
+		std::memcpy(&a, bigint_detail::quads[value / 10000 % 10000].data(), 4);
+		std::memcpy(&b, bigint_detail::quads[value % 10000].data(), 4);
+		std::uint64_t digits = a | (std::uint64_t(b) << 32);
+		const auto nonzero = (digits ^ 0x3030303030303030ULL) | high | 0x0100000000000000ULL;
+		const unsigned skip = std::countr_zero(nonzero) / 8;
+		digits >>= skip * 8;
+		std::memcpy(out, &digits, 8);
+		return out + (8 - skip);
 	}
 	static Magnitude multiply_compact(Wide a, Wide b) {
 		const auto a_high = std::uint64_t(a / double_base), a_low = std::uint64_t(a % double_base);
@@ -187,13 +262,27 @@ class [[gnu::warn_unused]] BigInt {
 	}
 	static BigInt sum(const BigInt &a, const BigInt &b, int factor) {
 		if (a.compact() && b.compact()) {
-			const int sign = factor * b.sign_;
-			if (a.sign_ == sign || !a.sign_ || !sign) return BigInt(a.compact_ + b.compact_, a.sign_ ? a.sign_ : sign);
-			if (a.compact_ >= b.compact_) return BigInt(a.compact_ - b.compact_, a.sign_);
-			return BigInt(b.compact_ - a.compact_, sign);
+			const auto value = __int128_t(a.compact_) * a.sign_ + __int128_t(b.compact_) * (factor * b.sign_);
+			const auto mask = value >> 127;
+			return BigInt(Wide((value ^ mask) - mask), int(mask) | 1);
 		}
-		BigInt result(a);
-		result.add(b, factor);
+		return sum_large(a, b, factor);
+	}
+	static BigInt sum_large(const BigInt &a, const BigInt &b, int factor) {
+		const bool subtract = a.sign_ != factor * b.sign_;
+		const int order = subtract ? a.compare_magnitude(b) : (a.digits_.size() >= b.digits_.size() ? 1 : -1);
+		if (!order) return {};
+		const BigInt &x = order > 0 ? a : b, &y = order > 0 ? b : a;
+		BigInt result;
+		result.sign_ = order > 0 ? a.sign_ : factor * b.sign_;
+		result.digits_.reserve(x.digits_.size() + !subtract);
+		result.digits_.assign(x.digits_.begin(), x.digits_.end());
+		std::array<Word, 5> buffer;
+		auto words = y.compact() ? unpack(y.compact_, buffer) : std::span<const Word>(y.digits_);
+		if (subtract) {
+			bigint_detail::subtract_words(result.digits_, words);
+			result.compact_digits();
+		} else bigint_detail::add_words(result.digits_, words);
 		return result;
 	}
 
@@ -461,15 +550,27 @@ public:
 		if (first == text.size()) return;
 		const auto length = text.size() - first;
 		const auto leading = (length - 1) % 9 + 1;
+#if defined(__AVX2__)
+		if (length <= 18) {
+			compact_ = parse_short(text.data() + first, length);
+			sign_ = negative ? -1 : 1;
+			return;
+		}
+#endif
 		if (length <= 36) {
 			compact_ = parse_word(text.data() + first, leading);
 			for (std::size_t i = first + leading; i < text.size(); i += 9)
 				compact_ = compact_ * base + parse_word(text.data() + i, 9);
 		} else {
-			digits_.reserve((length - 1) / 9 + 1);
-			for (std::size_t end = text.size(); end > first + leading; end -= 9)
-				digits_.push_back(parse_word(text.data() + end - 9, 9));
-			digits_.push_back(parse_word(text.data() + first, leading));
+			const auto count = (length - 1) / 9;
+			digits_.resize(count + 1);
+#if defined(__AVX2__)
+			parse_blocks(digits_.data(), text.data() + first + leading, count);
+#else
+			for (std::size_t i = 0; i < count; ++i)
+				digits_[i] = parse_word(text.data() + text.size() - 9 * (i + 1), 9);
+#endif
+			digits_.back() = parse_word(text.data() + first, leading);
 		}
 		sign_ = negative ? -1 : 1;
 	}
@@ -481,19 +582,20 @@ public:
 	[[nodiscard]] char *to_chars(char *output) const {
 		char *end = output;
 		if (!sign_) { *end++ = '0'; return end; }
-		if (sign_ < 0) *end++ = '-';
+		*end = '-';
+		end += sign_ < 0;
 		if (compact()) {
 			if (compact_ < base) end = std::to_chars(end, output + 37, Word(compact_)).ptr;
 			else if (compact_ < double_base) {
 				const auto value = std::uint64_t(compact_);
-				end = std::to_chars(end, output + 37, Word(value / base)).ptr;
+				end = format_high(end, Word(value / base));
 				format_word(end, Word(value % base));
 				end += 9;
 			} else {
 				const std::uint64_t higher = compact_ / double_base, lower = compact_ % double_base;
-				if (higher < base) end = std::to_chars(end, output + 37, Word(higher)).ptr;
+				if (higher < base) end = format_high(end, Word(higher));
 				else {
-					end = std::to_chars(end, output + 37, Word(higher / base)).ptr;
+					end = format_high(end, Word(higher / base));
 					format_word(end, Word(higher % base));
 					end += 9;
 				}
@@ -503,7 +605,7 @@ public:
 			}
 			return end;
 		}
-		end = std::to_chars(end, end + 9, digits_.back()).ptr;
+		end = format_high(end, digits_.back());
 		for (std::size_t i = digits_.size() - 1; i; --i) {
 			format_word(end, digits_[i - 1]);
 			end += 9;
@@ -541,6 +643,8 @@ public:
 	[[nodiscard]] friend BigInt operator*(const BigInt &a, const BigInt &b) {
 		if (!a || !b) return {};
 		if (a.compact() && b.compact()) {
+			if ((a.compact_ | b.compact_) <= UINT64_MAX)
+				return BigInt(Wide(std::uint64_t(a.compact_)) * std::uint64_t(b.compact_), a.sign_ * b.sign_);
 			Wide product;
 			if (!__builtin_mul_overflow(a.compact_, b.compact_, &product)) return BigInt(product, a.sign_ * b.sign_);
 			return BigInt(multiply_compact(a.compact_, b.compact_), a.sign_ * b.sign_);
@@ -575,12 +679,10 @@ public:
 		}
 		if (b.compact() && b.compact_ < base) {
 			auto quotient = a.digits_;
-			auto remainder = bigint_detail::divide_word(quotient, Word(b.compact_));
-			return {BigInt(std::move(quotient), a.sign_ * b.sign_), BigInt(remainder, a.sign_)};
+			auto rem = bigint_detail::divide_word(quotient, Word(b.compact_));
+			return {BigInt(std::move(quotient), a.sign_ * b.sign_), BigInt(rem, a.sign_)};
 		}
-		Magnitude b_buffer;
-		auto [quotient, remainder] = bigint_detail::divide(a.digits_, b.magnitude(b_buffer));
-		return {BigInt(std::move(quotient), a.sign_ * b.sign_), BigInt(std::move(remainder), a.sign_)};
+		return divide_large(a, b);
 	}
 	[[nodiscard]] friend BigInt sqrt(const BigInt &a) {
 		if (a.sign_ < 0) throw std::domain_error("BigInt square root of negative number");

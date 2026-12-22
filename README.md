@@ -355,6 +355,9 @@
 | `math/mint.hpp` | modint998244353 | [使い方](docs/mint.md) |
 | `math/modint.hpp` | 任意の法の静的・動的 modint | [使い方](docs/modint.md) |
 | `math/bigint.hpp` | 符号付き多倍長整数・四則演算・GCD・LCM・整数 K 乗根・ビット演算・剰余累乗・素数判定 | [使い方](docs/bigint.md) |
+| `math/bigint_add.hpp` | 10 進・16 進文字列の多倍長整数加算・一括加算 | [使い方](docs/bigint_add.md) |
+| `math/bigint_divmod.hpp` | 10 進文字列の多倍長整数除算・一括除算 | [使い方](docs/bigint_divmod.md) |
+| `math/bigint_hex.hpp` | 16 進文字列の多倍長整数乗除算・一括処理 | [使い方](docs/bigint_hex.md) |
 | `math/fraction.hpp` | 有理数の四則演算・正確な比較 | [使い方](docs/fraction.md) |
 
 ### math/combinatorics
@@ -398,6 +401,7 @@
 | --- | --- | --- |
 | `math/matrix.hpp` | 行列積・累乗和・行列式・逆行列・連立一次方程式など | [使い方](docs/matrix.md) |
 | `math/matrix_product.hpp` | mod 998244353 の大きな行列の積 | [使い方](docs/matrix_product.md) |
+| `math/matrix_inverse.hpp` | mod 998244353 の大きな行列の逆行列 | [使い方](docs/matrix_inverse.md) |
 | `math/matrix_mod2.hpp` | mod 2 専用の行列積・階数・逆行列・連立方程式 | [使い方](docs/matrix_mod2.md) |
 | `math/matrix_light.hpp` | 軽量な行列演算 | [使い方](docs/matrix_light.md) |
 | `math/xor_basis.hpp` | XOR 基底・順序統計・共通部分・復元・ロールバック・区間クエリ | [使い方](docs/xor_basis.md) |
@@ -745,7 +749,10 @@
 | `components/binomial_prefix_core.hpp` | 二項係数の先頭区間和の内部演算 | [使い方](docs/binomial_prefix_core.md) |
 | `components/binomial_prefix_core_light.hpp` | 軽量版の二項係数の先頭区間和 の共通部品 | [使い方](docs/binomial_prefix_core_light.md) |
 | `components/limb_arithmetic.hpp` | 整数を分割した桁配列の演算 | [使い方](docs/limb_arithmetic.md) |
-| `components/bigint_magnitude.hpp` | 多倍長整数の絶対値演算・NTT 乗算・逆数除算 | [使い方](docs/bigint_magnitude.md) |
+| `components/bigint_binary.hpp` | 2 進の多倍長整数乗除算 | [使い方](docs/bigint_binary.md) |
+| `components/bigint_division.hpp` | 多倍長整数のブロック除算 | [使い方](docs/bigint_division.md) |
+| `components/bigint_fft.hpp` | 多倍長整数の FFT 乗算 | [使い方](docs/bigint_fft.md) |
+| `components/bigint_magnitude.hpp` | 多倍長整数の絶対値演算・FFT 乗算・NTT 乗算・逆数除算 | [使い方](docs/bigint_magnitude.md) |
 | `components/integer_arithmetic.hpp` | 整数型の判定・オーバーフローを検出する加算と乗算 | [使い方](docs/integer_arithmetic.md) |
 | `components/field_arithmetic.hpp` | 体の演算・内積・配列の定数倍と加算 | [使い方](docs/field_arithmetic.md) |
 | `components/field_base.hpp` | 汎用型の体の演算 | [使い方](docs/field_base.md) |
@@ -769,6 +776,7 @@
 | `components/mod_linear_prefix_min.hpp` | Mod of Linear の prefix minimum の内部走査 | [使い方](docs/mod_linear_prefix_min.md) |
 | `components/matrix_arithmetic.hpp` | 行列の内部演算 | [使い方](docs/matrix_arithmetic.md) |
 | `components/matrix_winograd.hpp` | Strassen–Winograd 法による行列積 | [使い方](docs/matrix_winograd.md) |
+| `components/matrix_winograd_inverse.hpp` | Strassen–Winograd 法によるブロック逆行列 | [使い方](docs/matrix_winograd_inverse.md) |
 | `components/matrix_block_inverse.hpp` | 行列のブロック逆行列・余因子行列 | [使い方](docs/matrix_block_inverse.md) |
 | `components/matrix_elimination_modular.hpp` | 固定法の行列消去 | [使い方](docs/matrix_elimination_modular.md) |
 | `components/fixed_size_subset_sum.hpp` | 個数指定の部分和集合の NTT・厳密判定 | [使い方](docs/fixed_size_subset_sum_core.md) |
