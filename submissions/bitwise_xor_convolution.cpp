@@ -1591,6 +1591,7 @@ public:
 		auto *base = static_cast<char *>(mapping);
 		const auto done = std::size_t((p - base) / page * page);
 		if (done > discarded) {
+			if (!discarded) static_cast<void>(madvise(base, size, MADV_SEQUENTIAL));
 			static_cast<void>(madvise(base + discarded, done - discarded, MADV_DONTNEED));
 			discarded = done;
 		}
@@ -1981,8 +1982,9 @@ int main() {
 #if CP_GCC_LINUX64 && !defined(BITWISE_CONVOLUTION_DISABLE_AVX2)
 	using Kernel = bitwise_convolution_detail::Modular;
 	if (n >= 256 && Kernel::vectorized()) {
+		input.discard_read_pages();
 		Kernel::xor_multiply(a, b, n);
-		constexpr std::size_t block = 32768;
+		constexpr std::size_t block = 16384;
 		if (n >= 4 * block) {
 			std::setvbuf(stdout, nullptr, _IONBF, 0);
 			char *text = reinterpret_cast<char *>(b);

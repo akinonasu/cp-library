@@ -288,6 +288,7 @@ public:
 		auto *base = static_cast<char *>(mapping);
 		const auto done = std::size_t((p - base) / page * page);
 		if (done > discarded) {
+			if (!discarded) static_cast<void>(madvise(base, size, MADV_SEQUENTIAL));
 			static_cast<void>(madvise(base + discarded, done - discarded, MADV_DONTNEED));
 			discarded = done;
 		}
