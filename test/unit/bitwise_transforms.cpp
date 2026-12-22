@@ -133,6 +133,31 @@ std::vector<mint> reference_convolution(std::vector<mint> a, std::vector<mint> b
 	return a;
 }
 
+void modular_xor_blocks() {
+	std::mt19937 rng(4321);
+	constexpr unsigned p = mint::mod();
+	for (int n : {128, 256, 512, 16384, 32768, 65536}) {
+		std::vector<mint> a(n), b(n - 5);
+		std::vector<unsigned> x(n + 2, p), y(n + 2, p);
+		for (int i = 0; i < n; ++i) {
+			x[i + 1] = i % 3 == 0 ? p - 1 : rng() % p;
+			y[i + 1] = i < n - 5 ? rng() % p : 0;
+			a[i] = mint::raw(x[i + 1]);
+			if (i < n - 5) b[i] = mint::raw(y[i + 1]);
+		}
+		auto expected = reference_convolution<2>(a, b);
+		assert(xor_convolution(a, b) == expected);
+#if CP_X86 && !defined(BITWISE_CONVOLUTION_DISABLE_AVX2)
+		using Kernel = bitwise_convolution_detail::Modular;
+		if (n >= 256 && Kernel::vectorized()) {
+			Kernel::xor_multiply(x.data() + 1, y.data() + 1, n);
+			assert(x.front() == p && x.back() == p && y.front() == p && y.back() == p);
+			for (int i = 0; i < n; ++i) assert(x[i + 1] == expected[i].val());
+		}
+#endif
+	}
+}
+
 void modular_convolution() {
 	constexpr unsigned p = mint::mod();
 	const std::array<unsigned, 8> values{0, 1, p - 1, p, p + 1, 2 * p - 2, 2 * p - 1, p / 2};
@@ -169,6 +194,7 @@ void unaligned_modular_transform() {
 
 int main() {
 	modular_convolution();
+	modular_xor_blocks();
 	unaligned_modular_transform<0, false>();
 	unaligned_modular_transform<0, true>();
 	unaligned_modular_transform<1, false>();

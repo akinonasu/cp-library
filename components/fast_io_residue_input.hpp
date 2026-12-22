@@ -11,7 +11,7 @@ struct ResidueParser {
 	struct alignas(32) Shuffle {
 		std::array<signed char, 32> first, second;
 	};
-	static constexpr auto slot = [](std::uint64_t mask) { return mask * 10057736131028012495ULL >> 56; };
+	static constexpr auto slot = [](unsigned mask) { return mask * 3718277101u >> 24; };
 	static inline constexpr auto table = [] {
 		struct {
 			Shuffle controls[256];
@@ -31,20 +31,20 @@ struct ResidueParser {
 				mask |= 1ULL << (start + n);
 				start += n + 1;
 			}
-			assert(t.keys[slot(mask)] == ~std::uint64_t(0));
-			t.keys[slot(mask)] = mask;
-			t.controls[slot(mask)] = row;
+			const auto index = slot(unsigned(mask >> 8));
+			assert(t.keys[index] == ~std::uint64_t(0));
+			t.keys[index] = mask;
+			t.controls[index] = row;
 		}
 		return t;
 	}();
 	static __m256i load(const char *p) { return _mm256_loadu_si256(reinterpret_cast<const __m256i *>(p)); }
-	static unsigned separators(__m256i bytes) {
-		return _mm256_movemask_epi8(_mm256_cmpgt_epi8(_mm256_set1_epi8(' ' + 1), bytes));
-	}
+	static __m256i digits(const char *p) { return _mm256_sub_epi8(load(p), _mm256_set1_epi8('0')); }
+	static unsigned separators(__m256i values) { return _mm256_movemask_epi8(values); }
 	static __m256i groups(__m256i bytes, const std::array<signed char, 32> &row) {
 		const auto order = _mm256_load_si256(reinterpret_cast<const __m256i *>(row.data()));
-		const auto digits = _mm256_shuffle_epi8(_mm256_sub_epi8(bytes, _mm256_set1_epi8('0')), order);
-		return _mm256_madd_epi16(_mm256_maddubs_epi16(digits, _mm256_set1_epi16(0x010a)), _mm256_set1_epi32(0x00010064));
+		const auto v = _mm256_shuffle_epi8(bytes, order);
+		return _mm256_madd_epi16(_mm256_maddubs_epi16(v, _mm256_set1_epi16(0x010a)), _mm256_set1_epi32(0x00010064));
 	}
 	static __m256 halves(__m256i a, __m256i b, const Shuffle &row) {
 		const auto pairs = _mm256_packus_epi32(groups(a, row.first), groups(b, row.second));
@@ -57,20 +57,20 @@ struct ResidueParser {
 		return _mm256_permute4x64_epi64(values, 0xd8);
 	}
 	static bool nine(const char *p, unsigned *out) {
-		const auto a = load(p), b = load(p + 8), c = load(p + 40), d = load(p + 48);
+		const auto a = digits(p), b = digits(p + 8), c = digits(p + 40), d = digits(p + 48);
 		constexpr unsigned m0 = (1u << 9) | (1u << 19) | (1u << 29), m1 = (m0 >> 8) | (1u << 31);
-		constexpr auto &row = table.controls[slot(m0 | (1ULL << 39))];
+		constexpr auto &row = table.controls[slot(m1)];
 		const auto bad = (separators(a) ^ m0) | (separators(b) ^ m1) | (separators(c) ^ m0) | (separators(d) ^ m1);
 		if (bad) return false;
 		_mm256_storeu_si256(reinterpret_cast<__m256i *>(out), join(halves(a, b, row), halves(c, d, row)));
 		return true;
 	}
 	static bool one(const char *p, unsigned *out) {
-		const auto bytes = load(p);
+		const auto bytes = digits(p);
 		if (separators(bytes) != 0xaaaaaaaa) return false;
-		const auto digits = _mm256_and_si256(bytes, _mm256_set1_epi16(15));
-		_mm256_storeu_si256(reinterpret_cast<__m256i *>(out), _mm256_cvtepu16_epi32(_mm256_castsi256_si128(digits)));
-		_mm256_storeu_si256(reinterpret_cast<__m256i *>(out + 8), _mm256_cvtepu16_epi32(_mm256_extracti128_si256(digits, 1)));
+		const auto values = _mm256_and_si256(bytes, _mm256_set1_epi16(15));
+		_mm256_storeu_si256(reinterpret_cast<__m256i *>(out), _mm256_cvtepu16_epi32(_mm256_castsi256_si128(values)));
+		_mm256_storeu_si256(reinterpret_cast<__m256i *>(out + 8), _mm256_cvtepu16_epi32(_mm256_extracti128_si256(values, 1)));
 		return true;
 	}
 #if defined(__AVX512VBMI__) && defined(__AVX512VL__) && defined(__AVX512BW__) && defined(__BMI2__)
@@ -164,12 +164,12 @@ struct ResidueParser {
 #else
 	static constexpr int batch = 4;
 	[[gnu::always_inline]] static __m256 four(const char *&p, std::uint64_t &mismatch) {
-		const auto a = load(p), b = load(p + 8);
-		const unsigned low = separators(a) & 0x7fffffffu, high = separators(b) & 0xff800000u;
-		const auto mask = low | (std::uint64_t(high & -high) << 8);
-		const auto i = slot(mask);
+		const auto a = digits(p), b = digits(p + 8);
+		const unsigned high = separators(b);
+		const auto mask = separators(a) | (std::uint64_t(high) << 8);
+		const auto i = slot(high);
 		mismatch |= table.keys[i] ^ mask;
-		p += std::countr_zero(high) + 9;
+		p = p + 40 - std::countl_zero(high);
 		return halves(a, b, table.controls[i]);
 	}
 	template <bool Flexible>
