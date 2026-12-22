@@ -17,6 +17,31 @@
 
 using Row = std::vector<mint>;
 
+static void bell_numbers() {
+	Row row{1}, expected{1};
+	for (int i = 1; i <= 4128; ++i) {
+		mint next = row.back();
+		expected.push_back(next);
+		for (auto &x : row) {
+			const mint old = x;
+			x = next;
+			next += old;
+		}
+		row.push_back(next);
+	}
+	for (int m = 256; m <= 4096; m *= 2) {
+		for (int start : {m, m + m / 4, m + m / 2, m + 3 * m / 4}) {
+			for (int offset : {-2, -1, 0, 1, 6, 7, 8, 15, 16, 31, 32}) {
+				const int n = start + offset;
+				if (n >= int(expected.size())) continue;
+				const auto actual = bell_number(n);
+				assert(actual.size() == std::size_t(n + 1));
+				assert(std::equal(actual.begin(), actual.end(), expected.begin()));
+			}
+		}
+	}
+}
+
 static void numbers() {
 	const int n = 128;
 	std::vector<Row> s(n + 1, Row(n + 1)), t = s;
@@ -157,6 +182,7 @@ static void sums() {
 }
 
 int main() {
+	bell_numbers();
 	numbers();
 	counts();
 	sums();

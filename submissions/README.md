@@ -1,6 +1,6 @@
 # Library Checker 提出用コード
 
-193 問題の提出用コードです。各 `.cpp` の全体を C++23 として提出してください。ライブラリの依存コードは展開済みです。
+194 問題の提出用コードです。各 `.cpp` の全体を C++23 として提出してください。ライブラリの依存コードは展開済みです。
 
 同じ問題に複数の検証実装がある場合は、代表実装を 1 つ掲載しています。
 
@@ -38,6 +38,7 @@ Prefix Sum of Binomial Coefficient は 2026-10-25 に追加しました。この
 | [Aho Corasick](https://judge.yosupo.jp/problem/aho_corasick) | [aho_corasick.cpp](https://github.com/qandori/cp-library/blob/main/submissions/aho_corasick.cpp) | [aho_corasick.test.cpp](../test/aho_corasick.test.cpp) | 76.4 ms | [102 ms](https://judge.yosupo.jp/submission/307744) |
 | [Assignment Problem](https://judge.yosupo.jp/problem/assignment) | [assignment.cpp](https://github.com/qandori/cp-library/blob/main/submissions/assignment.cpp) | [hungarian.test.cpp](../test/hungarian.test.cpp) | 7.0 ms | [4 ms](https://judge.yosupo.jp/submission/410724) |
 | [Associative Array](https://judge.yosupo.jp/problem/associative_array) | [associative_array.cpp](https://github.com/qandori/cp-library/blob/main/submissions/associative_array.cpp) | [flat_hash_map.test.cpp](../test/flat_hash_map.test.cpp) | 67.3 ms | [43 ms](https://judge.yosupo.jp/submission/362188) |
+| [Bell Number](https://judge.yosupo.jp/problem/bell_number) | [bell_number.cpp](https://github.com/qandori/cp-library/blob/main/submissions/bell_number.cpp) | [bell_number.test.cpp](../test/bell_number.test.cpp) | — | [最新の順位表](https://judge.yosupo.jp/submissions/?problem=bell_number&order=%2Btime&status=AC) |
 | [Biconnected Components](https://judge.yosupo.jp/problem/biconnected_components) | [biconnected_components.cpp](https://github.com/qandori/cp-library/blob/main/submissions/biconnected_components.cpp) | [biconnected_components.test.cpp](../test/biconnected_components.test.cpp) | 53.3 ms | [68 ms](https://judge.yosupo.jp/submission/287412) |
 | [Binomial Coefficient (Prime Mod)](https://judge.yosupo.jp/problem/binomial_coefficient_prime_mod) | [binomial_coefficient_prime_mod.cpp](https://github.com/qandori/cp-library/blob/main/submissions/binomial_coefficient_prime_mod.cpp) | [comb_prime_mod_light.test.cpp](../test/comb_prime_mod_light.test.cpp) | 284.6 ms | [182 ms](https://judge.yosupo.jp/submission/223248) |
 | [Matching on Bipartite Graph](https://judge.yosupo.jp/problem/bipartitematching) | [bipartitematching.cpp](https://github.com/qandori/cp-library/blob/main/submissions/bipartitematching.cpp) | [bipartite_matching.test.cpp](../test/bipartite_matching.test.cpp) | 59.8 ms | [70 ms](https://judge.yosupo.jp/submission/396318) |
