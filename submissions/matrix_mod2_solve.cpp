@@ -382,6 +382,46 @@ struct PackedProduct {
 #pragma GCC pop_options
 #endif
 
+template<bool flip>
+inline void add_selected_rows(const Word* a, const Word* b, Word* c, int n, int inner, std::size_t out) {
+	std::size_t left = words(inner);
+	std::vector<Word> sum;
+	if constexpr (flip) {
+		sum.resize(out);
+		for (int k = 0; k < inner; ++k) xor_row(sum.data(), b + std::size_t(k) * out, 0, int(out));
+	}
+	for (int i = 0; i < n; ++i) {
+		const Word* row = a + std::size_t(i) * left;
+		Word* __restrict__ target = c + std::size_t(i) * out;
+		if constexpr (flip) std::copy(sum.begin(), sum.end(), target);
+		auto consume = [&](std::size_t j) {
+			Word value = row[j] ^ -Word(flip);
+			if (j + 1 == left && (inner & 63)) value &= mask(inner & 63);
+			while (value) {
+				std::size_t k = j * 64 + std::countr_zero(value);
+				xor_row(target, b + k * out, 0, int(out));
+				value &= value - 1;
+			}
+		};
+		std::size_t j = 0;
+#if CP_GCC_X86 && defined(__AVX2__)
+		for (; j + 32 <= left; j += 32) {
+			unsigned active = 0;
+			for (int t = 0; t < 32; t += 4) {
+				auto x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(row + j + t));
+				auto empty = _mm256_cmpeq_epi64(x, _mm256_set1_epi64x(-int(flip)));
+				active |= unsigned(_mm256_movemask_pd(_mm256_castsi256_pd(empty)) ^ 15) << t;
+			}
+			while (active) {
+				consume(j + std::countr_zero(active));
+				active &= active - 1;
+			}
+		}
+#endif
+		for (; j < left; ++j) consume(j);
+	}
+}
+
 inline std::vector<Word> multiply(const std::vector<Word>& a, const std::vector<Word>& b, int n, int inner, int m) {
 	std::size_t left = words(inner), out = words(m);
 	std::vector<Word> result(std::size_t(n) * out);
@@ -394,22 +434,8 @@ inline std::vector<Word> multiply(const std::vector<Word>& a, const std::vector<
 		std::uint64_t existing = std::min(count, ((std::uint64_t(inner) + 7) / 8) * (std::uint64_t(n) + 256));
 		std::uint64_t complement = std::uint64_t(n) * inner - count + inner + n;
 		if (complement * 2 < existing) {
-			std::vector<Word> sum(out);
-			for (int k = 0; k < inner; ++k) xor_row(sum.data(), b.data() + std::size_t(k) * out, 0, int(out));
-			for (int i = 0; i < n; ++i) {
-				Word* target = result.data() + std::size_t(i) * out;
-				std::copy(sum.begin(), sum.end(), target);
-				for (std::size_t j = 0; j < left; ++j) {
-					Word value = ~a[std::size_t(i) * left + j];
-					if (j + 1 == left && (inner & 63)) value &= mask(inner & 63);
-					while (value) {
-						std::size_t k = j * 64 + std::countr_zero(value);
-						xor_row(target, b.data() + k * out, 0, int(out));
-						value &= value - 1;
-					}
-				}
-				if (m & 63) target[out - 1] &= mask(m & 63);
-			}
+			add_selected_rows<true>(a.data(), b.data(), result.data(), n, inner, out);
+			if (m & 63) for (int i = 0; i < n; ++i) result[std::size_t(i) * out + out - 1] &= mask(m & 63);
 			return result;
 		}
 	}
@@ -472,15 +498,7 @@ inline std::vector<Word> multiply(const std::vector<Word>& a, const std::vector<
 			begin += width;
 		}
 	} else {
-		for (int i = 0; i < n; ++i) for (std::size_t j = 0; j < left; ++j) {
-			Word value = a[std::size_t(i) * left + j];
-			if (j + 1 == left && (inner & 63)) value &= mask(inner & 63);
-			while (value) {
-				std::size_t k = j * 64 + std::countr_zero(value);
-				xor_row(result.data() + std::size_t(i) * out, b.data() + k * out, 0, int(out));
-				value &= value - 1;
-			}
-		}
+		add_selected_rows<false>(a.data(), b.data(), result.data(), n, inner, out);
 	}
 	if (m & 63) for (int i = 0; i < n; ++i) result[std::size_t(i) * out + out - 1] &= mask(m & 63);
 	return result;

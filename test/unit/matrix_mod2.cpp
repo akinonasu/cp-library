@@ -307,7 +307,7 @@ void check_boundaries(std::mt19937_64& rng) {
 	}
 }
 
-void check_dense_products(std::mt19937_64& rng) {
+void check_large_products(std::mt19937_64& rng) {
 	auto random_matrix = [&](int n, int m) {
 		std::vector<std::uint64_t> data(n * ((m + 63) / 64));
 		for (auto& word : data) word = rng();
@@ -325,6 +325,14 @@ void check_dense_products(std::mt19937_64& rng) {
 			assert(std::equal(row.begin(), row.end(), c.row_words(i).begin()));
 		}
 	};
+	for (int k : {2047, 2048, 2053, 4099}) for (bool flip : {false, true}) {
+		MatrixMod2 a(128, k, flip);
+		for (int i = 0; i < a.rows(); ++i) {
+			a.flip(i, i * 73 % k);
+			a.flip(i, k - 1);
+		}
+		check(a, random_matrix(k, 65));
+	}
 	auto square = random_matrix(512, 512);
 	check(square, square);
 	for (auto [n, k, m] : {std::tuple{513, 577, 513}, {1537, 1025, 1537}, {1551, 1089, 1025}})
@@ -398,5 +406,5 @@ int main() {
 	check_access();
 	check_shapes(rng);
 	check_boundaries(rng);
-	check_dense_products(rng);
+	check_large_products(rng);
 }
