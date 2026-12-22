@@ -12,6 +12,36 @@
 
 
 
+#line 1 "components/compiler_features.hpp"
+
+
+
+#if defined(__x86_64__) || defined(__i386__)
+#define CP_X86 1
+#else
+#define CP_X86 0
+#endif
+#if CP_X86 && defined(__GNUC__) && !defined(__clang__)
+#define CP_GCC_X86 1
+#else
+#define CP_GCC_X86 0
+#endif
+#if CP_X86 && (defined(__GNUC__) || defined(__clang__))
+#define CP_GNU_X86 1
+#else
+#define CP_GNU_X86 0
+#endif
+#if CP_GCC_X86 && defined(__linux__) && defined(__x86_64__)
+#define CP_GCC_LINUX64 1
+#else
+#define CP_GCC_LINUX64 0
+#endif
+
+
+#line 5 "components/matrix_mod2_kernel.hpp"
+#if CP_GCC_X86
+#include <immintrin.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -188,6 +218,170 @@ inline std::vector<Word> transpose(const std::vector<Word>& data, int n, int m) 
 	return result;
 }
 
+#if CP_GCC_X86
+#pragma GCC push_options
+_Pragma("GCC target(\"avx2\")")
+#pragma GCC optimize("O3")
+struct PackedProduct {
+	int parts, rows, inner, width, pitch, left_size, right_size, output_size;
+
+	constexpr PackedProduct(int n, int k, int m) {
+		parts = n >= 1536 && k >= 1024 && m >= 1024 && ((m + 511) / 512) % 2 == 0 ? 2 : 1;
+		rows = (n + 8 * parts - 1) / (8 * parts) * 8;
+		inner = (k + 64 * parts - 1) / (64 * parts);
+		width = (m + 512 * parts - 1) / (512 * parts) * 8;
+		pitch = rows + 8;
+		left_size = pitch * inner;
+		right_size = 64 * inner * width;
+		output_size = rows * width;
+	}
+	constexpr int storage() const { return parts * parts * (left_size + right_size + output_size); }
+	Word* left(Word* work, int i, int j) const {
+		return work + (i / rows * parts + j) * left_size + i % rows;
+	}
+	Word* right(Word* work, int i, int j) const {
+		int height = inner * 64;
+		return work + parts * parts * left_size + (i / height * parts + j) * right_size + i % height * width;
+	}
+	const Word* output(const Word* work, int i, int j) const {
+		return work + parts * parts * (left_size + right_size) + (i / rows * parts + j) * output_size + i % rows * 8;
+	}
+
+	using Vec = __m256i;
+	static Vec load(const Word* p) { return _mm256_load_si256(reinterpret_cast<const Vec*>(p)); }
+	static void store(Word* p, Vec x) { _mm256_store_si256(reinterpret_cast<Vec*>(p), x); }
+	template<int bits>
+	static void extend(Word* __restrict__ table, const Word* __restrict__ b, int stride) {
+#pragma GCC unroll 7
+		for (int j = 0; j < bits; ++j) {
+			Vec x = load(b + j * stride), y = load(b + j * stride + 4);
+			for (int i = 0; i < (8 << j); i += 8) {
+				Word* to = table + i + (8 << j);
+				store(to, load(table + i) ^ x);
+				store(to + 4, load(table + i + 4) ^ y);
+			}
+		}
+	}
+	static constexpr int start(int g) { return 64 * g / 10; }
+	static constexpr int offset(int g) {
+		int large = start(g) - 6 * g;
+		return 8 * (64 * (g - large) + 128 * large);
+	}
+	[[gnu::noinline]] static void accumulate(
+		const Word* __restrict__ a, Word* __restrict__ c, const Word* __restrict__ table, int n) {
+		for (int i = 0; i < n; ++i) {
+			Word key = a[i];
+			Vec x[2] = {load(c + 8 * i), _mm256_setzero_si256()};
+			Vec y[2] = {load(c + 8 * i + 4), _mm256_setzero_si256()};
+#pragma GCC unroll 10
+			for (int g = 0; g < 10; ++g) {
+				int shift = start(g), bits = start(g + 1) - shift;
+				Word scaled = shift == 0 ? key << 3 : key >> (shift - 3);
+				Word index = scaled & (8 * ((1U << bits) - 1));
+				const Word* from = table + offset(g) + index;
+				x[g & 1] ^= load(from);
+				y[g & 1] ^= load(from + 4);
+			}
+			store(c + 8 * i, x[0] ^ x[1]);
+			store(c + 8 * i + 4, y[0] ^ y[1]);
+		}
+	}
+	[[gnu::noinline]] static void build(Word* table, const Word* b, int width) {
+		for (int g = 0; g < 10; ++g) {
+			const Word* from = b + start(g) * width;
+			if (start(g + 1) - start(g) == 6) extend<6>(table + offset(g), from, width);
+			else extend<7>(table + offset(g), from, width);
+		}
+	}
+	bool sparse(const Word* a, const Word* b, Word* c) const {
+		int ones = 0, limit = inner * rows;
+		for (int k = 0; k < inner; ++k) {
+			for (int i = 0; i < rows; ++i) ones += std::popcount(a[k * pitch + i]);
+			if (ones > limit && (k + 1) * 64 * rows - ones > limit) return false;
+		}
+		if (!ones) return true;
+		bool flip = ones > limit;
+		for (int j = 0; j < width; j += 8) {
+			Vec x = _mm256_setzero_si256(), y = x;
+			if (flip) for (int k = 0; k < inner * 64; ++k) {
+				x ^= load(b + k * width + j);
+				y ^= load(b + k * width + j + 4);
+			}
+			for (int i = 0; i < rows; ++i) {
+				Word* dst = c + j * rows + i * 8;
+				Vec u = x ^ load(dst), v = y ^ load(dst + 4);
+				for (int k = 0; k < inner; ++k) {
+					Word bits = a[k * pitch + i] ^ -Word(flip);
+					while (bits) {
+						const Word* p = b + (k * 64 + std::countr_zero(bits)) * width + j;
+						u ^= load(p);
+						v ^= load(p + 4);
+						bits &= bits - 1;
+					}
+				}
+				store(dst, u);
+				store(dst + 4, v);
+			}
+		}
+		return true;
+	}
+	[[gnu::noinline]] void product(const Word* a, const Word* b, Word* c) const {
+		if (sparse(a, b, c)) return;
+		alignas(64) Word table[offset(10)];
+		for (int g = 0; g < 10; ++g) std::fill_n(table + offset(g), 8, Word(0));
+		for (int j = 0; j < width; j += 8) for (int k = 0; k < inner; ++k) {
+			build(table, b + 64 * k * width + j, width);
+			accumulate(a + k * pitch, c + j * rows, table, rows);
+		}
+	}
+	void run(Word* work) const {
+		int l = left_size, r = right_size, h = output_size;
+		Word *a = work, *b = a + parts * parts * l, *c = b + parts * parts * r;
+		if (parts == 1) return product(a, b, c);
+		Word *s = a + 2 * l, *t = b + r;
+		for (int i = 0; i < l; ++i) s[i] ^= a[i];
+		for (int i = 0; i < r; ++i) t[i] ^= b[3 * r + i];
+		product(s, t, c + 2 * h);
+		product(a, b, c);
+		for (int i = 0; i < l; ++i) s[i] ^= a[i] ^ a[3 * l + i];
+		for (int i = 0; i < r; ++i) t[i] ^= b[i] ^ b[3 * r + i];
+		product(s, t, c + 3 * h);
+		for (int i = 0; i < l; ++i) s[i] ^= a[i];
+		for (int i = 0; i < r; ++i) t[i] ^= b[3 * r + i];
+		product(s, t, c + h);
+		for (int i = 0; i < h; ++i) {
+			Word x = c[i] ^ c[i + h], y = x ^ c[i + 2 * h], z = c[i + 3 * h];
+			c[i + h] = x ^ z;
+			c[i + 2 * h] = y;
+			c[i + 3 * h] = y ^ z;
+		}
+		for (int i = 0; i < l; ++i) s[i] ^= a[l + i];
+		for (int i = 0; i < r; ++i) t[i] ^= b[2 * r + i];
+		product(s, b + 3 * r, c + h);
+		product(a + 3 * l, t, c + 2 * h);
+		product(a + l, b + 2 * r, c);
+	}
+	void multiply(const Word* a, const Word* b, Word* c, int n, int k, int m) const {
+		std::vector<Word> memory(storage() + 7);
+		auto* work = memory.data() + ((-reinterpret_cast<std::uintptr_t>(memory.data()) & 63) / sizeof(Word));
+		int in = int(words(k)), out = int(words(m));
+		for (int i = 0; i < n; ++i) for (int j = 0; j < in; j += inner) {
+			Word* dst = left(work, i, j / inner);
+			for (int t = 0; t < std::min(in - j, inner); ++t) dst[t * pitch] = a[i * in + j + t];
+		}
+		for (int i = 0; i < k; ++i) for (int j = 0; j < out; j += width)
+			std::copy_n(b + i * out + j, std::min(out - j, width), right(work, i, j / width));
+		run(work);
+		for (int i = 0; i < n; ++i) for (int j = 0; j < out; j += width) {
+			const Word* src = output(work, i, j / width);
+			for (int t = 0; t < std::min(out - j, width); t += 8)
+				std::copy_n(src + t * rows, std::min(out - j - t, 8), c + i * out + j + t);
+		}
+	}
+};
+#pragma GCC pop_options
+#endif
+
 inline std::vector<Word> multiply(const std::vector<Word>& a, const std::vector<Word>& b, int n, int inner, int m) {
 	std::size_t left = words(inner), out = words(m);
 	std::vector<Word> result(std::size_t(n) * out);
@@ -229,6 +423,13 @@ inline std::vector<Word> multiply(const std::vector<Word>& a, const std::vector<
 		return result;
 	}
 	bool table_mode = n >= 128 && inner >= 16 && m >= 64 && count > ((std::uint64_t(inner) + 7) / 8) * (std::uint64_t(n) + 256);
+#if CP_GCC_X86
+	if (table_mode && std::min({n, inner, m}) >= 512 && std::max({n, inner, m}) <= 8192 &&
+		n <= 4 * m && __builtin_cpu_supports("avx2")) {
+		PackedProduct(n, inner, m).multiply(a.data(), b.data(), result.data(), n, inner, m);
+		return result;
+	}
+#endif
 	if (table_mode) {
 		bool fused = inner >= 64 && out <= 64;
 		std::vector<Word> table(std::size_t(fused ? 2048 : 256) * out);
@@ -388,32 +589,6 @@ void pack(const Range &values, std::uint64_t *words) {
 
 
 #line 1 "components/simd_capabilities.hpp"
-
-
-#line 1 "components/compiler_features.hpp"
-
-
-
-#if defined(__x86_64__) || defined(__i386__)
-#define CP_X86 1
-#else
-#define CP_X86 0
-#endif
-#if CP_X86 && defined(__GNUC__) && !defined(__clang__)
-#define CP_GCC_X86 1
-#else
-#define CP_GCC_X86 0
-#endif
-#if CP_X86 && (defined(__GNUC__) || defined(__clang__))
-#define CP_GNU_X86 1
-#else
-#define CP_GNU_X86 0
-#endif
-#if CP_GCC_X86 && defined(__linux__) && defined(__x86_64__)
-#define CP_GCC_LINUX64 1
-#else
-#define CP_GCC_LINUX64 0
-#endif
 
 
 #line 4 "components/simd_capabilities.hpp"
@@ -1485,7 +1660,118 @@ inline void write_vector_mod2(FastOutput& output, const DynamicBitset& vector) {
 
 #line 3 "test/matrix_mod2_product.test.cpp"
 
+#if CP_GCC_LINUX64
+#line 9 "test/matrix_mod2_product.test.cpp"
+#include <sys/mman.h>
+#include <sys/stat.h>
+
+#pragma GCC push_options
+_Pragma("GCC target(\"avx2\")")
+#pragma GCC optimize("O3")
+namespace {
+using matrix_mod2_detail::Word;
+using matrix_mod2_detail::PackedProduct;
+
+Word pack(const char* p) {
+	auto bits = [](const char* s) {
+		auto x = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(s));
+		return unsigned(_mm256_movemask_epi8(_mm256_cmpeq_epi8(x, _mm256_set1_epi8('1'))));
+	};
+	return bits(p) | (Word(bits(p + 32)) << 32);
+}
+
+void unpack(char* p, Word value) {
+	const auto bytes = _mm256_setr_epi64x(0, 0x0101010101010101, 0x0202020202020202, 0x0303030303030303);
+	const auto mask = _mm256_set1_epi64x(0x8040201008040201ULL);
+	for (int i = 0; i < 2; ++i) {
+		auto x = _mm256_shuffle_epi8(_mm256_set1_epi32(int(value)), bytes);
+		auto zero = _mm256_cmpeq_epi8(x & mask, _mm256_setzero_si256());
+		_mm256_storeu_si256(reinterpret_cast<__m256i*>(p + 32 * i), _mm256_add_epi8(_mm256_set1_epi8('1'), zero));
+		value >>= 32;
+	}
+}
+
+int packed_product() {
+	struct stat st;
+	if (fstat(0, &st) || !S_ISREG(st.st_mode) || st.st_size < (1 << 19)) return -1;
+	void* mapping = mmap(nullptr, st.st_size, PROT_READ, MAP_PRIVATE | MAP_POPULATE, 0, 0);
+	if (mapping == MAP_FAILED) return -1;
+	const char* p = static_cast<const char*>(mapping);
+	const char* end = p + st.st_size;
+	auto skip = [&] { while (p != end && *p <= ' ') ++p; };
+	constexpr int limit = 4096;
+	auto dimension = [&] {
+		skip();
+		int x = 0;
+		auto result = std::from_chars(p, end, x);
+		p = result.ptr;
+		return result.ec == std::errc{} && x >= 1 && x <= limit ? x : 0;
+	};
+	int n = dimension(), k = dimension(), m = dimension();
+	if (!n || !k || !m) {
+		munmap(mapping, st.st_size);
+		return -1;
+	}
+	PackedProduct plan(n, k, m);
+	alignas(1 << 21) static Word work[(3 * limit + 16) * (limit / 64)];
+	assert(plan.storage() <= int(std::size(work)));
+	madvise(work, sizeof(work), MADV_HUGEPAGE);
+	auto read = [&](int rows, int cols, bool left) {
+		int stride = left ? plan.pitch : 1, block = (left ? plan.inner : plan.width) * 64;
+		for (int i = 0; i < rows; ++i) {
+			skip();
+			if (end - p < cols) return false;
+			for (int first = 0, part = 0; first < cols; first += block, ++part) {
+				Word* dst = left ? plan.left(work, i, part) : plan.right(work, i, part);
+				int j = 0, len = std::min(block, cols - first);
+				for (; j + 64 <= len; j += 64) dst[j / 64 * stride] = pack(p + first + j);
+				if (j < len) {
+					Word tail = 0;
+					for (int t = j; t < len; ++t) tail |= Word(p[first + t] == '1') << (t - j);
+					dst[j / 64 * stride] = tail;
+				}
+			}
+			p += cols;
+		}
+		return true;
+	};
+	bool ok = read(n, k, true) && read(k, m, false);
+	madvise(mapping, st.st_size, MADV_SEQUENTIAL);
+	munmap(mapping, st.st_size);
+	if (!ok) return 1;
+	plan.run(work);
+	constexpr int capacity = 1 << 17;
+	alignas(4096) char buffer[capacity + limit + 64];
+	std::setvbuf(stdout, nullptr, _IONBF, 0);
+	int used = 0;
+	for (int i = 0; i < n; ++i) {
+		for (int first = 0, part = 0; first < m; first += plan.width * 64, ++part) {
+			const Word* src = plan.output(work, i, part);
+			int len = std::min(m - first, plan.width * 64);
+			for (int j = 0; j < len; j += 64)
+				unpack(buffer + used + first + j, src[j / 512 * 8 * plan.rows + j / 64 % 8]);
+		}
+		used += m;
+		buffer[used++] = '\n';
+		if (used >= capacity) {
+			if (std::fwrite(buffer, 1, capacity, stdout) != capacity) return 1;
+			used -= capacity;
+			std::memcpy(buffer, buffer + capacity, used);
+		}
+	}
+	return std::fwrite(buffer, 1, used, stdout) != std::size_t(used);
+}
+}
+#pragma GCC pop_options
+#endif
+
 int main() {
+#if CP_GCC_LINUX64
+	if (__builtin_cpu_supports("avx2")) {
+		int result = packed_product();
+		if (result >= 0) return result;
+	}
+#endif
 	FastInput input;
 	FastOutput output;
 	int n = 0, m = 0, k = 0;
