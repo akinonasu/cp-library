@@ -35,8 +35,18 @@ inline std::vector<std::vector<int>> groups(const std::vector<int> &parent, int 
 }
 
 
-#line 5 "data_structure/dsu.hpp"
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 6 "data_structure/dsu.hpp"
 #include <utility>
 #line 8 "data_structure/dsu.hpp"
 

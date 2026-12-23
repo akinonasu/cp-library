@@ -15,7 +15,18 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 12 "math/prime_sieve.hpp"
 #include <utility>
 #include <type_traits>
 #if defined(__BMI2__) && defined(__x86_64__)
@@ -527,13 +538,9 @@ template<class T = std::uint64_t> T totient_sum(std::uint64_t n) {
 
 
 #line 5 "math/mint.hpp"
-#ifndef assert
-// oj-bundle may omit a repeated <cassert>.
-#include <assert.h>
-#endif
 #include <istream>
 #include <ostream>
-#line 12 "math/mint.hpp"
+#line 8 "math/mint.hpp"
 
 namespace mint_detail {
 template <class I>

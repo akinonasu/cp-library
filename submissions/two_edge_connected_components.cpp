@@ -30,7 +30,18 @@ struct DefaultInitAllocator : std::allocator<T> {
 
 
 #include <algorithm>
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 6 "components/undirected_csr.hpp"
 #include <cstddef>
 #include <limits>
 #line 9 "components/undirected_csr.hpp"

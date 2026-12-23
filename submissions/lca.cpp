@@ -36,7 +36,18 @@ struct DefaultInitAllocator : std::allocator<T> {
 #line 5 "data_structure/sparse_table.hpp"
 #include <algorithm>
 #include <bit>
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 8 "data_structure/sparse_table.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>

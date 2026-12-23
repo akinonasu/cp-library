@@ -21,7 +21,18 @@
 
 
 #include <algorithm>
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 6 "components/ntt.hpp"
 #include <cstddef>
 #include <initializer_list>
 #include <memory>
@@ -68,13 +79,9 @@
 
 
 #line 5 "math/mint.hpp"
-#ifndef assert
-// oj-bundle may omit a repeated <cassert>.
-#include <assert.h>
-#endif
 #include <istream>
 #include <ostream>
-#line 12 "math/mint.hpp"
+#line 8 "math/mint.hpp"
 
 namespace mint_detail {
 template <class I>

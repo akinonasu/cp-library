@@ -6,7 +6,18 @@
 
 #include <array>
 #include <bit>
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 7 "data_structure/fenwick_tree.hpp"
 #include <cstddef>
 #include <limits>
 #include <type_traits>

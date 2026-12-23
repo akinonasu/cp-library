@@ -4,7 +4,18 @@
 
 
 
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 5 "data_structure/persistent_lazy_segtree.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -259,10 +270,6 @@ class PersistentLazySegtree {
 
 
 #line 5 "math/mint.hpp"
-#ifndef assert
-// oj-bundle may omit a repeated <cassert>.
-#include <assert.h>
-#endif
 #include <istream>
 #include <ostream>
 #include <type_traits>

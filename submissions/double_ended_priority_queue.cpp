@@ -9,7 +9,18 @@
 
 
 #include <bit>
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 6 "components/xor_select.hpp"
 #include <cstdint>
 
 namespace xor_select_detail {

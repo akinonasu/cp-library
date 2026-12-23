@@ -30,8 +30,18 @@
 #endif
 
 
-#line 5 "math/gaussian_integer.hpp"
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 6 "math/gaussian_integer.hpp"
 #include <span>
 #include <vector>
 #if CP_GNU_X86

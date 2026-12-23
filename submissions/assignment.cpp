@@ -269,8 +269,17 @@ void augment(int n, int m, const std::vector<const T *> &a, std::vector<Cost> &p
 }
 
 
-#line 6 "graph/hungarian.hpp"
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
 #line 8 "graph/hungarian.hpp"
 #include <iterator>
 #line 13 "graph/hungarian.hpp"

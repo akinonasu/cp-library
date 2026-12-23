@@ -8,7 +8,18 @@
 
 
 
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 5 "components/stern_brocot_path.hpp"
 #include <concepts>
 
 namespace stern_brocot_detail {

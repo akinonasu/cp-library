@@ -35,7 +35,18 @@ template<class T, std::size_t Alignment = 64> struct AlignedAllocator {
 
 
 
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 5 "components/fenwick_sum.hpp"
 #include <bit>
 #include <cstdint>
 #line 8 "components/fenwick_sum.hpp"

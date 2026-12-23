@@ -6,7 +6,18 @@
 
 #include <algorithm>
 #include <bit>
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 7 "graph/chromatic_number.hpp"
 #include <cstdint>
 #include <span>
 #include <utility>

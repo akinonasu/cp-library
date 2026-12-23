@@ -12,7 +12,18 @@
 
 
 
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 5 "components/barrett32.hpp"
 #include <cstdint>
 
 struct Barrett32 {
@@ -1373,13 +1384,9 @@ inline std::vector<std::uint64_t> divisors(std::uint64_t n, bool sorted = true) 
 
 
 #line 5 "math/mint.hpp"
-#ifndef assert
-// oj-bundle may omit a repeated <cassert>.
-#include <assert.h>
-#endif
 #include <istream>
 #include <ostream>
-#line 12 "math/mint.hpp"
+#line 8 "math/mint.hpp"
 
 namespace mint_detail {
 template <class I>

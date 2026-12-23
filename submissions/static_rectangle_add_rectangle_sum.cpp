@@ -162,8 +162,17 @@ struct Polynomial {
 
 #line 7 "data_structure/static_rectangle_add_rectangle_sum.hpp"
 #include <bit>
-#line 9 "data_structure/static_rectangle_add_rectangle_sum.hpp"
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
 #line 11 "data_structure/static_rectangle_add_rectangle_sum.hpp"
 #include <limits>
 #line 14 "data_structure/static_rectangle_add_rectangle_sum.hpp"
@@ -326,13 +335,9 @@ class StaticRectangleAddRectangleSum {
 
 
 #line 5 "math/mint.hpp"
-#ifndef assert
-// oj-bundle may omit a repeated <cassert>.
-#include <assert.h>
-#endif
 #include <istream>
 #include <ostream>
-#line 12 "math/mint.hpp"
+#line 8 "math/mint.hpp"
 
 namespace mint_detail {
 template <class I>

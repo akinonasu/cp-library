@@ -220,8 +220,17 @@ public:
 }
 
 
-#line 7 "string/z_algorithm.hpp"
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
 #line 10 "string/z_algorithm.hpp"
 #include <limits>
 #line 12 "string/z_algorithm.hpp"
