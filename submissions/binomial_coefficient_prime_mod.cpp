@@ -40,6 +40,10 @@
 
 #line 4 "math/mint.hpp"
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
 #include <istream>
 #include <ostream>
 #include <type_traits>

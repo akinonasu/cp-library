@@ -259,6 +259,10 @@ class PersistentLazySegtree {
 
 
 #line 5 "math/mint.hpp"
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
 #include <istream>
 #include <ostream>
 #include <type_traits>
