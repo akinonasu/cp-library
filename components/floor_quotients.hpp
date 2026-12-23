@@ -1,7 +1,7 @@
 #ifndef FLOOR_QUOTIENTS_HPP
 #define FLOOR_QUOTIENTS_HPP
 
-#include <cassert>
+#include "assert.hpp"
 #include <cmath>
 #include <cstddef>
 #include <cstdint>

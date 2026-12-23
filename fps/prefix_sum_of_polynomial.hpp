@@ -4,7 +4,7 @@
 #include "fps.hpp"
 #include "../components/mint_factorials.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <type_traits>
 #include <vector>
 

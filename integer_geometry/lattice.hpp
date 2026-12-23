@@ -3,7 +3,7 @@
 
 #include "point.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <limits>
 #include <vector>
 

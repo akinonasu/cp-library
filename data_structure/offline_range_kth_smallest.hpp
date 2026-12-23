@@ -4,7 +4,7 @@
 #include "../components/offline_range_kth.hpp"
 #include "../components/wavelet_compression.hpp"
 #include <array>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <limits>
 #include <span>
 #include <vector>

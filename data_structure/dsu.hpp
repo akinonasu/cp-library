@@ -2,7 +2,7 @@
 #define CP_LIBRARY_DSU_HPP
 
 #include "../components/union_find_groups.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <utility>
 #include <vector>
 

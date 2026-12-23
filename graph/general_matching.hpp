@@ -3,7 +3,7 @@
 
 #include "../components/incremental_tree_union.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <numeric>

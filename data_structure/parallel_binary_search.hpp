@@ -2,7 +2,7 @@
 #define PARALLEL_BINARY_SEARCH_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <vector>
 

@@ -5,7 +5,7 @@
 #include "rollback_union_find.hpp"
 #include "../components/union_find_groups.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <limits>
 #include <utility>

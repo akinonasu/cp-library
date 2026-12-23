@@ -3,7 +3,7 @@
 
 #include "../components/predecessor_set.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <functional>
 #include <limits>

@@ -1,7 +1,7 @@
 #ifndef CARTESIAN_TREE_HPP
 #define CARTESIAN_TREE_HPP
 
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <functional>
 #include <limits>

@@ -2,7 +2,7 @@
 #define WALSH_HADAMARD_HPP
 
 #include <bit>
-#include <cassert>
+#include "assert.hpp"
 #include <cstddef>
 #include <vector>
 

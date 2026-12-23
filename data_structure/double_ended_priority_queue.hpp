@@ -1,7 +1,7 @@
 #ifndef DOUBLE_ENDED_PRIORITY_QUEUE_HPP
 #define DOUBLE_ENDED_PRIORITY_QUEUE_HPP
 
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <functional>
 #include <type_traits>

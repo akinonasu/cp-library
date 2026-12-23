@@ -2,7 +2,7 @@
 #define PERSISTENT_ARRAY_HPP
 
 #include <array>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>

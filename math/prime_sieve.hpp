@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <utility>
 #include <type_traits>
 #if defined(__BMI2__) && defined(__x86_64__)

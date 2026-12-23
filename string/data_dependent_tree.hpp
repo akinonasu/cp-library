@@ -4,7 +4,7 @@
 #include "../components/splitmix64.hpp"
 #include "../components/sequence_view.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <chrono>
 #include <cstddef>
 #include <cstdint>

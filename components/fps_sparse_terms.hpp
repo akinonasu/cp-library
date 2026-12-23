@@ -3,7 +3,7 @@
 
 #include "../math/mint.hpp"
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <numeric>
 #include <utility>
 #include <vector>

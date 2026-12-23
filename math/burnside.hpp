@@ -2,7 +2,7 @@
 #define CP_LIBRARY_BURNSIDE_HPP
 
 #include "mint.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <iterator>
 
 template <class T = mint, class Group, class Fixed>

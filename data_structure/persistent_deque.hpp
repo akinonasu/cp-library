@@ -2,7 +2,7 @@
 #define PERSISTENT_DEQUE_HPP
 
 #include "../components/persistent_rope.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <limits>
 #include <utility>

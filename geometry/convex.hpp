@@ -5,7 +5,7 @@
 #include "../components/closest_pair.hpp"
 #include "../components/packed_convex_hull.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <limits>
 #include <numeric>
 #include <optional>

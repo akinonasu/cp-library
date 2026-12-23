@@ -3,7 +3,7 @@
 
 #include "../components/sequence_span.hpp"
 #include <bit>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstdint>
 #include <vector>
 #if defined(__x86_64__)

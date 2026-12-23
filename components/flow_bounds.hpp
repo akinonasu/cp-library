@@ -1,7 +1,7 @@
 #ifndef FLOW_BOUNDS_HPP
 #define FLOW_BOUNDS_HPP
 
-#include <cassert>
+#include "assert.hpp"
 #include <cstdint>
 #include <limits>
 #include <type_traits>

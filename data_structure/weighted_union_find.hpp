@@ -1,7 +1,7 @@
 #ifndef WEIGHTED_UNION_FIND_HPP
 #define WEIGHTED_UNION_FIND_HPP
 
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>

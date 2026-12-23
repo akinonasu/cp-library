@@ -2,7 +2,7 @@
 #define MODINT_HPP
 
 #include "modular_arithmetic.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <istream>
 #include <ostream>
 #include <type_traits>

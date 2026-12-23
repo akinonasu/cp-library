@@ -1,7 +1,7 @@
 #ifndef PERSISTENT_LAZY_SEGTREE_HPP
 #define PERSISTENT_LAZY_SEGTREE_HPP
 
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>

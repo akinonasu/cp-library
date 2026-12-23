@@ -4,7 +4,7 @@
 #include "integer_power_table.hpp"
 #include "../fps/fps.hpp"
 #include "../components/mint_factorials.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <vector>
 
 [[nodiscard]] inline std::vector<mint> stirling_number_second(int n) {

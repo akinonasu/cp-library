@@ -2,7 +2,7 @@
 #define TRIE_HPP
 
 #include <array>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstdint>
 #include <limits>
 #include <map>

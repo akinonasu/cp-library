@@ -5,7 +5,7 @@
 #include "../components/min_plus_convolution_integral.hpp"
 #include "../components/min_plus_convolution_envelope.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <functional>

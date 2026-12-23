@@ -5,7 +5,7 @@
 #include "../components/fenwick_bitset.hpp"
 #include <algorithm>
 #include <array>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <functional>
 #include <limits>
 #include <vector>

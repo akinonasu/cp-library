@@ -2,7 +2,7 @@
 #define STATIC_TOP_TREE_STRUCTURE_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <limits>
 #include <utility>
 #include <vector>

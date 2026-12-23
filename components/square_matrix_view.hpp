@@ -2,7 +2,7 @@
 #define SQUARE_MATRIX_VIEW_HPP
 
 #include "compiler_features.hpp"
-#include <cassert>
+#include "assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>

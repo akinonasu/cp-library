@@ -2,7 +2,7 @@
 #define INCREMENTAL_PREFIX_COUNT_HPP
 
 #include <array>
-#include <cassert>
+#include "assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>

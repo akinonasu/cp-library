@@ -4,7 +4,7 @@
 #include "../components/sequence_match.hpp"
 #include <algorithm>
 #include <bit>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstdint>
 #include <cstring>
 #include <limits>

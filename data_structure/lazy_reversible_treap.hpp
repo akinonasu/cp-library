@@ -3,7 +3,7 @@
 
 #include "../components/splitmix64.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <memory>

@@ -3,7 +3,7 @@
 
 #include "subset_sum_count.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <numeric>
 #include <vector>
 

@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cassert>
+#include "assert.hpp"
 #include <cstdint>
 #include <vector>
 #if defined(__x86_64__) || defined(__i386__)

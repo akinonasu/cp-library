@@ -2,7 +2,7 @@
 #define DYNAMIC_CONVEX_HULL_HPP
 
 #include "point.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <iterator>

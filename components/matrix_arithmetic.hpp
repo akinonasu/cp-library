@@ -6,7 +6,7 @@
 #include "field_arithmetic.hpp"
 
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>

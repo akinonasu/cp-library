@@ -2,7 +2,7 @@
 #define MOD_FAST_CORE_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <bit>
 #include <cstdint>
 #include <utility>

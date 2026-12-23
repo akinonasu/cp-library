@@ -3,7 +3,7 @@
 
 #include "fenwick_sum.hpp"
 #include <bit>
-#include <cassert>
+#include "assert.hpp"
 #include <cstdint>
 #include <vector>
 

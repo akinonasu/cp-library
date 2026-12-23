@@ -5,7 +5,7 @@
 #include "convolution_mod_backend.hpp"
 #include <algorithm>
 #include <bit>
-#include <cassert>
+#include "assert.hpp"
 #include <cstdint>
 #include <stdexcept>
 #include <span>

@@ -5,7 +5,7 @@
 #include "fps_workspace.hpp"
 #include <algorithm>
 #include <bit>
-#include <cassert>
+#include "assert.hpp"
 #include <cstdint>
 #include <cstring>
 #include <vector>

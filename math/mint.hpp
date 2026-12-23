@@ -1,11 +1,7 @@
 #ifndef MINT_998244353_HPP
 #define MINT_998244353_HPP
 #include "../components/compiler_features.hpp"
-#include <cassert>
-#ifndef assert
-// oj-bundle may omit a repeated <cassert>.
-#include <assert.h>
-#endif
+#include "../components/assert.hpp"
 #include <istream>
 #include <ostream>
 #include <type_traits>

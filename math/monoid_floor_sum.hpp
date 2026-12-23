@@ -1,7 +1,7 @@
 #ifndef MONOID_FLOOR_SUM_HPP
 #define MONOID_FLOOR_SUM_HPP
 
-#include <cassert>
+#include "../components/assert.hpp"
 #include <concepts>
 #include <cstdint>
 #include <utility>

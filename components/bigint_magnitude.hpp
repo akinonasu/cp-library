@@ -6,7 +6,7 @@
 #include "convolution_mod_backend.hpp"
 #include "small_vector.hpp"
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cmath>
 #include <cstddef>
 #include <cstdint>

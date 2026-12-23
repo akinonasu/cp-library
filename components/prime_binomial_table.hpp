@@ -3,7 +3,7 @@
 
 #include "barrett32.hpp"
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cstdint>
 #include <vector>
 

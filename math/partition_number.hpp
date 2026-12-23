@@ -2,7 +2,7 @@
 #define CP_MATH_PARTITION_NUMBER_HPP
 
 #include "../fps/fps.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <vector>
 
 [[nodiscard]] inline std::vector<mint> partition_number(int n) {

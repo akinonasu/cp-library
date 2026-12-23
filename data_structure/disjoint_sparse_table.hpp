@@ -4,7 +4,7 @@
 #include "../components/default_init_allocator.hpp"
 #include <algorithm>
 #include <bit>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>

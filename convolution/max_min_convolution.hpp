@@ -2,7 +2,7 @@
 #define MAX_MIN_CONVOLUTION_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cmath>
 #include <cstdint>
 #include <functional>

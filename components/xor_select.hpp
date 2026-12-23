@@ -2,7 +2,7 @@
 #define XOR_SELECT_HPP
 
 #include <bit>
-#include <cassert>
+#include "assert.hpp"
 #include <cstdint>
 
 namespace xor_select_detail {

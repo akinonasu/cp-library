@@ -3,7 +3,7 @@
 
 #include "../components/static_range_min.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <limits>
 #include <utility>

@@ -4,7 +4,7 @@
 #include "linear.hpp"
 #include <algorithm>
 #include <array>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cmath>
 #include <cstdint>
 #include <numbers>

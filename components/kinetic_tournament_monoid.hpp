@@ -2,7 +2,7 @@
 #define KINETIC_TOURNAMENT_MONOID_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cstdint>
 #include <limits>
 #include <type_traits>

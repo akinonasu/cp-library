@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cassert>
+#include "assert.hpp"
 #include <limits>
 #include <vector>
 

@@ -2,7 +2,7 @@
 #define SCC_CORE_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cstddef>
 #include <limits>
 #include <span>

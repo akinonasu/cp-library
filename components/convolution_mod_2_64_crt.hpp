@@ -3,7 +3,7 @@
 #include "ntt_mod_2_64.hpp"
 #include "fps_workspace.hpp"
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cstring>
 #include <new>
 #include <utility>

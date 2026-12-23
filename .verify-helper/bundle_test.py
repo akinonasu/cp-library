@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
+from affected import LIBRARIES
 from size_profiles import LIGHTWEIGHT, LIMITS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,6 +45,14 @@ def dependencies(path, seen=None):
 
 
 class BundleTest(unittest.TestCase):
+    def test_assert_dependencies(self):
+        common = ROOT / 'components/assert.hpp'
+        for folder in sorted(LIBRARIES):
+            for header in sorted((ROOT / folder).rglob('*.hpp')):
+                if re.search(r'\bassert\s*\(', header.read_text()):
+                    with self.subTest(header=header.relative_to(ROOT)):
+                        self.assertIn(common, dependencies(header))
+
     def test_full_fps_uses_readable_cpp(self):
         closure = set()
         for header in sorted((ROOT / 'fps').glob('*.hpp')):

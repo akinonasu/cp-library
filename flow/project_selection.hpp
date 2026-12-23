@@ -2,7 +2,7 @@
 #define PROJECT_SELECTION_HPP
 
 #include "max_flow.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>

@@ -3,7 +3,7 @@
 
 #include "factorize.hpp"
 #include "../components/divisor_zeta.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <utility>

@@ -2,7 +2,7 @@
 #define DIRECTED_CSR_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <memory>

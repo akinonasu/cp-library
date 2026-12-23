@@ -2,7 +2,7 @@
 #define PERSISTENT_ROPE_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cstdint>
 #include <limits>
 #include <utility>

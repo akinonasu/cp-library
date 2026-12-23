@@ -825,6 +825,7 @@
 | ファイル | 内容 | 使い方 |
 | --- | --- | --- |
 | `components/compiler_features.hpp` | コンパイラとアーキテクチャの共通条件 | [使い方](docs/compiler_features.md) |
+| `components/assert.hpp` | 結合時の assert の読み込み | [使い方](docs/assert.md) |
 | `components/binary_search.hpp` | 条件が切り替わる境界の二分探索 | [使い方](docs/binary_search.md) |
 | `components/fast_io.hpp` | Fast I/O | [使い方](docs/fast_io.md) |
 | `components/fast_io_residue_input.hpp` | 剰余列の一括入力 | [使い方](docs/fast_io_residue_input.md) |

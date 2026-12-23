@@ -2,7 +2,7 @@
 #define CP_LIBRARY_CATALAN_NUMBER_HPP
 
 #include "mint.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstdint>
 #include <vector>
 

@@ -5,7 +5,7 @@
 #include "undirected_csr.hpp"
 #include <algorithm>
 #include <bit>
-#include <cassert>
+#include "assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>

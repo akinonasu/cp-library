@@ -3,7 +3,7 @@
 
 #include "polynomial_multiply.hpp"
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cstddef>
 #include <utility>
 #include <vector>

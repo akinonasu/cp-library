@@ -4,7 +4,7 @@
 #include "matrix_base_arithmetic.hpp"
 #include "matrix_series.hpp"
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>

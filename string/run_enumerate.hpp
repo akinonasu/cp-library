@@ -9,7 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <compare>
 #include <cstdint>
 #include <limits>

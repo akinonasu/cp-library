@@ -1,7 +1,7 @@
 #ifndef RUN_LENGTH_ENCODING_HPP
 #define RUN_LENGTH_ENCODING_HPP
 
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstdint>
 #include <limits>
 #include <functional>

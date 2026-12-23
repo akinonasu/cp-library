@@ -2,7 +2,7 @@
 #define LIS_HPP
 
 #include "../components/binary_search.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <functional>
 #include <limits>

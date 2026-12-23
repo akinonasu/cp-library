@@ -2,7 +2,7 @@
 #define GEOMETRY_POLYGON_HPP
 
 #include "linear.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cmath>
 #include <optional>
 #include <vector>

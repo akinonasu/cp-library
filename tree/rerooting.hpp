@@ -3,7 +3,7 @@
 
 #include "../components/undirected_csr.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <limits>
 #include <type_traits>
 #include <utility>

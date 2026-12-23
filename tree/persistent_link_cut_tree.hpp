@@ -3,7 +3,7 @@
 
 #include "../data_structure/persistent_array.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <limits>
 #include <optional>

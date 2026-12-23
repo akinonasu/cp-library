@@ -3,7 +3,7 @@
 
 #include "dijkstra_queue.hpp"
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <utility>
 #include <vector>
 

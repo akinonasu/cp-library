@@ -3,7 +3,7 @@
 
 #include "ntt.hpp"
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <numeric>
 #include <type_traits>
 #include <vector>

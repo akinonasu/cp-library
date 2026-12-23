@@ -3,7 +3,7 @@
 
 #include <array>
 #include <bit>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <limits>
 #include <type_traits>

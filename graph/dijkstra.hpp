@@ -6,7 +6,7 @@
 #include "../components/dijkstra_unique.hpp"
 #include "../components/directed_csr.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>

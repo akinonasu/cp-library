@@ -2,7 +2,7 @@
 #define SLIDING_WINDOW_AGGREGATION_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <type_traits>
 #include <utility>

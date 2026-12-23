@@ -2,7 +2,7 @@
 #define FLOW_GRAPH_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cstddef>
 #include <limits>
 #include <memory>

@@ -2,7 +2,7 @@
 #define EDGE_LINK_CUT_TREE_HPP
 
 #include "../components/link_cut_tree_core.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <limits>
 #include <map>
 #include <optional>

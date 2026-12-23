@@ -2,7 +2,7 @@
 #define SHORTEST_PATH_SCC_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cstddef>
 #include <limits>
 #include <vector>

@@ -2,7 +2,7 @@
 #define RANGE_CHMIN_CHMAX_ADD_SUM_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <limits>
 #include <type_traits>
 #include <vector>

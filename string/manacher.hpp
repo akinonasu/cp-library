@@ -2,7 +2,7 @@
 #define MANACHER_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstdint>
 #include <limits>
 #include <string_view>

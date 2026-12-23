@@ -4,7 +4,7 @@
 #include "../components/radix_sort.hpp"
 #include "../components/interval_tree.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>

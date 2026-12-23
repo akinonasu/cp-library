@@ -4,7 +4,7 @@
 #include "mint.hpp"
 #include "../components/radix_sort.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <climits>
 #include <cstddef>
 #include <cstdint>

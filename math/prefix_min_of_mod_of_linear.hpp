@@ -1,7 +1,7 @@
 #ifndef PREFIX_MIN_OF_MOD_OF_LINEAR_HPP
 #define PREFIX_MIN_OF_MOD_OF_LINEAR_HPP
 
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstdint>
 #include <limits>
 #include <vector>

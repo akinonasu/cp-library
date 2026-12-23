@@ -2,7 +2,7 @@
 #define CENTROID_DECOMPOSITION_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <limits>
 #include <span>

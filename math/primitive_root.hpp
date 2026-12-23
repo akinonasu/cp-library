@@ -4,7 +4,7 @@
 #include "factorize.hpp"
 #include <algorithm>
 #include <bit>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstdint>
 
 namespace primitive_root_detail {

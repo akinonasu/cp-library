@@ -2,7 +2,7 @@
 #define PERSISTENT_QUEUE_HPP
 
 #include "persistent_stack.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <utility>
 #include <vector>

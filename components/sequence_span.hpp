@@ -1,7 +1,7 @@
 #ifndef SEQUENCE_SPAN_HPP
 #define SEQUENCE_SPAN_HPP
 
-#include <cassert>
+#include "assert.hpp"
 #include <limits>
 #include <span>
 #include <string_view>

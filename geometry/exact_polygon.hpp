@@ -4,7 +4,7 @@
 #include "exact_linear.hpp"
 #include "../components/exact_geometry_integer.hpp"
 #include "polygon.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <optional>
 #include <type_traits>
 #include <utility>

@@ -6,7 +6,7 @@
 #include "../components/exact_geometry_integer.hpp"
 #include <algorithm>
 #include <array>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstdint>
 #include <optional>
 #include <random>

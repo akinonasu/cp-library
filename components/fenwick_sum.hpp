@@ -1,7 +1,7 @@
 #ifndef FENWICK_SUM_HPP
 #define FENWICK_SUM_HPP
 
-#include <cassert>
+#include "assert.hpp"
 #include <bit>
 #include <cstdint>
 #include <limits>

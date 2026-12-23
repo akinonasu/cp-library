@@ -1,7 +1,7 @@
 #ifndef BARRETT32_HPP
 #define BARRETT32_HPP
 
-#include <cassert>
+#include "assert.hpp"
 #include <cstdint>
 
 struct Barrett32 {

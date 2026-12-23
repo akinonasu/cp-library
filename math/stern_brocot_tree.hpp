@@ -3,7 +3,7 @@
 
 #include "../components/stern_brocot_path.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <concepts>
 #include <cstdint>
 #include <limits>

@@ -6,7 +6,7 @@
 #include "../components/radix_sort.hpp"
 #include "mo_order.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <functional>

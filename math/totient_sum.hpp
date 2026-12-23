@@ -4,7 +4,7 @@
 #include "prime_sieve.hpp"
 #include "kth_root.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cmath>
 #include <cstdint>
 #include <limits>

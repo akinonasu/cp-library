@@ -5,7 +5,7 @@
 #include "../components/field_arithmetic.hpp"
 #include <algorithm>
 #include <array>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <limits>
 #include <optional>
 #include <span>
