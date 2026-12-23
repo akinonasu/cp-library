@@ -374,6 +374,7 @@
 | `math/comb.hpp` | modint 型を指定する階乗・逆階乗・逆元と二項係数 | [使い方](docs/comb.md) |
 | `math/comb_mod.hpp` | modint を指定する階乗・逆階乗と二項係数 | [使い方](docs/comb_mod.md) |
 | `math/comb_light.hpp` | 軽量版の二項係数・階乗・逆元表 | [使い方](docs/comb_light.md) |
+| `math/subset_sum.hpp` | 部分和の判定と復元 | [使い方](docs/subset_sum.md) |
 | `math/fixed_size_subset_sum.hpp` | 個数を指定して選ぶ部分和の集合 | [使い方](docs/fixed_size_subset_sum.md) |
 | `math/count_distinct_subsequences.hpp` | 異なる部分列の個数 | [使い方](docs/count_distinct_subsequences.md) |
 | `math/subset_sum_count.hpp` | 部分和ごとの作り方の個数 | [使い方](docs/subset_sum_count.md) |
