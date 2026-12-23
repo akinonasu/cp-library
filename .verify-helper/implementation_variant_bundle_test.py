@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import shutil
 import subprocess
@@ -42,18 +43,21 @@ int main() {
         self.check_programs(programs)
 
     def check_programs(self, programs):
-        with tempfile.TemporaryDirectory(prefix='convolution-bundle-') as directory:
-            source = Path(directory) / 'test.cpp'
-            executable = Path(directory) / 'test'
-            for name, program in programs.items():
-                with self.subTest(order=name):
-                    source.write_text(program)
-                    generated = bundle(source)
-                    source.write_bytes(generated)
-                    subprocess.run(['g++', '-std=c++23', '-O2', '-Wall', '-Wextra',
-                                    *constexpr_flags('g++'), str(source), '-o', str(executable)], check=True)
-                    subprocess.run([str(executable)], check=True, timeout=30)
+        def check(program):
+            with tempfile.TemporaryDirectory(prefix='convolution-bundle-') as directory:
+                source = Path(directory) / 'test.cpp'
+                executable = Path(directory) / 'test'
+                source.write_text(program)
+                source.write_bytes(bundle(source))
+                subprocess.run(['g++', '-std=c++23', '-O2', '-Wall', '-Wextra',
+                                *constexpr_flags('g++'), str(source), '-o', str(executable)], check=True)
+                subprocess.run([str(executable)], check=True, timeout=30)
 
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            checks = {name: pool.submit(check, program) for name, program in programs.items()}
+            for name, task in checks.items():
+                with self.subTest(order=name):
+                    task.result()
 
     def test_fps_public_headers(self):
         fast = ('fps', 'taylor_shift', 'bostan_mori', 'linear_recurrence', 'multipoint_eval',

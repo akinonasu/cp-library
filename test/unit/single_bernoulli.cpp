@@ -12,6 +12,8 @@ int main() {
 
 	const auto expected = bernoulli_number(500000);
 	for (int i = 0; i <= 1024; ++i) assert(single_bernoulli(i) == expected[i]);
-	for (int i : {4094, 4096, 4098, 12346, 65536, 100000, 499998, 500000})
+	for (int m = 729; m <= 250000; m *= 3)
+		for (int i = 2 * m - 4; i <= 2 * m; i += 2) assert(single_bernoulli(i) == expected[i]);
+	for (int i : {4092, 4094, 4096, 4098, 12346, 65536, 100000, 499998, 500000})
 		assert(single_bernoulli(i) == expected[i]);
 }
