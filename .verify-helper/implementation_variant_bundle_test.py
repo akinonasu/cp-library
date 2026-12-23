@@ -59,6 +59,19 @@ int main() {
                 with self.subTest(order=name):
                     task.result()
 
+    def test_fps_light_restores_assert(self):
+        self.check_programs({'undef_assert': '''#include <cassert>
+#undef assert
+#define COMB_MAX 10
+#include "fps/fps_light.hpp"
+#include "math/comb.hpp"
+int main() {
+    fps f{1, 2};
+    assert((f * f)[1] == 4);
+    assert(fact[5] * finv[5] == 1 && comb(5, 2) == 10);
+}
+'''})
+
     def test_fps_public_headers(self):
         fast = ('fps', 'taylor_shift', 'bostan_mori', 'linear_recurrence', 'multipoint_eval',
                 'interpolate', 'compose', 'power_projection', 'compositional_inverse',
