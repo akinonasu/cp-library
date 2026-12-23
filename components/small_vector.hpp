@@ -2,7 +2,7 @@
 #define SMALL_VECTOR_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cstddef>
 #include <cstring>
 #include <initializer_list>

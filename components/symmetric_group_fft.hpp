@@ -4,7 +4,7 @@
 #include "../math/mint.hpp"
 #include <algorithm>
 #include <bit>
-#include <cassert>
+#include "assert.hpp"
 #include <cstdint>
 #include <map>
 #include <numeric>

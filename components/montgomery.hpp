@@ -1,7 +1,7 @@
 #ifndef MONTGOMERY_HPP
 #define MONTGOMERY_HPP
 
-#include <cassert>
+#include "assert.hpp"
 #include <cstdint>
 
 struct Montgomery64 {

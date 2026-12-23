@@ -209,8 +209,17 @@ inline void run(Frontier &queries, std::vector<std::uint32_t> current, unsigned 
 
 
 #include <algorithm>
-#line 7 "components/wavelet_compression.hpp"
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
 #line 9 "components/wavelet_compression.hpp"
 #include <limits>
 #include <map>

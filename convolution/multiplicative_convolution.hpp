@@ -3,7 +3,7 @@
 
 #include "../components/modular_power_sequence.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstdint>
 #include <limits>
 #include <vector>

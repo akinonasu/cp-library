@@ -98,7 +98,17 @@ void sort_by_key(std::vector<T> &values, Key key) {
 
 #line 6 "data_structure/li_chao_tree.hpp"
 #include <bit>
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
 #line 10 "data_structure/li_chao_tree.hpp"
 #include <limits>
 #include <optional>

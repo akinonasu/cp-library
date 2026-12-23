@@ -175,8 +175,18 @@ void sort_by_key(std::vector<T> &values, Key key) {
 }
 
 
-#line 6 "sequence/inversion_count.hpp"
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 7 "sequence/inversion_count.hpp"
 #include <concepts>
 #line 10 "sequence/inversion_count.hpp"
 #include <functional>

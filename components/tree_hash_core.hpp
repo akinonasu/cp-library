@@ -4,7 +4,7 @@
 #include "splitmix64.hpp"
 #include <algorithm>
 #include <array>
-#include <cassert>
+#include "assert.hpp"
 #include <chrono>
 #include <compare>
 #include <concepts>

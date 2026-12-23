@@ -4,7 +4,7 @@
 #include "../components/gcd_convolution_mint.hpp"
 #include "../components/lcm_convolution_mint.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>

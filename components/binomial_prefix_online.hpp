@@ -3,7 +3,7 @@
 
 #include "mint_inner_product.hpp"
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cmath>
 #include <cstddef>
 #include <cstdint>

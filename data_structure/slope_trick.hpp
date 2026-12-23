@@ -3,7 +3,7 @@
 
 #include "../components/d_ary_heap.hpp"
 #include "../components/ordered_sum_tree.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <functional>

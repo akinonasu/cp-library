@@ -1,7 +1,7 @@
 #ifndef COMB_HPP
 #define COMB_HPP
 
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <type_traits>
 

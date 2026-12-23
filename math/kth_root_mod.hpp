@@ -5,7 +5,7 @@
 #include "../components/montgomery32.hpp"
 #include "../components/splitmix64.hpp"
 #include <bit>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstdint>
 #include <limits>
 #include <numeric>

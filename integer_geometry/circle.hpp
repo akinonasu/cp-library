@@ -3,7 +3,7 @@
 
 #include "linear.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <concepts>
 #include <type_traits>
 

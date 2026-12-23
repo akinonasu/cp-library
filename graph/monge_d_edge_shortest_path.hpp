@@ -3,7 +3,7 @@
 
 #include "../components/online_monge_minima.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstdint>
 #include <functional>
 #include <limits>

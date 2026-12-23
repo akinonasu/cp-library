@@ -4,7 +4,7 @@
 #include "../components/sequence_compare.hpp"
 #include "../components/z_algorithm.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <concepts>
 #include <cstdint>
 #include <limits>

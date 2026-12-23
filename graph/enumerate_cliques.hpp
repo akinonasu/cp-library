@@ -4,7 +4,7 @@
 #include "../components/undirected_csr.hpp"
 #include <algorithm>
 #include <bit>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstdint>
 #include <numeric>
 #include <span>

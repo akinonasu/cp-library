@@ -3,7 +3,7 @@
 
 #include "integer_power_table.hpp"
 #include "../components/mint_factorials.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <vector>
 
 [[nodiscard]] inline mint single_bell(int n) {

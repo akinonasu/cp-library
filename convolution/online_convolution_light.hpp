@@ -4,7 +4,7 @@
 #include "../fps/fps_light.hpp"
 #include <algorithm>
 #include <bit>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <type_traits>
 #include <vector>
 

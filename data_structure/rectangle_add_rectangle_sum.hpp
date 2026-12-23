@@ -4,7 +4,7 @@
 #include "../components/radix_sort.hpp"
 #include "../components/rectangle_sum_polynomial.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <bit>
 #include <cstddef>
 #include <cstdint>

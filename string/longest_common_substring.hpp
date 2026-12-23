@@ -6,7 +6,7 @@
 #include "../components/suffix_array.hpp"
 #include "../components/substring_seed.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <limits>
 #include <numeric>
 #include <span>

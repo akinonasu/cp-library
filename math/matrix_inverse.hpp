@@ -5,7 +5,7 @@
 #include "mint.hpp"
 #include "../components/matrix_winograd_inverse.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <optional>
 #include <vector>
 

@@ -2,7 +2,7 @@
 #define LCP_ARRAY_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <limits>
 #include <span>
 #include <string_view>

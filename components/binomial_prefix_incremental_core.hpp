@@ -2,7 +2,7 @@
 #define BINOMIAL_PREFIX_INCREMENTAL_CORE_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cstdint>
 #include <memory>
 

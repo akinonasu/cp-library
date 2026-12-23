@@ -1,7 +1,7 @@
 #ifndef TREE_CENTER_HPP
 #define TREE_CENTER_HPP
 
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <limits>
 #include <utility>

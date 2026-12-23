@@ -2,7 +2,7 @@
 #define CP_COMPONENTS_FINITE_FIELD_POLYNOMIAL_HPP
 
 #include <bit>
-#include <cassert>
+#include "assert.hpp"
 #include <cstdint>
 #include <utility>
 #include <vector>

@@ -2,7 +2,7 @@
 #define CP_MATH_SUM_OF_EXPONENTIAL_TIMES_POLYNOMIAL_HPP
 
 #include "integer_power_table.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <utility>
 #include <vector>
 

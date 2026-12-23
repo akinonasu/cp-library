@@ -1,0 +1,55 @@
+#include "math/subset_sum.hpp"
+#include <cassert>
+#include <numeric>
+#include <random>
+
+static void check(const std::vector<int> &a) {
+	const SubsetSum sums(a);
+	const int total = std::accumulate(a.begin(), a.end(), 0);
+	assert(sums.total() == total);
+	std::vector<int> first(total + 1, -1);
+	first[0] = 0;
+	for (int i = 0; i < int(a.size()); ++i)
+		for (int s = total; s >= a[i]; --s)
+			if (first[s] < 0 && first[s - a[i]] >= 0) first[s] = i + 1;
+	for (int s = -1; s <= total + 1; ++s) {
+		const int expected = s < 0 || s > total ? -1 : first[s];
+		assert(sums.first_prefix(s) == expected);
+		assert(sums.contains(s) == (expected >= 0));
+		auto indices = sums.restore(s);
+		assert(indices.has_value() == (expected >= 0));
+		if (!indices) continue;
+		int prev = -1, sum = 0;
+		for (int i : *indices) {
+			assert(prev < i && i < expected && a[i] > 0);
+			prev = i;
+			sum += a[i];
+		}
+		assert(sum == s && prev + 1 == expected);
+	}
+}
+
+int main() {
+	for (int code = 0; code < 21845; ++code) {
+		std::vector<int> a;
+		for (int x = code; x; x = (x - 1) / 4) a.push_back((x - 1) % 4);
+		check(a);
+	}
+	std::mt19937 rng(12345);
+	for (int t = 0; t < 500; ++t) {
+		std::vector<int> a(rng() % 50);
+		for (int &x : a) x = rng() % 100;
+		check(a);
+	}
+	const SubsetSum ones(std::vector<int>(200000, 1));
+	assert(ones.restore(200000)->size() == 200000);
+	assert(!ones.contains(INT_MIN) && !ones.contains(INT_MAX));
+	try {
+		SubsetSum bad({2, -1});
+		assert(false);
+	} catch (const std::invalid_argument &) {}
+	try {
+		SubsetSum bad({INT_MAX, 1});
+		assert(false);
+	} catch (const std::length_error &) {}
+}

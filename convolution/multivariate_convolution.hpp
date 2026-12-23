@@ -1,7 +1,7 @@
 #ifndef MULTIVARIATE_CONVOLUTION_HPP
 #define MULTIVARIATE_CONVOLUTION_HPP
 
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <vector>
 #include <type_traits>

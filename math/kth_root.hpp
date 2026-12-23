@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <limits>
 #include <bit>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cmath>
 #include <cstdint>
 

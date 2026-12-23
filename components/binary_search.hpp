@@ -1,7 +1,7 @@
 #ifndef BINARY_SEARCH_HPP
 #define BINARY_SEARCH_HPP
 
-#include <cassert>
+#include "assert.hpp"
 
 namespace binary_search_detail {
 template<class Predicate>

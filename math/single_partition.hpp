@@ -2,7 +2,7 @@
 #define CP_MATH_SINGLE_PARTITION_HPP
 
 #include "../fps/fps.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 
 [[nodiscard]] inline mint single_partition(int n) {
 	assert(0 <= n && n < (1 << 23));

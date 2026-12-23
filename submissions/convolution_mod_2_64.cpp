@@ -28,7 +28,18 @@ namespace convolution_mod_detail { using DefaultBackend = FullBackend; }
 
 #include <algorithm>
 #include <bit>
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 7 "components/ntt_mod_core.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>

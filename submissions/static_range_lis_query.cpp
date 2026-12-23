@@ -102,7 +102,17 @@ void sort_by_key(std::vector<T> &values, Key key) {
 
 #line 6 "components/quad_bit_vector.hpp"
 #include <bit>
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
 #line 11 "components/quad_bit_vector.hpp"
 #if defined(__x86_64__) || defined(__i386__)
 #include <immintrin.h>

@@ -3,7 +3,7 @@
 
 #include "../components/factorial_table_generic.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <limits>
 #include <memory>
 #include <vector>

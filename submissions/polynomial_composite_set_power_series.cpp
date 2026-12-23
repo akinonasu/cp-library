@@ -616,8 +616,17 @@ std::vector<T> subset_convolution(const std::vector<T> &a, const std::vector<T> 
 #endif
 
 
-#line 7 "fps/set_power_series.hpp"
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
 #line 11 "fps/set_power_series.hpp"
 
 template <class T>

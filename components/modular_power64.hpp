@@ -3,7 +3,7 @@
 
 #include "barrett32.hpp"
 #include "montgomery.hpp"
-#include <cassert>
+#include "assert.hpp"
 #include <cstdint>
 
 namespace modular_power_detail {

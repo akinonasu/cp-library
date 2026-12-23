@@ -2,7 +2,7 @@
 #define SPARSE_MATRIX_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <limits>
 #include <numeric>

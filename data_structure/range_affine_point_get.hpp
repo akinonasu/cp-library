@@ -5,7 +5,7 @@
 #include "../components/range_affine_point_simd.hpp"
 #include "../math/mint.hpp"
 #include "dual_segtree.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <limits>
 #include <memory>

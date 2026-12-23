@@ -4,7 +4,7 @@
 #include "../components/radix_sort.hpp"
 #include <algorithm>
 #include <bit>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstdint>
 #include <functional>
 #include <limits>

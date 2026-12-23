@@ -5,7 +5,18 @@
 
 
 #include <algorithm>
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 6 "data_structure/range_chmin_chmax_add_sum.hpp"
 #include <limits>
 #include <type_traits>
 #include <vector>

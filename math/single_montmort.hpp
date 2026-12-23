@@ -6,7 +6,7 @@
 #include "../components/mint_convolution.hpp"
 #include "../components/mint_factorials.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <vector>
 
 [[nodiscard]] inline mint single_montmort(long long n) {

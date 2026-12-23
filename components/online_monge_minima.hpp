@@ -2,7 +2,7 @@
 #define ONLINE_MONGE_MINIMA_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <vector>
 
 template <class Better, class Set>

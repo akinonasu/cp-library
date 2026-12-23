@@ -5,7 +5,7 @@
 #include "../components/mint_convolution.hpp"
 #include <algorithm>
 #include <bit>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <vector>
 
 #if CP_GCC_LINUX64

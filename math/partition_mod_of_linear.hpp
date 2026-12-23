@@ -2,7 +2,7 @@
 #define PARTITION_MOD_OF_LINEAR_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cmath>
 #include <cstdint>
 #include <vector>

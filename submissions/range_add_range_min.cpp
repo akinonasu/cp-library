@@ -441,8 +441,17 @@ template<class T> struct Node {
 }
 
 
-#line 9 "data_structure/range_add_range_min.hpp"
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
 #line 13 "data_structure/range_add_range_min.hpp"
 #include <stdexcept>
 #line 16 "data_structure/range_add_range_min.hpp"

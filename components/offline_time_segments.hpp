@@ -3,7 +3,7 @@
 
 #include <algorithm>
 #include <bit>
-#include <cassert>
+#include "assert.hpp"
 #include <cstddef>
 #include <utility>
 #include <vector>

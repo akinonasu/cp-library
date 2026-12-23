@@ -5,7 +5,7 @@
 #include "../components/matrix_block_inverse.hpp"
 #include "block_cut_tree.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>

@@ -1,7 +1,7 @@
 #ifndef LINEAR_RECURRENCE_GENERIC_HPP
 #define LINEAR_RECURRENCE_GENERIC_HPP
 
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <limits>
 #include <vector>

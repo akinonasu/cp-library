@@ -106,8 +106,18 @@ void sort_by_key(std::vector<T> &values, Key key) {
 
 #line 6 "components/suffix_array.hpp"
 #include <bit>
-#line 8 "components/suffix_array.hpp"
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 9 "components/suffix_array.hpp"
 #include <limits>
 #include <numeric>
 #include <string_view>

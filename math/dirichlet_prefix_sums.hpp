@@ -4,7 +4,7 @@
 #include "../components/floor_quotients.hpp"
 #include "mint.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>

@@ -3,7 +3,7 @@
 
 #include "../math/mint.hpp"
 #include "mint_factorials.hpp"
-#include <cassert>
+#include "assert.hpp"
 #include <cstdint>
 #include <limits>
 #include <type_traits>

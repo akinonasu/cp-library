@@ -3,7 +3,7 @@
 
 #include "fps_sparse_terms.hpp"
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <numeric>
 #include <utility>
 #include <vector>

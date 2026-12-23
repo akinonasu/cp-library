@@ -2,7 +2,7 @@
 #define CHINESE_POSTMAN_DETAIL_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>

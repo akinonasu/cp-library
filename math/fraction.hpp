@@ -1,7 +1,7 @@
 #ifndef FRACTION_HPP
 #define FRACTION_HPP
 
-#include <cassert>
+#include "../components/assert.hpp"
 #include <compare>
 #include <concepts>
 #include <cstdint>

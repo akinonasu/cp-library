@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <vector>
 
 namespace single_bernoulli_detail {

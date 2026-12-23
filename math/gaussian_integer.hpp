@@ -2,7 +2,7 @@
 #define CP_LIBRARY_GAUSSIAN_INTEGER_HPP
 
 #include "../components/compiler_features.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <span>
 #include <vector>
 #if CP_GNU_X86

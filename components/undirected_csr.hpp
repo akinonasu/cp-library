@@ -2,7 +2,7 @@
 #define UNDIRECTED_CSR_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cstddef>
 #include <limits>
 #include <memory>

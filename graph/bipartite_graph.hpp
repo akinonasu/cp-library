@@ -5,7 +5,7 @@
 #include "../components/undirected_csr.hpp"
 #include <span>
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <limits>
 #include <optional>

@@ -1,7 +1,7 @@
 #ifndef TOP_TREE_HPP
 #define TOP_TREE_HPP
 
-#include <cassert>
+#include "../components/assert.hpp"
 #include <utility>
 #include <vector>
 

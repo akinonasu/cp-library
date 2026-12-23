@@ -1,7 +1,7 @@
 #ifndef MINT_998244353_HPP
 #define MINT_998244353_HPP
 #include "../components/compiler_features.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <istream>
 #include <ostream>
 #include <type_traits>

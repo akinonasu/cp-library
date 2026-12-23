@@ -3,7 +3,7 @@
 
 #include "../components/inversion_merge.hpp"
 #include "../components/radix_sort.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <concepts>
 #include <cstddef>
 #include <cstdint>

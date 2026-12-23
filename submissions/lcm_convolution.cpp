@@ -23,7 +23,18 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 12 "math/prime_sieve.hpp"
 #include <utility>
 #include <type_traits>
 #if defined(__BMI2__) && defined(__x86_64__)

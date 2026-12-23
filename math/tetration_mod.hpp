@@ -3,7 +3,7 @@
 
 #include "carmichael.hpp"
 #include "../components/modular_power64.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstdint>
 #include <numeric>
 

@@ -4,7 +4,7 @@
 #include "../convolution/subset_convolution.hpp"
 #include <algorithm>
 #include <bit>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <utility>
 #include <vector>

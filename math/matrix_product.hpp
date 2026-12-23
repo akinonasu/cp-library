@@ -3,7 +3,7 @@
 
 #include "matrix.hpp"
 #include "../components/matrix_winograd.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstring>
 
 [[nodiscard]] inline Matrix<mint> matrix_product(const Matrix<mint> &a, const Matrix<mint> &b) {

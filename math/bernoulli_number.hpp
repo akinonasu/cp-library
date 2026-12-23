@@ -3,7 +3,7 @@
 
 #include "../fps/fps.hpp"
 #include "../components/mint_factorials.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <vector>
 
 [[nodiscard]] inline std::vector<mint> bernoulli_number(int n) {

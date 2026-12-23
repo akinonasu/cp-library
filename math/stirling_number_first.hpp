@@ -2,7 +2,7 @@
 #define CP_MATH_STIRLING_NUMBER_FIRST_HPP
 
 #include "../fps/taylor_shift.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <vector>
 
 [[nodiscard]] inline std::vector<mint> stirling_number_first(int n, bool signed_values = true) {

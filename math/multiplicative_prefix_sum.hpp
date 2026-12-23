@@ -5,7 +5,7 @@
 #include "../components/multiplicative_sum_backend.hpp"
 #include "prime_sieve.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <utility>

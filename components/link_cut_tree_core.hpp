@@ -1,7 +1,7 @@
 #ifndef LINK_CUT_TREE_CORE_HPP
 #define LINK_CUT_TREE_CORE_HPP
 
-#include <cassert>
+#include "assert.hpp"
 #include <concepts>
 #include <cstddef>
 #include <cstdint>

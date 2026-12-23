@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <bit>
 #include <utility>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstdint>
 #include <limits>
 #include <type_traits>

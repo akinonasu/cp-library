@@ -2,7 +2,7 @@
 #define CYCLIC_CONVOLUTION_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <vector>
 

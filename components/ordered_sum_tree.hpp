@@ -3,7 +3,7 @@
 
 #include <algorithm>
 #include <array>
-#include <cassert>
+#include "assert.hpp"
 #include <cstddef>
 #include <limits>
 #include <utility>

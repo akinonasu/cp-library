@@ -3,7 +3,7 @@
 
 #include "../components/dense_assignment.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <iterator>
 #include <limits>

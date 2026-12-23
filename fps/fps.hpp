@@ -13,7 +13,7 @@
 #include "../components/mint_convolution.hpp"
 #include "../components/fps_division_blocked.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <initializer_list>
 #include <memory>

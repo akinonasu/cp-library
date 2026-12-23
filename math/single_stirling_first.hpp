@@ -2,7 +2,7 @@
 #define CP_MATH_SINGLE_STIRLING_FIRST_HPP
 
 #include "stirling_number_first.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <algorithm>
 
 [[nodiscard]] inline mint single_stirling_first(int n, int k, bool signed_values = true) {

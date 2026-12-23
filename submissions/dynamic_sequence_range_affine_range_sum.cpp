@@ -26,7 +26,18 @@ class SplitMix64 {
 
 #line 5 "data_structure/lazy_reversible_treap.hpp"
 #include <algorithm>
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 7 "data_structure/lazy_reversible_treap.hpp"
 #include <cstddef>
 #line 9 "data_structure/lazy_reversible_treap.hpp"
 #include <memory>

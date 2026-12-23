@@ -5,7 +5,7 @@
 #include "../components/range_affine_sum_simd.hpp"
 #include "../math/mint.hpp"
 #include "lazy_segtree.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <limits>
 #include <memory>

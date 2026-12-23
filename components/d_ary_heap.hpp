@@ -2,7 +2,7 @@
 #define D_ARY_HEAP_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cstddef>
 #include <functional>
 #include <utility>

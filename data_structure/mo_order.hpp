@@ -3,7 +3,7 @@
 
 #include "../components/radix_sort.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <bit>
 #include <cmath>
 #include <cstdint>

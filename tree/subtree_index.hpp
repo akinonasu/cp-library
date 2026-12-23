@@ -1,7 +1,7 @@
 #ifndef SUBTREE_INDEX_HPP
 #define SUBTREE_INDEX_HPP
 
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <limits>
 #include <utility>

@@ -2,7 +2,7 @@
 #define CP_MATH_SUBSET_SUM_COUNT_HPP
 
 #include "../fps/fps.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <vector>
 
 [[nodiscard]] inline std::vector<mint> subset_sum_count(const std::vector<int> &a, int limit) {

@@ -1,7 +1,7 @@
 #ifndef GENERALIZED_FLOOR_SUM_HPP
 #define GENERALIZED_FLOOR_SUM_HPP
 #include <array>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstdint>
 #include <type_traits>
 #include <utility>

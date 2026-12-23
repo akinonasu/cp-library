@@ -615,8 +615,18 @@ std::vector<T> subset_convolution(const std::vector<T> &a, const std::vector<T> 
 #line 1 "math/mint.hpp"
 
 
-#line 4 "math/mint.hpp"
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 5 "math/mint.hpp"
 #include <istream>
 #include <ostream>
 #line 8 "math/mint.hpp"

@@ -3,7 +3,7 @@
 
 #include "mint.hpp"
 #include "../components/barrett32.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <vector>
 

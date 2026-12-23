@@ -2,7 +2,7 @@
 #define CP_MATH_INTEGER_POWER_TABLE_HPP
 
 #include "mint.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <vector>
 
 [[nodiscard]] inline std::vector<mint> integer_power_table(int n, int k) {

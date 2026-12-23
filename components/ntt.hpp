@@ -2,7 +2,7 @@
 #define NTT_998244353_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cstddef>
 #include <initializer_list>
 #include <memory>

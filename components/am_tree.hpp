@@ -1,7 +1,7 @@
 #ifndef AM_TREE_HPP
 #define AM_TREE_HPP
 
-#include <cassert>
+#include "assert.hpp"
 #include <cstdint>
 #include <limits>
 #include <optional>

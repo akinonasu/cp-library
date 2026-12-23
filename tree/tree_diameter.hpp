@@ -2,7 +2,7 @@
 #define TREE_DIAMETER_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>

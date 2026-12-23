@@ -2,7 +2,7 @@
 #define SMAWK_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cstddef>
 #include <numeric>
 #include <vector>

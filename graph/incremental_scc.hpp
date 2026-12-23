@@ -4,7 +4,7 @@
 #include "../components/scc_core.hpp"
 #include "../data_structure/dsu.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>

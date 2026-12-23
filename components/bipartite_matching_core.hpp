@@ -3,7 +3,7 @@
 
 #include "default_init_allocator.hpp"
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cstdint>
 #include <limits>
 #include <numeric>

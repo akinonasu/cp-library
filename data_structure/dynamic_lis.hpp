@@ -4,7 +4,7 @@
 #include "../components/range_lis.hpp"
 #include <algorithm>
 #include <bit>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cmath>
 #include <deque>
 #include <functional>

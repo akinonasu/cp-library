@@ -1,7 +1,7 @@
 #ifndef STERN_BROCOT_PATH_HPP
 #define STERN_BROCOT_PATH_HPP
 
-#include <cassert>
+#include "assert.hpp"
 #include <concepts>
 
 namespace stern_brocot_detail {

@@ -4,7 +4,7 @@
 #include "ntt_mod.hpp"
 #include <algorithm>
 #include <array>
-#include <cassert>
+#include "assert.hpp"
 #include <limits>
 #include <numeric>
 #include <span>

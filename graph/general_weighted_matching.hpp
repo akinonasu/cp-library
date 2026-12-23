@@ -6,7 +6,7 @@
 #include "../components/weighted_blossom.hpp"
 #include "../components/weighted_matching_assignment.hpp"
 #include <algorithm>
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <deque>

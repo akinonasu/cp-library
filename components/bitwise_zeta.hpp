@@ -2,7 +2,7 @@
 #define BITWISE_ZETA_HPP
 
 #include <bit>
-#include <cassert>
+#include "assert.hpp"
 #include <cstddef>
 #include <vector>
 

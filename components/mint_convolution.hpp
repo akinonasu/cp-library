@@ -4,7 +4,7 @@
 #include "ntt.hpp"
 #include "fps_convolution.hpp"
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <cstddef>
 #include <vector>
 

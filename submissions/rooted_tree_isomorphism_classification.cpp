@@ -31,7 +31,18 @@ class SplitMix64 {
 #line 5 "components/tree_hash_core.hpp"
 #include <algorithm>
 #include <array>
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 8 "components/tree_hash_core.hpp"
 #include <chrono>
 #include <compare>
 #include <concepts>

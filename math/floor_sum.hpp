@@ -1,7 +1,7 @@
 #ifndef FLOOR_SUM_HPP
 #define FLOOR_SUM_HPP
 
-#include <cassert>
+#include "../components/assert.hpp"
 #include <cstdint>
 #include <limits>
 #include <type_traits>

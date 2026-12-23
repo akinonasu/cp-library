@@ -4,7 +4,7 @@
 #include "integer_power_table.hpp"
 #include "../components/mint_factorials.hpp"
 #include "../fps/fps.hpp"
-#include <cassert>
+#include "../components/assert.hpp"
 #include <vector>
 
 [[nodiscard]] inline mint single_stirling_second(long long n, int k) {

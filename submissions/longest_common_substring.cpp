@@ -207,8 +207,18 @@ inline int suffix(const T *first_end, const T *second_end, int limit) {
 
 
 
-#line 8 "components/suffix_array.hpp"
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 9 "components/suffix_array.hpp"
 #include <limits>
 #include <numeric>
 #include <string_view>

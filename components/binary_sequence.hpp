@@ -2,7 +2,7 @@
 #define BINARY_SEQUENCE_HPP
 
 #include <algorithm>
-#include <cassert>
+#include "assert.hpp"
 #include <climits>
 #include <concepts>
 #include <cstddef>

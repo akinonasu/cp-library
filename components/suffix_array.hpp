@@ -5,7 +5,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
-#include <cassert>
+#include "assert.hpp"
 #include <limits>
 #include <numeric>
 #include <string_view>

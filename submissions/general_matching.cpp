@@ -11,7 +11,18 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#line 1 "components/assert.hpp"
+
+
+
 #include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 8 "components/incremental_tree_union.hpp"
 #include <limits>
 #include <vector>
 
