@@ -30,6 +30,11 @@ static void check(const std::vector<int> &a) {
 }
 
 int main() {
+	check({0, 6, 12, 0, 30, 6, 54, 120, 6, 12});
+	check({8, 4, 2, 1, 16, 64, 32, 128});
+	check({0, 0, 7, 0, 0, 0, 14, 0, 0});
+	check({2, 0, 4, 0, 6, 0});
+	check({30, 60, 90, 5, 2, 1, 7});
 	for (int code = 0; code < 21845; ++code) {
 		std::vector<int> a;
 		for (int x = code; x; x = (x - 1) / 4) a.push_back((x - 1) % 4);
