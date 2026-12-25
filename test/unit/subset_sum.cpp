@@ -46,6 +46,15 @@ int main() {
 		for (int &x : a) x = rng() % 100;
 		check(a);
 	}
+	for (int n : {255, 256, 65535, 65536, 100000}) {
+		std::vector<int> a(n);
+		a[0] = 5;
+		a[n - 2] = 8;
+		a[n - 1] = 3;
+		check(a);
+		for (int &x : a) x *= 2;
+		check(a);
+	}
 	const SubsetSum large({0, 600000000, 900000000, 0, 600000000});
 	assert(large.total() == 2100000000);
 	assert(large.first_prefix(1200000000) == 5);
