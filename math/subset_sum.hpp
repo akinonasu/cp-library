@@ -12,7 +12,7 @@
 
 class SubsetSum {
 	std::vector<int> values_, first_;
-	int positive_ = 0;
+	int positive_ = 0, total_ = 0, stride_ = 1;
 
 public:
 	explicit SubsetSum(std::vector<int> values) : values_(std::move(values)) {
@@ -26,6 +26,12 @@ public:
 			++positive_;
 			if (stride != 1 && stride != v) stride = std::gcd(stride, v);
 		}
+		total_ = sum;
+		if (stride > 1) {
+			stride_ = stride;
+			sum /= stride;
+			for (int &v : values_) v /= stride;
+		}
 		first_.assign(std::size_t(sum) + 1, -1);
 		first_[0] = 0;
 		if (!sum) return;
@@ -38,22 +44,20 @@ public:
 			const int base = total;
 			total += v;
 			if (!missing) {
-				if (v - stride <= base) {
-					if (v == stride) {
+				if (v - 1 <= base) {
+					if (v == 1) {
 						first[total] = i + 1;
-					} else if (stride == 1) {
-						std::fill_n(first + base + 1, v, i + 1);
 					} else {
-						for (int x = total; x > base; x -= stride) first[x] = i + 1;
+						std::fill_n(first + base + 1, v, i + 1);
 					}
 					continue;
 				}
 				previous.clear();
-				for (int j = 0; j <= base; j += stride) {
+				for (int j = 0; j <= base; ++j) {
 					first[v + j] = i + 1;
 					previous.push_back(v + j);
 				}
-				missing = v - base - stride;
+				missing = v - base - 1;
 			} else {
 				current.clear();
 				auto extend = [&](unsigned x) {
@@ -71,16 +75,18 @@ public:
 					if (x >= unsigned(v) && x <= unsigned(total) && first[x] < 0) extend(x);
 					if (first[y] < 0) extend(y);
 				}
-				missing += v - int(current.size()) * stride;
+				missing += v - int(current.size());
 				previous.swap(current);
 			}
 			step = v;
 		}
 	}
 
-	[[nodiscard]] int total() const { return int(first_.size() - 1); }
+	[[nodiscard]] int total() const { return total_; }
 	[[nodiscard]] int first_prefix(int sum) const {
-		return 0 <= sum && sum <= total() ? first_[sum] : -1;
+		if (sum < 0 || sum > total_) return -1;
+		if (stride_ == 1) return first_[sum];
+		return sum % stride_ == 0 ? first_[sum / stride_] : -1;
 	}
 	[[nodiscard]] bool contains(int sum) const { return first_prefix(sum) >= 0; }
 
@@ -97,6 +103,7 @@ public:
 			}
 			return indices;
 		}
+		if (stride_ > 1) sum /= stride_;
 		while (sum) {
 			const int i = first_[sum] - 1;
 			indices.push_back(i);
