@@ -4,15 +4,75 @@
 #include <algorithm>
 #include <climits>
 #include <cstddef>
+#include <cstdint>
 #include <numeric>
 #include <optional>
 #include <stdexcept>
 #include <utility>
+#include <variant>
 #include <vector>
 
 class SubsetSum {
-	std::vector<int> values_, first_;
-	int positive_ = 0;
+	struct Prefix24 {
+		std::uint8_t lo, mid, hi;
+		Prefix24(int x = 0) : lo(x), mid(x >> 8), hi(x >> 16) {}
+		operator int() const { return lo | (mid << 8) | (hi << 16); }
+	};
+
+	std::vector<int> values_;
+	std::variant<std::vector<std::uint8_t>, std::vector<std::uint16_t>,
+				 std::vector<Prefix24>, std::vector<int>> first_;
+	int positive_ = 0, total_ = 0, stride_ = 1;
+
+	template<class T> void build(int sum) {
+		auto &table = first_.emplace<std::vector<T>>(std::size_t(sum) + 1);
+		if (!sum) return;
+		std::vector<int> previous, current;
+		int total = 0, step = 0, missing = 0;
+		T *const first = table.data();
+		for (int i = 0; i < int(values_.size()); ++i) {
+			const int v = values_[i];
+			if (!v) continue;
+			const int base = total;
+			total += v;
+			if (!missing) {
+				if (v - 1 <= base) {
+					if (v == 1) {
+						first[total] = i + 1;
+					} else {
+						std::fill_n(first + base + 1, v, T(i + 1));
+					}
+					continue;
+				}
+				previous.clear();
+				for (int j = 0; j <= base; ++j) {
+					first[v + j] = i + 1;
+					previous.push_back(v + j);
+				}
+				missing = v - base - 1;
+			} else {
+				current.clear();
+				auto extend = [&](unsigned x) {
+					do {
+						const int prefix = first[x - v];
+						if ((!prefix && x != unsigned(v)) || prefix > i) break;
+						first[x] = i + 1;
+						current.push_back(int(x));
+						x += step;
+					} while (x <= unsigned(total) && !first[x]);
+				};
+				for (int p : previous) {
+					const unsigned x = unsigned(p) + step;
+					const int y = total - p;
+					if (x >= unsigned(v) && x <= unsigned(total) && !first[x]) extend(x);
+					if (!first[y]) extend(y);
+				}
+				missing += v - int(current.size());
+				previous.swap(current);
+			}
+			step = v;
+		}
+	}
 
 public:
 	explicit SubsetSum(std::vector<int> values) : values_(std::move(values)) {
@@ -26,61 +86,28 @@ public:
 			++positive_;
 			if (stride != 1 && stride != v) stride = std::gcd(stride, v);
 		}
-		first_.assign(std::size_t(sum) + 1, -1);
-		first_[0] = 0;
-		if (!sum) return;
-		std::vector<int> previous, current;
-		int total = 0, step = 0, missing = 0;
-		int *const first = first_.data();
-		for (int i = 0; i < int(values_.size()); ++i) {
-			const int v = values_[i];
-			if (!v) continue;
-			const int base = total;
-			total += v;
-			if (!missing) {
-				if (v - stride <= base) {
-					if (v == stride) {
-						first[total] = i + 1;
-					} else if (stride == 1) {
-						std::fill_n(first + base + 1, v, i + 1);
-					} else {
-						for (int x = total; x > base; x -= stride) first[x] = i + 1;
-					}
-					continue;
-				}
-				previous.clear();
-				for (int j = 0; j <= base; j += stride) {
-					first[v + j] = i + 1;
-					previous.push_back(v + j);
-				}
-				missing = v - base - stride;
-			} else {
-				current.clear();
-				auto extend = [&](unsigned x) {
-					do {
-						const int prefix = first[x - v];
-						if (prefix < 0 || prefix > i) break;
-						first[x] = i + 1;
-						current.push_back(int(x));
-						x += step;
-					} while (x <= unsigned(total) && first[x] < 0);
-				};
-				for (int p : previous) {
-					const unsigned x = unsigned(p) + step;
-					const int y = total - p;
-					if (x >= unsigned(v) && x <= unsigned(total) && first[x] < 0) extend(x);
-					if (first[y] < 0) extend(y);
-				}
-				missing += v - int(current.size()) * stride;
-				previous.swap(current);
-			}
-			step = v;
+		total_ = sum;
+		if (stride > 1) {
+			stride_ = stride;
+			sum /= stride;
+			for (int &v : values_) v /= stride;
 		}
+		if (values_.size() <= UINT8_MAX) build<std::uint8_t>(sum);
+		else if (values_.size() <= UINT16_MAX) build<std::uint16_t>(sum);
+		else if (values_.size() <= 0xffffff) build<Prefix24>(sum);
+		else build<int>(sum);
 	}
 
-	[[nodiscard]] int total() const { return int(first_.size() - 1); }
+	[[nodiscard]] int total() const { return total_; }
 	[[nodiscard]] int first_prefix(int sum) const {
-		return 0 <= sum && sum <= total() ? first_[sum] : -1;
+		if (sum < 0 || sum > total_) return -1;
+		if (!sum) return 0;
+		if (stride_ > 1) {
+			if (sum % stride_) return -1;
+			sum /= stride_;
+		}
+		const int prefix = std::visit([sum](const auto &table) { return int(table[sum]); }, first_);
+		return prefix ? prefix : -1;
 	}
 	[[nodiscard]] bool contains(int sum) const { return first_prefix(sum) >= 0; }
 
@@ -97,11 +124,14 @@ public:
 			}
 			return indices;
 		}
-		while (sum) {
-			const int i = first_[sum] - 1;
-			indices.push_back(i);
-			sum -= values_[i];
-		}
+		if (stride_ > 1) sum /= stride_;
+		std::visit([&](const auto &table) {
+			while (sum) {
+				const int i = int(table[sum]) - 1;
+				indices.push_back(i);
+				sum -= values_[i];
+			}
+		}, first_);
 		std::reverse(indices.begin(), indices.end());
 		return indices;
 	}

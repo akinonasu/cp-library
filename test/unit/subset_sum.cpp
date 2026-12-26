@@ -46,6 +46,23 @@ int main() {
 		for (int &x : a) x = rng() % 100;
 		check(a);
 	}
+	for (int n : {255, 256, 65535, 65536, 100000}) {
+		std::vector<int> a(n);
+		a[0] = 5;
+		a[n - 2] = 8;
+		a[n - 1] = 3;
+		check(a);
+		for (int &x : a) x *= 2;
+		check(a);
+	}
+	const SubsetSum large({0, 600000000, 900000000, 0, 600000000});
+	assert(large.total() == 2100000000);
+	assert(large.first_prefix(1200000000) == 5);
+	assert(large.restore(1200000000) == std::vector<int>({1, 4}));
+	assert(!large.contains(300000000) && !large.restore(900000001));
+	const SubsetSum limit({INT_MAX});
+	assert(limit.total() == INT_MAX && limit.contains(INT_MAX));
+	assert(!limit.contains(INT_MAX - 1) && limit.first_prefix(0) == 0);
 	const SubsetSum ones(std::vector<int>(200000, 1));
 	assert(ones.restore(200000)->size() == 200000);
 	assert(!ones.contains(INT_MIN) && !ones.contains(INT_MAX));
